@@ -1,0 +1,67 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "xiaobai718-ab/moon-oidc"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug, @json.FromJson)
+pub(all) struct AuthorizationRequest {
+  client_id : String
+  redirect_uri : String
+  response_type : String
+  scope : String
+  code_challenge : String
+  code_challenge_method : String
+  state : String?
+  nonce : String?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Client {
+  client_id : String
+  redirect_uris : Array[String]
+  scopes : Array[String]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ConfigError {
+  InvalidIssuer
+  InvalidClient(String)
+  DuplicateClient(String)
+}
+pub fn ConfigError::message(Self) -> String
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct OAuthError {
+  error : String
+  error_description : String
+}
+
+pub struct Provider {
+  // private fields
+}
+pub fn Provider::discovery_preview(Self) -> @json.Json
+pub fn Provider::issuer(Self) -> String
+pub fn Provider::new(String, Array[Client], allow_loopback_http? : Bool) -> Result[Self, ConfigError]
+pub fn Provider::validate_authorization(Self, AuthorizationRequest) -> Result[ValidatedAuthorization, OAuthError]
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) struct ValidatedAuthorization {
+  client_id : String
+  redirect_uri : String
+  scopes : Array[String]
+  code_challenge : String
+  state : String?
+  nonce : String?
+}
+
+// Type aliases
+
+// Traits

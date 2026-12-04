@@ -1,0 +1,203 @@
+///|
+fn demo_client() -> Client {
+  {
+    client_id: "demo-web",
+    redirect_uris: ["http://127.0.0.1:8080/callback"],
+    scopes: ["openid", "profile", "email"],
+  }
+}
+
+///|
+fn provider() -> Provider {
+  Provider::new("https://id.example.com", [demo_client()]).unwrap()
+}
+
+///|
+fn valid_request() -> AuthorizationRequest {
+  {
+    client_id: "demo-web",
+    redirect_uri: "http://127.0.0.1:8080/callback",
+    response_type: "code",
+    scope: "openid profile",
+    code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+    code_challenge_method: "S256",
+    state: Some("caller-state"),
+    nonce: Some("caller-nonce"),
+  }
+}
+
+///|
+test "issuer rejects insecure and ambiguous origins" {
+  for
+    issuer in [
+      "http://id.example.com", "https://id.example.com/", "https://user@id.example.com",
+      "https://id.example.com?next=evil", "https://id.example.com#fragment", "https://id.example.com\\evil",
+      "https://id.example.com:0", "https://id.example.com:65536", "https://id.example.com:",
+      "https://id..example.com", "https://-id.example.com", "https://id.example.com\n",
+    ] {
+    assert_true(Provider::new(issuer, []) is Err(InvalidIssuer))
+  }
+}
+
+///|
+test "HTTP development requires explicit loopback opt in" {
+  assert_true(Provider::new("http://127.0.0.1:3000", []) is Err(InvalidIssuer))
+  for
+    issuer in [
+      "http://127.0.0.1:3000", "http://localhost:3000", "http://[::1]:3000",
+    ] {
+    assert_true(Provider::new(issuer, [], allow_loopback_http=true) is Ok(_))
+  }
+  for
+    issuer in [
+      "http://localhost.evil", "http://127.0.0.2", "http://example.com",
+    ] {
+    assert_true(
+      Provider::new(issuer, [], allow_loopback_http=true) is Err(InvalidIssuer),
+    )
+  }
+}
+
+///|
+test "duplicate client identifiers are rejected" {
+  assert_true(
+    Provider::new("https://id.example.com", [demo_client(), demo_client()])
+    is Err(DuplicateClient("demo-web")),
+  )
+}
+
+///|
+test "client registration rejects unsafe callback addresses and scopes" {
+  let client = demo_client()
+  for
+    uri in [
+      "http://example.com/callback", "https://user@example.com/callback", "https://example.com/callback#fragment",
+      "https://example.com\\evil/callback", "/callback", "javascript:alert(1)",
+    ] {
+    assert_true(
+      Provider::new("https://id.example.com", [
+        { ..client, redirect_uris: [uri], },
+      ])
+      is Err(InvalidClient("demo-web")),
+    )
+  }
+  assert_true(
+    Provider::new("https://id.example.com", [{ ..client, scopes: ["profile"], }])
+    is Err(InvalidClient("demo-web")),
+  )
+}
+
+///|
+test "registered request retains identity scopes state and nonce" {
+  let result = provider().validate_authorization(valid_request()).unwrap()
+  assert_eq(result.client_id, "demo-web")
+  assert_eq(result.scopes, ["openid", "profile"])
+  assert_eq(result.state, Some("caller-state"))
+  assert_eq(result.nonce, Some("caller-nonce"))
+}
+
+///|
+test "unknown clients fail before an interaction can be created" {
+  let request = { ..valid_request(), client_id: "attacker", }
+  assert_true(
+    provider().validate_authorization(request)
+    is Err({ error: "invalid_request", .. }),
+  )
+}
+
+///|
+test "callback matching is exact rather than prefix host or wildcard matching" {
+  for
+    uri in [
+      "http://127.0.0.1:8080/callback/evil", "http://127.0.0.1:8080/callback?next=evil",
+      "http://127.0.0.1:8080/callback#fragment", "http://127.0.0.1:8081/callback",
+      "http://evil.example/callback", "http://127.0.0.1:8080/%63allback",
+    ] {
+    assert_true(
+      provider().validate_authorization({
+        ..valid_request(),
+        redirect_uri: uri,
+      })
+      is Err({ error: "invalid_request", .. }),
+    )
+  }
+}
+
+///|
+test "implicit response type is outside this code flow profile" {
+  assert_true(
+    provider().validate_authorization({
+      ..valid_request(),
+      response_type: "token",
+    })
+    is Err({ error: "unsupported_response_type", .. }),
+  )
+}
+
+///|
+test "OIDC scope is required and privilege escalation is refused" {
+  for
+    scope in [
+      "profile", "openid admin", "openid  profile", "openid\tprofile", "",
+    ] {
+    assert_true(
+      provider().validate_authorization({ ..valid_request(), scope, })
+      is Err({ error: "invalid_scope", .. }),
+    )
+  }
+}
+
+///|
+test "S256 challenge syntax is mandatory" {
+  for
+    challenge in [
+      "", "short", "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-c=", "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
+    ] {
+    assert_true(
+      provider().validate_authorization({
+        ..valid_request(),
+        code_challenge: challenge,
+      })
+      is Err({ error: "invalid_request", .. }),
+    )
+  }
+  assert_true(
+    provider().validate_authorization({
+      ..valid_request(),
+      code_challenge_method: "plain",
+    })
+    is Err({ error: "invalid_request", .. }),
+  )
+}
+
+///|
+test "configuration snapshots caller arrays" {
+  let client = demo_client()
+  let config = Provider::new("https://id.example.com", [client]).unwrap()
+  client.redirect_uris.push("https://attacker.example/callback")
+  client.scopes.push("admin")
+  assert_true(
+    config.validate_authorization({
+      ..valid_request(),
+      redirect_uri: "https://attacker.example/callback",
+    })
+    is Err(_),
+  )
+  assert_true(
+    config.validate_authorization({ ..valid_request(), scope: "openid admin", })
+    is Err(_),
+  )
+}
+
+///|
+test "metadata uses configured issuer and omits future optional endpoints" {
+  let metadata = provider().discovery_preview()
+  guard metadata is Object(fields) else { fail("Expected metadata object") }
+  assert_eq(fields["issuer"], "https://id.example.com")
+  assert_eq(
+    fields["authorization_endpoint"],
+    "https://id.example.com/authorize",
+  )
+  assert_eq(fields["jwks_uri"], "https://id.example.com/jwks")
+  assert_eq(fields["code_challenge_methods_supported"], ["S256"])
+}
