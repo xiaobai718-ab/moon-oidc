@@ -156,7 +156,12 @@ def main():
                 with socket.socket() as probe:
                     probe.bind(('127.0.0.1', 0)); port = probe.getsockname()[1]
                 base = f'http://127.0.0.1:{port}'
-                binary = root / '_build/native/debug/build/cmd/server' / ('server.exe' if os.name == 'nt' else 'server')
+                directory = root / '_build/native/debug/build/cmd/server'
+                # MoonBit uses .exe for Native artifacts on Unix toolchains too.
+                binary = next((directory / name for name in ('server.exe', 'server')
+                               if (directory / name).is_file()), None)
+                if binary is None:
+                    raise SystemExit('Run moon build --target native first')
                 process = subprocess.Popen([str(binary)], cwd=root,
                     env=dict(os.environ, MOON_OIDC_PORT=str(port)), stdout=log, stderr=subprocess.STDOUT,
                     creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)

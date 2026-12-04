@@ -1,5 +1,7 @@
 # MoonOIDC
 
+[![CI](https://github.com/xiaobai718-ab/moon-oidc/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaobai718-ab/moon-oidc/actions/workflows/ci.yml)
+
 MoonBit 原生 OAuth 2.0 / OpenID Connect 授权服务器，主要移植参考：[node-oidc-provider](https://github.com/panva/node-oidc-provider)。
 
 **当前 M1：已跑通登录与授权同意 → 一次性授权码 → PKCE S256 换取凭据 → ID Token 独立公钥验签 → Access Token 访问 UserInfo。**
@@ -57,6 +59,8 @@ curl http://127.0.0.1:3000/userinfo -H "Authorization: Bearer ACCESS_TOKEN"
 已启动服务时，也可执行 python scripts/client_demo.py --base http://127.0.0.1:3000 自动完成演示。脚本生成的 verifier、state、nonce 均为新的随机值。
 
 ## 已支持与验证
+
+GitHub Actions 在 main 推送、PR 和手动触发时，使用固定的 MoonBit 编译器及标准库版本 1.0.0-rc1+3c0520448，在 Ubuntu、Windows 上执行格式检查、Native 检查/单元测试/构建和完整 HTTP 客户端验证。成功运行的实际输入输出报告保存为 mvp-evidence-Linux / mvp-evidence-Windows 构建产物，保留 7 天，可在 Actions 对应运行页下载。
 
 | 端点 | 行为 |
 | --- | --- |

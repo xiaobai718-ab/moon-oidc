@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: Native (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Linux native dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev pkg-config
+
+      - name: Set up MoonBit
+        uses: hustcer/setup-moonbit@618b32d610fecdbe9069cefcc01b7bcdb03ede29 # v1
+        with:
+          version: 1.0.0-rc1+3c0520448
+          core-version: 1.0.0-rc1+3c0520448
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Show toolchain
+        run: moon version --all
+
+      - name: Resolve dependencies
+        run: moon update
+
+      - name: Check formatting
+        run: moon fmt --check
+
+      - name: Check Native types and warnings
+        run: moon check --target native --deny-warn
+
+      - name: Run Native unit tests
+        run: moon test --target native --deny-warn
+
+      - name: Build Native server
+        run: moon build --target native --deny-warn
+
+      - name: Verify login, PKCE, RS256 and UserInfo over HTTP
+        run: python scripts/client_demo.py --report _build/ci/mvp-example.json
+
+      - name: Upload verified client report
+        uses: actions/upload-artifact@v4
+        with:
+          name: mvp-evidence-${{ runner.os }}
+          path: _build/ci/mvp-example.json
+          if-no-files-found: error
+          retention-days: 7
