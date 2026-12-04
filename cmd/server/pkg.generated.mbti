@@ -4,8 +4,10 @@ package "xiaobai718-ab/moon-oidc/cmd/server"
 // Values
 
 // Errors
+type BadInput
 
 // Types and methods
+type SystemEntropy
 
 // Type aliases
 

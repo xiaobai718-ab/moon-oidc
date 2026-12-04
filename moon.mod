@@ -1,6 +1,6 @@
 name = "xiaobai718-ab/moon-oidc"
 
-version = "0.1.0"
+version = "0.2.0"
 
 readme = "README.md"
 
@@ -10,6 +10,11 @@ license = "MIT"
 
 keywords = [ "oauth2", "oidc", "authorization-server" ]
 
-description = "MoonBit OAuth/OIDC authorization server in development: configuration and authorization request validation prototype"
+description = "MoonBit authorization-code + PKCE MVP with login, RS256 ID Tokens, JWKS and UserInfo"
 
 preferred_target = "native"
+
+import {
+  "moonbitstack/mooncrypt@0.5.2",
+  "moonbitstack/moonseed@0.2.1",
+}

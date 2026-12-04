@@ -1,96 +1,84 @@
 # MoonOIDC
 
-使用 MoonBit 实现的 OAuth 2.0 / OpenID Connect 授权服务器项目。
+MoonBit 原生 OAuth 2.0 / OpenID Connect 授权服务器，主要移植参考：[node-oidc-provider](https://github.com/panva/node-oidc-provider)。
 
-**当前阶段：M0 开发原型。可以运行配置检查和授权请求校验，尚不能完成登录或签发任何凭据。**
+**当前 M1：已跑通登录与授权同意 → 一次性授权码 → PKCE S256 换取凭据 → ID Token 独立公钥验签 → Access Token 访问 UserInfo。**
 
-## 项目目标
+## 一条命令复现客户端案例
 
-以 [node-oidc-provider](https://github.com/panva/node-oidc-provider) 为主要移植参考，逐步建立可嵌入、可独立运行的 MoonBit 授权服务器，让网站、客户端和后端服务通过标准协议接入统一身份与应用授权服务。
-
-上游核心实现约 2.1 万行，是本项目的功能与工程参考范围；当前仓库只完成起步里程碑，不代表已经移植上游全部功能，也不承诺与其 JavaScript API 一致。
-
-## 已实现与边界
-
-| 能力 | 当前状态 |
-| --- | --- |
-| MoonBit Native HTTP 开发服务 | 已实现，仅监听 127.0.0.1 |
-| Issuer 配置、客户端注册表、重复 client_id 检查 | 已实现；配置仅支持不含路径的 origin，HTTP 需显式启用 loopback 开发模式 |
-| redirect_uri 精确匹配、response_type 与 scope 检查 | 已实现；当前仅接受 code 和已登记的 OIDC scope |
-| PKCE S256 challenge 格式检查 | 已实现；尚未实现 code_verifier 哈希验证和授权码交换 |
-| Discovery 元数据预览 | 已实现，仅在 /dev/discovery 输出计划配置 |
-| 登录、授权同意、授权码、Token、JWKS 密钥发布 | 待实现 |
-| Refresh、撤销、内省、UserInfo、退出登录 | 待实现 |
-
-标准协议端点当前统一返回 HTTP 503，避免客户端把尚未实现的服务当作可用的身份提供方。开发校验成功只表示输入通过检查，不表示用户已登录或已获授权。
-
-## 快速运行
-
-已验证工具链：MoonBit `0.1.20261126`；使用其标准库 core/async，不依赖 Node.js 或第三方 Mooncakes 包。
+已验证工具链：MoonBit 0.1.20261126、Windows Native；构建需要 MoonBit 支持的 C 工具链，外部验证脚本需要 Python 3（仅标准库）。
 
 ```sh
 moon check --target native --deny-warn
 moon test --target native --deny-warn
 moon build --target native --deny-warn
+python scripts/client_demo.py --report docs/mvp-example.json
+```
+
+客户端自动启动临时 loopback 实例，执行真实 HTTP 登录授权流程、验签和反向检查，再关闭服务。正常输出包括 PASS: authorization code + PKCE login MVP，及身份结果：
+
+```json
+{"sub":"demo-user","name":"Alice (local demo)","email":"alice@example.test","email_verified":false}
+```
+
+- [真实客户端输入、交换请求、完整 Token 响应、验签后 claims 和 UserInfo](docs/mvp-example.json)。记录由实际运行生成；其中 Access Token 已被重放测试撤销，实例和临时私钥已销毁，不能作为另一实例的凭据使用。
+- [流程与重新申报说明](docs/resubmission.md)。
+
+服务端的 HTTP、授权状态机、SHA-256 和 RSA 签名均为 MoonBit。Python 只扮演外部客户端，使用标准库模幂和 SHA-256 独立验证 RS256 PKCS#1 v1.5 签名，不参与服务端凭据生成。
+
+## 手动运行
+
+```sh
 moon run cmd/server --target native
 ```
 
-服务默认运行于 `http://127.0.0.1:3000`。`MOON_OIDC_PORT` 可修改本地端口；`MOON_OIDC_ISSUER` 可指定预览元数据中的固定 issuer，默认与本地地址一致。它不从请求的 Host 头推导 issuer。当前仅验证 Native 目标。
+默认仅监听 http://127.0.0.1:3000。启动时用 OS 熵源生成 RSA-2048 临时密钥，需要等待数秒。MOON_OIDC_PORT 可修改本地端口；MOON_OIDC_DEMO_PASSWORD 可修改演示密码。issuer 固定由本地配置生成，不从请求 Host 推导。
 
-Windows Native 构建需要 MoonBit 支持的 C 工具链。按 MoonBit 官方安装说明准备环境后运行上述命令。
+演示账号：alice / demo-password。浏览器打开下面地址，输入账号密码并选择允许授权：
+
+```text
+http://127.0.0.1:3000/authorize?client_id=demo-web&redirect_uri=http%3A%2F%2F127.0.0.1%3A8080%2Fcallback&response_type=code&scope=openid%20profile%20email&state=demo-state&nonce=demo-nonce&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256
+```
+
+浏览器会跳转到 http://127.0.0.1:8080/callback?code=...&state=demo-state。示例不启动 8080 网页，地址栏 code 即供客户端交换的授权码；自动客户端解析同一条 302 回调。授权码有效 60 秒。
+
+将 CODE 换成实际返回值（PowerShell 使用 curl.exe）：
 
 ```sh
-curl http://127.0.0.1:3000/health
-curl http://127.0.0.1:3000/dev/discovery
+curl -X POST http://127.0.0.1:3000/token -H "Content-Type: application/x-www-form-urlencoded" --data-urlencode "grant_type=authorization_code" --data-urlencode "client_id=demo-web" --data-urlencode "redirect_uri=http://127.0.0.1:8080/callback" --data-urlencode "code=CODE" --data-urlencode "code_verifier=dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
 ```
 
-开发接口支持以下请求。保存为 request.json 后执行下方 curl 命令；PowerShell 可使用 curl.exe。
-
-```json
-{
-  "client_id": "demo-web",
-  "redirect_uri": "http://127.0.0.1:8080/callback",
-  "response_type": "code",
-  "scope": "openid profile",
-  "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
-  "code_challenge_method": "S256"
-}
-```
+响应包含 access_token、token_type=Bearer、expires_in=600、id_token 和 scope。再用实际的 ACCESS_TOKEN 请求：
 
 ```sh
-curl -X POST http://127.0.0.1:3000/dev/validate-authorization -H "Content-Type: application/json" --data-binary @request.json
+curl http://127.0.0.1:3000/userinfo -H "Authorization: Bearer ACCESS_TOKEN"
 ```
 
-有效请求返回 valid=true、code_issued=false；未登记的回调地址、未知客户端、不允许的 scope 或 PKCE 方法会返回 HTTP 400，不重定向到请求提供的地址。开发请求体上限为 8 KiB，读取超时为 5 秒。
+已启动服务时，也可执行 python scripts/client_demo.py --base http://127.0.0.1:3000 自动完成演示。脚本生成的 verifier、state、nonce 均为新的随机值。
 
-## 验证
+## 已支持与验证
 
-12 个单元测试覆盖配置边界、客户端配置快照、回调地址精确匹配、scope 升权拒绝、PKCE 格式和元数据。构建后可运行真实 HTTP 冒烟测试，需要 Python 3：
+| 端点 | 行为 |
+| --- | --- |
+| GET /.well-known/openid-configuration | 实际支持的 code、S256、RS256 配置 |
+| GET /jwks | RSA 公钥，不含私钥 |
+| GET /authorize | 客户端、精确回调、scope、响应类型与 PKCE 校验；创建浏览器绑定的登录交互 |
+| POST /login | 本地账号认证与明确允许/拒绝授权；检查 interaction、HttpOnly cookie 与 Origin |
+| POST /token | form 编码授权码交换；校验客户端、回调、S256 verifier、过期与一次性消费 |
+| GET /userinfo | 使用实际 Access Token，按授权 scope 返回身份字段 |
 
-```sh
-python scripts/smoke.py
-```
+登录交互有效 300 秒，授权码 60 秒，凭据 600 秒。交互/code/access 均使用 OS 256-bit 随机数，熵源失败即停止；授权码重放会撤销关联 Access Token。登录最多 5 次密码尝试；请求读取有大小与超时限制，重复参数被拒绝，状态设有数量上限及过期清理。服务不记录密码或凭据。
 
-该脚本启动临时本地服务，验证正常请求、拒绝路径、Host 头隔离、错误 JSON、请求体限制及未实现端点，然后关闭服务。当前验证不是 OIDC 一致性认证。
+单元测试覆盖 RFC 7636 附录 B 哈希向量、交互/code/access 过期、一次性消费、重试限制、scope 和 NumericDate 数字编码。独立 HTTP 客户端另验证 state/nonce、公钥验签、issuer/audience/exp、UserInfo、错误密码、跨浏览器/Origin、错误 verifier、客户端/回调绑定、拒绝授权、篡改 JWT、重复参数及重放。scripts/smoke.py 为同一客户端验证的兼容入口。
 
-## 本期开发计划
+## 当前边界与后续工作
 
-1. **M0：配置与请求校验**——当前已完成的起步原型。
-2. **M1：授权码主流程**——账号认证接口、登录和授权同意、一次性授权码、S256 verifier 校验及存储接口。
-3. **M2：身份与凭据**——非对称签名、ID/Access Token、真实 Discovery/JWKS/UserInfo、凭据过期与刷新轮换。
-4. **M3：生命周期与互操作**——撤销、内省、退出登录、持久化适配、两个客户端应用接入演示及异常/互操作测试。
+这是完整主流程的本地 MVP，仅支持预注册 public client demo-web、code + S256 与单个开发账号。状态在内存中，签名密钥每次启动重新生成，重启后旧凭据失效。未实现账号数据库、会话 SSO、Refresh Token、撤销/内省端点、动态注册、密钥持久化和轮换；未通过 OIDC 一致性认证或安全审计。目前只提供 loopback HTTP 演示，不用于公网部署。后续继续完善上述生命周期与持久化能力，并接入现成 OIDC 客户端做互操作验证。
 
-本期优先完成可运行、可测试、可复现的授权码 + PKCE 配置，其他高级协议扩展分阶段推进。最终交付包括可复用库、服务端示例、接入演示和运行文档。
+## 结构与来源
 
-## 生态定位
+config.mbt / authorization.mbt 为配置和请求校验；flow.mbt 为可复用状态机，注入 clock、entropy 和 signer；cmd/server 为 HTTP 宿主、开发账号适配和 RS256 signer；scripts/client_demo.py 为独立客户端。
 
-Mooncakes 已有 OAuth/OIDC 客户端、JWT/JOSE 与会话库。MoonHub 仓库也有面向工作流任务的 OIDC 签发实现。本项目重点建设供不同应用接入的通用授权服务器，复用适合的基础组件，逐步补齐服务端授权交互和完整凭据生命周期。
+项目采用 [MIT](LICENSE)。参考 node-oidc-provider（MIT）和协议规范实现服务端子集，不承诺上游全部扩展或 JavaScript API 兼容。后续逐文件移植时保留来源与版权。SHA-256/RSA 使用 moonbitstack/mooncrypt 0.5.2，熵源接口使用 moonbitstack/moonseed 0.2.1（均 Apache-2.0）；OS 熵源由 MoonBit core/env 提供。
 
-## 来源与许可证
-
-本项目采用 [MIT](LICENSE) 许可证。目前代码围绕规范自行编写，尚未逐文件翻译上游源码；后续移植部分将在对应文件标注来源并保留原版权声明。项目与上游维护者无隶属关系。
-
-- [node-oidc-provider](https://github.com/panva/node-oidc-provider)：MIT，主要移植参考，考察版本 48924b4be24cc0b9abb2ee2a6f8fde0167b9335b。
-- [OAuth 2.0 / RFC 6749](https://www.rfc-editor.org/rfc/rfc6749)：授权流程与错误模型。
-- [PKCE / RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)：S256 请求格式；示例 challenge 来自附录 B。
-- [OpenID Connect Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html)：元数据结构。
+规范：[RFC 6749](https://www.rfc-editor.org/rfc/rfc6749)、[RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)、[OIDC Core](https://openid.net/specs/openid-connect-core-1_0.html)、[Discovery](https://openid.net/specs/openid-connect-discovery-1_0.html)、[RFC 7519](https://www.rfc-editor.org/rfc/rfc7519)。

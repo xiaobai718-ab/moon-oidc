@@ -7,6 +7,9 @@ import {
 }
 
 // Values
+pub fn form_encode(String) -> String
+
+pub fn pkce_challenge(String) -> String
 
 // Errors
 
@@ -23,12 +26,30 @@ pub(all) struct AuthorizationRequest {
   nonce : String?
 }
 
+pub struct AuthorizationServer {
+  provider : Provider
+  clock : () -> Int64
+  random : () -> String
+  sign : (@json.Json) -> String
+  pending : Map[String, Interaction]
+  codes : Map[String, CodeGrant]
+  access : Map[String, CodeGrant]
+  used : Map[String, String]
+}
+pub fn AuthorizationServer::begin(Self, AuthorizationRequest, String) -> Result[String, OAuthError]
+pub fn AuthorizationServer::exchange(Self, String, String, String, String) -> Result[@json.Json, OAuthError]
+pub fn AuthorizationServer::login(Self, String, String, String?, consent~ : Bool) -> Result[(String, String?), OAuthError]
+pub fn AuthorizationServer::new(Provider, clock~ : () -> Int64, random~ : () -> String, sign~ : (@json.Json) -> String) -> Self
+pub fn AuthorizationServer::userinfo(Self, String) -> Result[@json.Json, OAuthError]
+
 #derive(Eq, @debug.Debug)
 pub(all) struct Client {
   client_id : String
   redirect_uris : Array[String]
   scopes : Array[String]
 }
+
+type CodeGrant
 
 #derive(Eq, @debug.Debug)
 pub(all) enum ConfigError {
@@ -37,6 +58,8 @@ pub(all) enum ConfigError {
   DuplicateClient(String)
 }
 pub fn ConfigError::message(Self) -> String
+
+type Interaction
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) struct OAuthError {

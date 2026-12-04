@@ -1,0 +1,175 @@
+///|
+let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+
+///|
+fn test_engine(now : Ref[Int64]) -> AuthorizationServer {
+  let count = Ref(0)
+  AuthorizationServer::new(
+    provider(),
+    clock=() => now.val,
+    random=() => {
+      count.val += 1
+      "test-only-id-" + count.val.to_string()
+    },
+    sign=_ => "test-only-signature",
+  )
+}
+
+///|
+fn issue_code(engine : AuthorizationServer) -> String {
+  let id = engine.begin(valid_request(), "browser").unwrap()
+  engine.login(id, "browser", Some("demo-user"), consent=true).unwrap()
+  |> ignore
+  engine.codes.keys().next().unwrap()
+}
+
+///|
+test "PKCE RFC 7636 appendix B vector" {
+  assert_eq(
+    pkce_challenge(verifier),
+    "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+  )
+}
+
+///|
+test "interaction expires before login" {
+  let now = Ref(1000L)
+  let engine = test_engine(now)
+  let id = engine.begin(valid_request(), "browser").unwrap()
+  now.val = 1300L
+  assert_true(
+    engine.login(id, "browser", Some("demo-user"), consent=true) is Err(_),
+  )
+}
+
+///|
+test "code expires before token exchange" {
+  let now = Ref(1000L)
+  let engine = test_engine(now)
+  let code = issue_code(engine)
+  now.val = 1060L
+  assert_true(
+    engine.exchange(code, "demo-web", valid_request().redirect_uri, verifier)
+    is Err({ error: "invalid_grant", .. }),
+  )
+}
+
+///|
+test "incorrect verifier burns authorization code" {
+  let engine = test_engine(Ref(1000L))
+  let code = issue_code(engine)
+  assert_true(
+    engine.exchange(code, "demo-web", valid_request().redirect_uri, "wrong")
+    is Err(_),
+  )
+  assert_true(
+    engine.exchange(code, "demo-web", valid_request().redirect_uri, verifier)
+    is Err(_),
+  )
+}
+
+///|
+test "valid token grants access until expiry" {
+  let now = Ref(1000L)
+  let engine = test_engine(now)
+  let code = issue_code(engine)
+  assert_true(
+    engine.exchange(code, "demo-web", valid_request().redirect_uri, verifier)
+    is Ok(_),
+  )
+  let token = engine.access.keys().next().unwrap()
+  assert_true(engine.userinfo(token) is Ok(_))
+  now.val = 1600L
+  assert_true(engine.userinfo(token) is Err({ error: "invalid_token", .. }))
+}
+
+///|
+test "authorization code replay revokes its access token" {
+  let engine = test_engine(Ref(1000L))
+  let code = issue_code(engine)
+  engine
+  .exchange(code, "demo-web", valid_request().redirect_uri, verifier)
+  .unwrap()
+  |> ignore
+  let token = engine.access.keys().next().unwrap()
+  assert_true(
+    engine.exchange(code, "demo-web", valid_request().redirect_uri, verifier)
+    is Err(_),
+  )
+  assert_true(engine.userinfo(token) is Err(_))
+}
+
+///|
+test "password retries are bounded and browser bound" {
+  let engine = test_engine(Ref(1000L))
+  let id = engine.begin(valid_request(), "browser").unwrap()
+  assert_true(
+    engine.login(id, "attacker", Some("demo-user"), consent=true) is Err(_),
+  )
+  for _ in 0..<5 {
+    assert_true(engine.login(id, "browser", None, consent=true) is Err(_))
+  }
+  assert_true(
+    engine.login(id, "browser", Some("demo-user"), consent=true) is Err(_),
+  )
+}
+
+///|
+test "denying consent creates no code" {
+  let engine = test_engine(Ref(1000L))
+  let id = engine.begin(valid_request(), "browser").unwrap()
+  assert_true(
+    engine.login(id, "browser", Some("demo-user"), consent=false) is Ok(_),
+  )
+  assert_eq(engine.codes.length(), 0)
+}
+
+///|
+test "userinfo releases only authorized scope claims" {
+  let engine = test_engine(Ref(1000L))
+  let id = engine
+    .begin({ ..valid_request(), scope: "openid", }, "browser")
+    .unwrap()
+  engine.login(id, "browser", Some("demo-user"), consent=true).unwrap()
+  |> ignore
+  let code = engine.codes.keys().next().unwrap()
+  engine
+  .exchange(code, "demo-web", valid_request().redirect_uri, verifier)
+  .unwrap()
+  |> ignore
+  let info = engine.userinfo(engine.access.keys().next().unwrap()).unwrap()
+  assert_true(
+    info is Object(fields) &&
+    fields.length() == 1 &&
+    fields.get("sub") == Some(Json::string("demo-user")),
+  )
+}
+
+///|
+test "ID Token NumericDate values are JSON numbers" {
+  let captured = Ref(Json::null())
+  let count = Ref(0)
+  let engine = AuthorizationServer::new(
+    provider(),
+    clock=() => 1000L,
+    random=() => {
+      count.val += 1
+      "test-only-" + count.val.to_string()
+    },
+    sign=claims => {
+      captured.val = claims
+      "test-only-signature"
+    },
+  )
+  let code = issue_code(engine)
+  engine
+  .exchange(code, "demo-web", valid_request().redirect_uri, verifier)
+  .unwrap()
+  |> ignore
+  assert_true(
+    captured.val is Object(fields) &&
+    fields.get("iat") is Some(Number(1000, ..)) &&
+    fields.get("exp") is Some(Number(1600, ..)) &&
+    fields.get("auth_time") is Some(Number(1000, ..)),
+  )
+}

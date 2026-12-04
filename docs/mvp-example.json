@@ -1,0 +1,61 @@
+{
+  "milestone": "M1",
+  "input": {
+    "client_id": "demo-web",
+    "redirect_uri": "http://127.0.0.1:8080/callback",
+    "response_type": "code",
+    "scope": "openid profile email",
+    "code_challenge": "lblnGRV4inO2aabErb4ij36Ch-JopWTUf_HsWEOEOHE",
+    "code_challenge_method": "S256",
+    "state": "8z64UgppkhxNwGujJO9X5g",
+    "nonce": "rG9FotUYbPyFOxrm89IbNw"
+  },
+  "token_request": {
+    "grant_type": "authorization_code",
+    "client_id": "demo-web",
+    "code": "hR67uTC5Lv8boRg1G6D2_c7zsp6d96Dck6DNp4WjV58",
+    "code_verifier": "vonPDc3aJV-1K0s13ipQYM9Z0ETfkkrZMI7SeVBDj3w",
+    "redirect_uri": "http://127.0.0.1:8080/callback"
+  },
+  "token_response": {
+    "access_token": "tOVLb7gppDFYSTcYItiCcoWmVQTerdlLNnqucsJbAHE",
+    "token_type": "Bearer",
+    "expires_in": 600,
+    "id_token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImVwaGVtZXJhbCJ9.eyJpc3MiOiJodHRwOi8vMTI3LjAuMC4xOjYwOTQ0Iiwic3ViIjoiZGVtby11c2VyIiwiYXVkIjoiZGVtby13ZWIiLCJpYXQiOjE3OTYzODI3ODAsImV4cCI6MTc5NjM4MzM4MCwiYXV0aF90aW1lIjoxNzk2MzgyNzgwLCJub25jZSI6InJHOUZvdFVZYlB5Rk94cm04OUliTncifQ.QVDNJx9hsljvLd1n5W3yvTn5dq8Xkk_XwTEX7KxdMFktktdkjPuQdRIUJn5GWZdybB2CiaTjqkRgHbPIbI8cyt9oH13NilIB3CMJbFl1IWN0hXLE_KaIe8F9vTJ9-YEajUC-Z56nMoIQuFgjKqob4UY3h9YMw07RE3v5ON4Nobug0yrXdxaRtGzY_NyHtCVNnLjpYvksq9s2xaxqfQDiTnmG0JgL-9wbOlhD3UxDjEC84w5X1fU7N2tGLtrVoWhFxbarm9O9Z2EbFvIv9l3FIosSMVzzMpvCUyuAI4HyNjklQaaa-dUDcN8BsZJUIIHHRZnl-0hzdkqTton6HtIYpg",
+    "scope": "openid profile email"
+  },
+  "independently_verified_claims": {
+    "iss": "http://127.0.0.1:60944",
+    "sub": "demo-user",
+    "aud": "demo-web",
+    "iat": 1796382780,
+    "exp": 1796383380,
+    "auth_time": 1796382780,
+    "nonce": "rG9FotUYbPyFOxrm89IbNw"
+  },
+  "userinfo": {
+    "sub": "demo-user",
+    "name": "Alice (local demo)",
+    "email": "alice@example.test",
+    "email_verified": false
+  },
+  "checks": [
+    "login+consent",
+    "state+nonce",
+    "S256 exchange",
+    "independent RS256+claims verification",
+    "UserInfo with issued access token",
+    "wrong password",
+    "browser binding",
+    "Origin rejection",
+    "tampered JWT rejection",
+    "code replay rejection and access revocation",
+    "wrong verifier rejection",
+    "client binding",
+    "redirect binding",
+    "failed code consumed",
+    "consent denial",
+    "duplicate parameter rejection"
+  ],
+  "note": "Captured from a real local run. Access token was revoked by replay test; signing key is ephemeral. Not reusable credentials."
+}

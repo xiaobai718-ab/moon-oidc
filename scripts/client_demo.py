@@ -1,0 +1,186 @@
+"""Independent standard-library OAuth/OIDC client and RS256 verifier.
+Run without --base to start and stop the built MoonBit server automatically.
+"""
+import argparse
+import base64
+import hashlib
+import http.cookiejar
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import socket
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+def b64(data):
+    return base64.urlsafe_b64encode(data).rstrip(b'=').decode()
+
+def unb64(value):
+    return base64.urlsafe_b64decode(value + '=' * (-len(value) % 4))
+
+def verify_id_token(token, jwks, issuer, nonce):
+    head, body, signature = token.split('.')
+    header, claims = json.loads(unb64(head)), json.loads(unb64(body))
+    assert header['alg'] == 'RS256' and header['typ'] == 'JWT'
+    key = next(k for k in jwks['keys'] if k['kid'] == header['kid'])
+    n, e = int.from_bytes(unb64(key['n']), 'big'), int.from_bytes(unb64(key['e']), 'big')
+    sig = unb64(signature)
+    width = (n.bit_length() + 7) // 8
+    assert len(sig) == width and int.from_bytes(sig, 'big') < n
+    encoded = pow(int.from_bytes(sig, 'big'), e, n).to_bytes(width, 'big')
+    digest = bytes.fromhex('3031300d060960864801650304020105000420') + hashlib.sha256((head + '.' + body).encode()).digest()
+    expected = b'\x00\x01' + b'\xff' * (width - len(digest) - 3) + b'\x00' + digest
+    assert encoded == expected, 'RS256 signature mismatch'
+    assert claims['iss'] == issuer and claims['aud'] == 'demo-web'
+    assert claims['nonce'] == nonce and claims['sub'] == 'demo-user'
+    assert claims['iat'] <= time.time() + 5 < claims['exp']
+    return claims
+
+class Client:
+    def __init__(self, base):
+        self.base = base
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()), NoRedirect())
+    def request(self, path, form=None, headers=None):
+        data = urllib.parse.urlencode(form).encode() if form is not None else None
+        h = dict(headers or {})
+        if data is not None: h['Content-Type'] = 'application/x-www-form-urlencoded'
+        req = urllib.request.Request(self.base + path, data=data, headers=h)
+        try: response = self.opener.open(req, timeout=30)
+        except urllib.error.HTTPError as error: response = error
+        with response:
+            body = response.read().decode()
+            return response.status, body, response.headers
+    def start(self, extra=''):
+        verifier = b64(secrets.token_bytes(32))
+        params = dict(client_id='demo-web', redirect_uri='http://127.0.0.1:8080/callback',
+            response_type='code', scope='openid profile email',
+            code_challenge=b64(hashlib.sha256(verifier.encode()).digest()),
+            code_challenge_method='S256', state=secrets.token_urlsafe(16), nonce=secrets.token_urlsafe(16))
+        status, html, _ = self.request('/authorize?' + urllib.parse.urlencode(params) + extra)
+        assert status == 200, (status, html)
+        interaction = re.search("name='interaction' value='([^']+)'", html).group(1)
+        return params, verifier, interaction
+    def login(self, interaction, password='demo-password', consent='yes'):
+        return self.request('/login', dict(interaction=interaction, username='alice',
+            password=password, consent=consent), {'Origin': self.base})
+    def exchange(self, code, verifier, **updates):
+        form = dict(grant_type='authorization_code', client_id='demo-web', code=code,
+            redirect_uri='http://127.0.0.1:8080/callback', code_verifier=verifier)
+        form.update(updates)
+        status, body, _ = self.request('/token', form)
+        return status, json.loads(body)
+
+def scenario(base, password):
+    client = Client(base)
+    status, body, _ = client.request('/.well-known/openid-configuration', headers={'Host': 'evil.example'})
+    metadata = json.loads(body)
+    assert status == 200 and metadata['issuer'] == base
+    assert metadata['grant_types_supported'] == ['authorization_code']
+    status, body, _ = client.request('/jwks')
+    jwks = json.loads(body)
+    assert status == 200 and set(jwks['keys'][0]) == {'kty', 'n', 'e', 'use', 'alg', 'kid'}
+    params, verifier, interaction = client.start()
+    # Incorrect credentials and cross-browser attempts cannot obtain a code.
+    assert client.login(interaction, password='incorrect')[0] == 400
+    assert Client(base).login(interaction, password=password)[0] == 400
+    assert client.request('/login', dict(interaction=interaction, username='alice', password=password,
+        consent='yes'), {'Origin': 'https://evil.example'})[0] == 400
+    status, _, headers = client.login(interaction, password=password)
+    assert status == 302
+    location = urllib.parse.urlparse(headers['Location'])
+    assert location.netloc == '127.0.0.1:8080' and location.path == '/callback'
+    callback = urllib.parse.parse_qs(location.query)
+    assert callback['state'] == [params['state']]
+    code = callback['code'][0]
+    status, tokens = client.exchange(code, verifier)
+    assert status == 200 and tokens['token_type'] == 'Bearer'
+    claims = verify_id_token(tokens['id_token'], jwks, base, params['nonce'])
+    status, body, _ = client.request('/userinfo', headers={'Authorization': 'Bearer ' + tokens['access_token']})
+    info = json.loads(body)
+    assert status == 200 and info['sub'] == claims['sub'] and info['email'] == 'alice@example.test'
+    assert client.request('/userinfo', headers={'Authorization': 'Bearer invalid'})[0] == 401
+    # Tampering is rejected by independent client verification.
+    parts = tokens['id_token'].split('.')
+    changed = dict(claims, sub='attacker')
+    tampered = parts[0] + '.' + b64(json.dumps(changed).encode()) + '.' + parts[2]
+    try: verify_id_token(tampered, jwks, base, params['nonce'])
+    except AssertionError: pass
+    else: raise AssertionError('Tampered ID Token accepted')
+    assert client.exchange(code, verifier)[0] == 400
+    assert client.request('/userinfo', headers={'Authorization': 'Bearer ' + tokens['access_token']})[0] == 401
+    checks = ['login+consent', 'state+nonce', 'S256 exchange', 'independent RS256+claims verification',
+        'UserInfo with issued access token', 'wrong password', 'browser binding', 'Origin rejection',
+        'tampered JWT rejection', 'code replay rejection and access revocation']
+    for override in [{'code_verifier': b64(secrets.token_bytes(32))}, {'client_id': 'other'},
+                     {'redirect_uri': 'https://evil.example/callback'}]:
+        _, v, i = client.start()
+        status, _, h = client.login(i, password=password)
+        assert status == 302
+        c = urllib.parse.parse_qs(urllib.parse.urlparse(h['Location']).query)['code'][0]
+        assert client.exchange(c, v, **override)[0] == 400
+        assert client.exchange(c, v)[0] == 400
+    checks += ['wrong verifier rejection', 'client binding', 'redirect binding', 'failed code consumed']
+    _, _, i = client.start()
+    status, _, h = client.login(i, password=password, consent='no')
+    assert status == 302 and 'error=access_denied' in h['Location'] and 'code=' not in h['Location']
+    assert client.request('/authorize?client_id=demo-web&client_id=evil')[0] == 400
+    checks += ['consent denial', 'duplicate parameter rejection']
+    return dict(milestone='M1', input=params, token_request=dict(grant_type='authorization_code',
+        client_id='demo-web', code=code, code_verifier=verifier, redirect_uri=params['redirect_uri']),
+        token_response=tokens, independently_verified_claims=claims, userinfo=info, checks=checks,
+        note='Captured from a real local run. Access token was revoked by replay test; signing key is ephemeral. Not reusable credentials.')
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--base', help='Use an already-running loopback server')
+    parser.add_argument('--report', help='Write actual run evidence JSON')
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parents[1]
+    password = os.environ.get('MOON_OIDC_DEMO_PASSWORD', 'demo-password')
+    process = None
+    with tempfile.TemporaryFile() as log:
+        try:
+            base = args.base
+            if base is None:
+                with socket.socket() as probe:
+                    probe.bind(('127.0.0.1', 0)); port = probe.getsockname()[1]
+                base = f'http://127.0.0.1:{port}'
+                binary = root / '_build/native/debug/build/cmd/server' / ('server.exe' if os.name == 'nt' else 'server')
+                process = subprocess.Popen([str(binary)], cwd=root,
+                    env=dict(os.environ, MOON_OIDC_PORT=str(port)), stdout=log, stderr=subprocess.STDOUT,
+                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+                deadline = time.monotonic() + 90
+                while True:
+                    if process.poll() is not None:
+                        log.seek(0); raise RuntimeError(log.read().decode(errors='replace'))
+                    try:
+                        if Client(base).request('/health')[0] == 200: break
+                    except (OSError, urllib.error.URLError): pass
+                    if time.monotonic() > deadline: raise TimeoutError('Server did not start')
+                    time.sleep(0.2)
+            assert re.fullmatch(r'http://127\.0\.0\.1:[0-9]+', base), 'Use loopback demo only'
+            report = scenario(base, password)
+            if args.report:
+                Path(args.report).parent.mkdir(parents=True, exist_ok=True)
+                Path(args.report).write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding='utf-8')
+            print('PASS: authorization code + PKCE login MVP')
+            for check in report['checks']: print('  PASS', check)
+            print('Verified identity:', report['userinfo'])
+        finally:
+            if process:
+                process.terminate()
+                try: process.wait(timeout=5)
+                except subprocess.TimeoutExpired: process.kill(); process.wait()
+
+if __name__ == '__main__': main()
