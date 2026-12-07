@@ -86,6 +86,18 @@ fn require_string_array(
 }
 
 ///|
+fn optional_string_array(
+  fields : Map[String, Json],
+  name : String,
+) -> Result[Array[String], ConfigError] {
+  match fields.get(name) {
+    Some(Array(_)) => require_string_array(fields, name)
+    Some(_) => Err(InvalidConfig(name + " must be an array of strings"))
+    None => Ok([])
+  }
+}
+
+///|
 fn parse_clients(
   fields : Map[String, Json],
 ) -> Result[Array[Client], ConfigError] {
@@ -119,12 +131,18 @@ fn parse_clients(
           Ok(value) => value
           Err(error) => return Err(error)
         }
+        let post_logout_redirect_uris = match
+          optional_string_array(entry, "post_logout_redirect_uris") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
         clients.push({
           client_id,
           redirect_uris,
           scopes,
           auth_method,
           secret_hash,
+          post_logout_redirect_uris,
         })
       }
     Some(_) => return Err(InvalidConfig("clients must be an array"))

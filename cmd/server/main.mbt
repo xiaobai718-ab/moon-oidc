@@ -176,9 +176,47 @@ async fn main {
             nonce: fields.get("nonce"),
           }
           let browser = random_id()
-          match engine.begin(request, browser) {
+          let cookies = parse_cookies(req.headers.get("Cookie").unwrap_or(""))
+          // One cookie carries both the interaction binding and the session, so a
+          // response never needs two Set-Cookie headers.
+          let (cookie_browser, session) = match cookies.get("moon_oidc") {
+            Some(value) => {
+              let parts = value.split(":").collect()
+              match parts {
+                [b, sid, ..] => (b.to_owned(), Some(sid.to_owned()))
+                _ => (value, None)
+              }
+            }
+            None => (browser, None)
+          }
+          let redirect_uri = request.redirect_uri
+          let state = request.state
+          match engine.begin_session(request, cookie_browser, session) {
             Err(e) => respond(conn, 400, @json.ToJson::to_json(e))
-            Ok(id) => {
+            Ok(@oidc.CodeIssued(code)) => {
+              let location = redirect_uri +
+                (if redirect_uri.contains("?") { "&" } else { "?" }) +
+                "code=" +
+                code +
+                (match state {
+                  Some(value) => "&state=" + @oidc.form_encode(value)
+                  None => ""
+                })
+              conn.send_response(302, "Found", extra_headers={
+                "Location": location,
+                "Cache-Control": "no-store",
+                "Connection": "close",
+                "Referrer-Policy": "no-referrer",
+              })
+              conn.end_response()
+            }
+            Ok(id_or_consent) => {
+              let id = match id_or_consent {
+                @oidc.NeedsLogin(id) => id
+                @oidc.NeedsConsent(id) => id
+                _ => raise BadInput("Unexpected authorization outcome")
+              }
+              let needs_consent = id_or_consent is @oidc.NeedsConsent(_)
               conn.send_response(200, "OK", extra_headers={
                 "Content-Type": "text/html; charset=utf-8",
                 "Cache-Control": "no-store",
@@ -186,23 +224,38 @@ async fn main {
                 "Content-Security-Policy": "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
                 "Referrer-Policy": "no-referrer",
                 "Set-Cookie": "moon_oidc=" +
-                browser +
-                "; HttpOnly; SameSite=Lax; Path=/login; Max-Age=300",
+                cookie_browser +
+                "; HttpOnly; SameSite=Lax; Path=/; Max-Age=28800",
               })
               let client_id = request.client_id
-              let html = "<!doctype html><html lang='zh'><meta charset='utf-8'><title>MoonOIDC 登录与授权</title>" +
-                "<h1>MoonOIDC 登录与授权</h1><p>应用 <strong>" +
+              let intro = "<!doctype html><html lang='zh'><meta charset='utf-8'><title>MoonOIDC 授权</title>" +
+                "<h1>MoonOIDC 授权</h1><p>应用 <strong>" +
                 client_id +
                 "</strong> 请求授权：" +
                 request.scope +
-                "。请使用配置中的本地账号登录。</p>" +
-                "<form method='post' action='/login'><input type='hidden' name='interaction' value='" +
+                "</p>"
+              let html = if needs_consent {
+                intro +
+                "<p>你已登录，确认是否授权。</p>" +
+                "<form method='post' action='/login'>" +
+                "<input type='hidden' name='mode' value='consent'>" +
+                "<input type='hidden' name='interaction' value='" +
+                id +
+                "'>" +
+                "<button name='consent' value='yes'>允许此应用</button>" +
+                "<button name='consent' value='no'>拒绝授权</button></form></html>"
+              } else {
+                intro +
+                "<p>请使用配置中的本地账号登录。</p>" +
+                "<form method='post' action='/login'>" +
+                "<input type='hidden' name='interaction' value='" +
                 id +
                 "'>" +
                 "<label>用户名 <input name='username' autocomplete='username' required></label>" +
                 "<label>密码 <input name='password' type='password' autocomplete='current-password' required></label>" +
                 "<button name='consent' value='yes'>登录并允许此应用</button>" +
                 "<button name='consent' value='no'>登录并拒绝授权</button></form></html>"
+              }
               conn.write(@utf8.encode(html))
               conn.end_response()
             }
@@ -213,24 +266,50 @@ async fn main {
           }
           let fields = parse_form(read_body(conn))
           let cookies = parse_cookies(req.headers.get("Cookie").unwrap_or(""))
-          let username = fields.get("username").unwrap_or("")
-          let submitted = fields.get("password").unwrap_or("")
-          let subject = match accounts.authenticate(username, submitted) {
-            Some(account) => Some(account.subject)
-            None => None
-          }
-          match
+          let cookie_value = required(cookies, "moon_oidc")
+          let decision = fields.get("consent") == Some("yes")
+          let consent_only = fields.get("mode") == Some("consent")
+          let browser_part = cookie_value
+            .split(":")
+            .next()
+            .unwrap_or(cookie_value)
+            .to_owned()
+          let mut opened_session : String? = None
+          let result = if consent_only {
+            engine.approve(
+              required(fields, "interaction"),
+              cookie_value,
+              consent=decision,
+            )
+          } else {
+            let username = fields.get("username").unwrap_or("")
+            let submitted = fields.get("password").unwrap_or("")
+            let subject = match accounts.authenticate(username, submitted) {
+              Some(account) => Some(account.subject)
+              None => None
+            }
+            if subject is Some(value) {
+              opened_session = Some(engine.open_session(value).sid)
+            }
             engine.login(
               required(fields, "interaction"),
-              required(cookies, "moon_oidc"),
+              cookie_value,
               subject,
-              consent=fields.get("consent") == Some("yes"),
-            ) {
+              consent=decision,
+            )
+          }
+          match result {
             Err(e) => respond(conn, 400, @json.ToJson::to_json(e))
             Ok((uri, query)) => {
               // A code that was just issued must be durable before the client is
               // redirected, or a restart could lose it after the redirect.
               persist_state(engine, state_path)
+              // A successful password login becomes a browser session, so the
+              // next authorization request from this browser skips the form.
+              let session_value = match opened_session {
+                Some(sid) => browser_part + ":" + sid
+                None => cookie_value
+              }
               let suffix = query.unwrap_or("")
               let location = uri +
                 (if uri.contains("?") { "&" } else { "?" }) +
@@ -240,8 +319,84 @@ async fn main {
                 "Cache-Control": "no-store",
                 "Connection": "close",
                 "Referrer-Policy": "no-referrer",
-                "Set-Cookie": "moon_oidc=; HttpOnly; SameSite=Lax; Path=/login; Max-Age=0",
+                "Set-Cookie": "moon_oidc=" +
+                session_value +
+                "; HttpOnly; SameSite=Lax; Path=/; Max-Age=28800",
               })
+              conn.end_response()
+            }
+          }
+        } else if req.meth == Get && path == "/end_session" {
+          let query = req.path.split("?").collect()
+          let params = if query.length() == 2 {
+            parse_form(query[1].to_owned())
+          } else {
+            Map([])
+          }
+          let cookies = parse_cookies(req.headers.get("Cookie").unwrap_or(""))
+          let sid = match cookies.get("moon_oidc") {
+            Some(value) => {
+              let parts = value.split(":").collect()
+              if parts.length() >= 2 {
+                Some(parts[1].to_owned())
+              } else {
+                None
+              }
+            }
+            None => None
+          }
+          let client_id = params.get("client_id")
+          let target = params.get("post_logout_redirect_uri")
+          let allowed = match (client_id, target) {
+            (Some(cid), Some(uri)) =>
+              match provider.client(cid) {
+                Some(client) => client.post_logout_redirect_uris.contains(uri)
+                None => false
+              }
+            (None, None) => true
+            _ => false
+          }
+          guard allowed else {
+            raise BadInput("Unregistered post_logout_redirect_uri")
+          }
+          if sid is Some(sid) {
+            engine.close_session(sid)
+            persist_state(engine, state_path)
+          }
+          let clear = "moon_oidc=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"
+          match (client_id, target) {
+            (Some(_), Some(uri)) => {
+              let location = uri +
+                (match params.get("state") {
+                  Some(state) =>
+                    (if uri.contains("?") { "&" } else { "?" }) +
+                    "state=" +
+                    @oidc.form_encode(state)
+                  None => ""
+                })
+              conn.send_response(302, "Found", extra_headers={
+                "Location": location,
+                "Cache-Control": "no-store",
+                "Connection": "close",
+                "Referrer-Policy": "no-referrer",
+                "Set-Cookie": clear,
+              })
+              conn.end_response()
+            }
+            _ => {
+              conn.send_response(200, "OK", extra_headers={
+                "Content-Type": "text/html; charset=utf-8",
+                "Cache-Control": "no-store",
+                "Connection": "close",
+                "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+                "Referrer-Policy": "no-referrer",
+                "Set-Cookie": clear,
+              })
+              conn.write(
+                @utf8.encode(
+                  "<!doctype html><html lang='zh'><meta charset='utf-8'><title>MoonOIDC 退出</title><h1>已退出</h1><p>浏览器会话已结束。已签发的 Access Token 与 ID Token 仍按各自有效期生效。</p></html>",
+                ),
+              )
               conn.end_response()
             }
           }

@@ -6,6 +6,7 @@ fn demo_client() -> Client {
     scopes: ["openid", "profile", "email"],
     auth_method: client_auth_none,
     secret_hash: None,
+    post_logout_redirect_uris: ["http://127.0.0.1:8080/after-logout"],
   }
 }
 
@@ -213,7 +214,10 @@ test "metadata reports configured issuer scopes and only supported grants" {
     fields["introspection_endpoint"],
     "https://id.example.com/introspect",
   )
-  assert_true(!fields.contains("end_session_endpoint"))
+  assert_eq(
+    fields["end_session_endpoint"],
+    "https://id.example.com/end_session",
+  )
 }
 
 ///|

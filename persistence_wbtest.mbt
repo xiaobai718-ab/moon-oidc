@@ -53,7 +53,7 @@ test "a corrupt state document is rejected instead of silently reset" {
   assert_true(engine.restore({ "version": Json::number(1) }) is Err(_))
   assert_true(
     engine.restore({
-      "version": Json::number(3),
+      "version": Json::number(4),
       "codes": Json::array([]),
       "access": Json::array([]),
       "used": Json::array([]),

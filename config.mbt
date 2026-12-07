@@ -9,6 +9,7 @@ pub(all) struct Client {
   scopes : Array[String]
   auth_method : String
   secret_hash : String?
+  post_logout_redirect_uris : Array[String]
 }
 
 ///|
@@ -67,12 +68,16 @@ pub fn Provider::new(
     guard valid_client_auth(client) else {
       return Err(InvalidClient(client.client_id))
     }
+    guard client.post_logout_redirect_uris.all(uri => valid_redirect_uri(uri)) else {
+      return Err(InvalidClient(client.client_id))
+    }
     registry[client.client_id] = {
       client_id: client.client_id,
       redirect_uris: client.redirect_uris.copy(),
       scopes: client.scopes.copy(),
       auth_method: client.auth_method,
       secret_hash: client.secret_hash,
+      post_logout_redirect_uris: client.post_logout_redirect_uris.copy(),
     }
   }
   Ok({ issuer, clients: registry, })
@@ -113,6 +118,7 @@ pub fn Provider::metadata(self : Provider) -> Json {
     "revocation_endpoint_auth_methods_supported": self.client_auth_methods(),
     "introspection_endpoint": self.issuer + "/introspect",
     "introspection_endpoint_auth_methods_supported": self.client_auth_methods(),
+    "end_session_endpoint": self.issuer + "/end_session",
     "scopes_supported": scopes,
     "claims_supported": [
       "sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "name", "email", "email_verified",

@@ -124,16 +124,17 @@ GitHub Actions 在 main 推送、PR 和手动触发时，使用固定的 MoonBit
 | POST /token | 授权码交换（先消费落盘再签发）与 `refresh_token` 轮换；客户端认证（public / Basic / form 密钥） |
 | POST /revoke | RFC 7009 撤销，需客户端认证；只能撤销自己名下的令牌，未知令牌也返回 200 |
 | POST /introspect | RFC 7662 内省，需 confidential 客户端认证，只回应自己名下的令牌 |
+| GET /end_session | RP 发起退出：校验已登记的 `post_logout_redirect_uri`，结束浏览器会话并发重定向 |
 | GET /userinfo | 使用实际 Access Token，按该用户的授权 scope 返回身份字段 |
 | GET /health | 阶段自述与客户端/账号数量，供本地与 CI 探测 |
 
-登录交互有效 300 秒，授权码 60 秒，Access Token 600 秒，Refresh Token 30 天且每次刷新轮换。交互/code/access/refresh 均使用 OS 256-bit 随机数，熵源失败即停止；授权码重放会撤销关联 Access Token，Refresh Token 重放会撤销整个 token family。登录最多 5 次密码尝试；请求读取有大小与超时限制，重复参数被拒绝，状态设有数量上限及过期清理。服务不记录密码或凭据。
+登录交互有效 300 秒，授权码 60 秒，Access Token 600 秒，Refresh Token 30 天且每次刷新轮换，浏览器会话 8 小时。同一浏览器登录一次后，后续授权请求复用会话：已记住同意的客户端直接发码，未记住的只显示同意页（不再要密码）。退出只结束浏览器会话，不会让已签发的 JWT 立即失效。交互/code/access/refresh 均使用 OS 256-bit 随机数，熵源失败即停止；授权码重放会撤销关联 Access Token，Refresh Token 重放会撤销整个 token family。登录最多 5 次密码尝试；请求读取有大小与超时限制，重复参数被拒绝，状态设有数量上限及过期清理。服务不记录密码或凭据。
 
 单元测试覆盖 RFC 7636 附录 B 哈希向量、RFC 7914 的 PBKDF2-HMAC-SHA256 向量、配置解析与冲突、账号认证与 scope 资料映射、交互/code/access 过期、一次性消费、重试限制、scope 和 NumericDate 数字编码，以及状态快照/恢复、已消费码不复活、已用码墓标、密钥记录重生成与轮换窗口。独立 HTTP 客户端另验证 state/nonce、公钥验签、issuer/audience/exp、UserInfo、错误密码、跨浏览器/Origin、错误 verifier、客户端/回调绑定、拒绝授权、篡改 JWT、重复参数、重放，以及多账号 sub/资料、第二客户端 scope 隔离、跨客户端换码、confidential client 认证与 401 语义。scripts/smoke.py 为同一客户端验证的兼容入口。
 
 ## 当前边界与后续工作
 
-这是可运行的本地授权服务器，已支持多客户端（public 与 confidential）、多账号、配置化资料、Refresh Token 轮换与重放撤销、撤销/内省端点、文件持久化和可重启的密钥连续性，但仍不是生产产品：浏览器登录会话（SSO）、RP-Initiated Logout、动态注册尚未实现；持久化是单实例文件后端，没有多实例一致性；未通过 OIDC 一致性认证或安全审计。目前只提供 loopback HTTP 演示，不用于公网部署。
+这是可运行的本地授权服务器，已支持多客户端（public 与 confidential）、多账号、配置化资料、Refresh Token 轮换与重放撤销、撤销/内省端点、浏览器会话 SSO、RP 发起退出、文件持久化和可重启的密钥连续性，但仍不是生产产品：动态注册、前后通道全局退出尚未实现；没有多实例一致性；未通过 OIDC 一致性认证或安全审计。目前只提供 loopback HTTP 演示，不用于公网部署。
 
 ## 结构与来源
 

@@ -46,6 +46,8 @@ pub let refresh_lifetime : Int64
 
 pub fn retire_active(Array[KeyRecord], Int64) -> Array[KeyRecord]
 
+pub let session_lifetime : Int64
+
 pub fn verify_password(String, String) -> Bool
 
 // Errors
@@ -78,6 +80,12 @@ pub struct AppConfig {
 pub fn AppConfig::accounts(Self) -> AccountStore
 pub fn AppConfig::provider(Self) -> Provider
 
+pub(all) enum AuthorizationOutcome {
+  NeedsLogin(String)
+  NeedsConsent(String)
+  CodeIssued(String)
+}
+
 #derive(Eq, @debug.Debug, @json.FromJson)
 pub(all) struct AuthorizationRequest {
   client_id : String
@@ -102,17 +110,24 @@ pub struct AuthorizationServer {
   used : Map[String, String]
   refresh : Map[String, RefreshGrant]
   access_family : Map[String, String]
+  sessions : Map[String, Session]
+  consents : Map[String, Array[String]]
 }
+pub fn AuthorizationServer::approve(Self, String, String, consent~ : Bool) -> Result[(String, String?), OAuthError]
 pub fn AuthorizationServer::begin(Self, AuthorizationRequest, String) -> Result[String, OAuthError]
+pub fn AuthorizationServer::begin_session(Self, AuthorizationRequest, String, String?) -> Result[AuthorizationOutcome, OAuthError]
+pub fn AuthorizationServer::close_session(Self, String) -> Unit
 pub fn AuthorizationServer::consume(Self, String) -> CodeTicket?
 pub fn AuthorizationServer::exchange(Self, String, String, String, String, client_secret? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::introspect(Self, String, String) -> @json.Json
 pub fn AuthorizationServer::login(Self, String, String, String?, consent~ : Bool) -> Result[(String, String?), OAuthError]
 pub fn AuthorizationServer::new(Provider, accounts~ : AccountStore, clock~ : () -> Int64, random~ : () -> String, sign~ : (@json.Json) -> String) -> Self
+pub fn AuthorizationServer::open_session(Self, String) -> Session
 pub fn AuthorizationServer::redeem(Self, CodeTicket, String, String, String, client_secret? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::refresh(Self, String, String, client_secret? : String?, scope? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::restore(Self, @json.Json) -> Result[Unit, String]
 pub fn AuthorizationServer::revoke(Self, String, String) -> Unit
+pub fn AuthorizationServer::session(Self, String) -> Session?
 pub fn AuthorizationServer::snapshot(Self) -> @json.Json
 pub fn AuthorizationServer::userinfo(Self, String) -> Result[@json.Json, OAuthError]
 
@@ -123,6 +138,7 @@ pub(all) struct Client {
   scopes : Array[String]
   auth_method : String
   secret_hash : String?
+  post_logout_redirect_uris : Array[String]
 }
 
 type CodeGrant
@@ -181,6 +197,13 @@ pub fn Provider::new(String, Array[Client], allow_loopback_http? : Bool) -> Resu
 pub fn Provider::validate_authorization(Self, AuthorizationRequest) -> Result[ValidatedAuthorization, OAuthError]
 
 type RefreshGrant
+
+pub(all) struct Session {
+  sid : String
+  subject : String
+  auth_time : Int64
+  expires : Int64
+}
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) struct ValidatedAuthorization {

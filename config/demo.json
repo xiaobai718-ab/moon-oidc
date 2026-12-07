@@ -4,11 +4,13 @@
     {
       "client_id": "demo-web",
       "redirect_uris": ["http://127.0.0.1:8080/callback"],
+      "post_logout_redirect_uris": ["http://127.0.0.1:8080/after-logout"],
       "scopes": ["openid", "profile", "email"]
     },
     {
       "client_id": "demo-app",
       "redirect_uris": ["http://127.0.0.1:8081/callback"],
+      "post_logout_redirect_uris": ["http://127.0.0.1:8081/after-logout"],
       "scopes": ["openid", "profile"]
     },
     {

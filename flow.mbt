@@ -13,6 +13,8 @@ pub struct AuthorizationServer {
   used : Map[String, String]
   refresh : Map[String, RefreshGrant]
   access_family : Map[String, String]
+  sessions : Map[String, Session]
+  consents : Map[String, Array[String]]
 }
 
 ///|
@@ -21,6 +23,7 @@ struct Interaction {
   browser : String
   expires : Int64
   mut attempts : Int32
+  session : String?
 }
 
 ///|
@@ -69,20 +72,82 @@ pub fn AuthorizationServer::new(
     used: Map([]),
     refresh: Map([]),
     access_family: Map([]),
+    sessions: Map([]),
+    consents: Map([]),
   }
 }
 
 ///|
-/// Bound pending state expires after five minutes. No user authentication yet.
+/// A browser login session: the user signed in once and can approve further
+/// authorization requests without retyping a password.
+pub(all) struct Session {
+  sid : String
+  subject : String
+  auth_time : Int64
+  expires : Int64
+}
+
+///|
+/// Outcome of starting an authorization request. A valid session with a stored
+/// consent yields a code immediately; otherwise the host shows a login or a
+/// consent page bound to that interaction.
+pub(all) enum AuthorizationOutcome {
+  NeedsLogin(String)
+  NeedsConsent(String)
+  CodeIssued(String)
+}
+
+///|
+/// Browser sessions live for eight hours. `consents` remembers, per user and
+/// client, which scopes were approved so repeat requests skip the prompt.
+pub let session_lifetime : Int64 = 8L * 60L * 60L
+
+///|
+/// Bound pending state expires after five minutes. Without a session this always
+/// asks for a password.
 pub fn AuthorizationServer::begin(
   self : AuthorizationServer,
   request : AuthorizationRequest,
   browser : String,
 ) -> Result[String, OAuthError] {
-  match self.provider.validate_authorization(request) {
-    Err(e) => Err(e)
-    Ok(request) => {
-      self.cleanup()
+  match self.begin_session(request, browser, None) {
+    Ok(NeedsLogin(id)) => Ok(id)
+    Ok(NeedsConsent(id)) => Ok(id)
+    Ok(CodeIssued(_)) =>
+      Err(oauth_error("invalid_request", "Session cannot start this request"))
+    Err(error) => Err(error)
+  }
+}
+
+///|
+/// Start an authorization request with an optional browser session. A valid
+/// session with a stored consent issues the code directly; otherwise the request
+/// becomes an interaction that the host completes with a password or a consent
+/// decision.
+pub fn AuthorizationServer::begin_session(
+  self : AuthorizationServer,
+  request : AuthorizationRequest,
+  browser : String,
+  session : String?,
+) -> Result[AuthorizationOutcome, OAuthError] {
+  let request = match self.provider.validate_authorization(request) {
+    Ok(request) => request
+    Err(error) => return Err(error)
+  }
+  self.cleanup()
+  let now = (self.clock)()
+  let signed_in = match session {
+    Some(sid) => self.session(sid)
+    None => None
+  }
+  match signed_in {
+    Some(session) if self.consent_allows(session.subject, request) =>
+      Ok(
+        CodeIssued(
+          self.insert_code(request, session.subject, session.auth_time),
+        ),
+      )
+    Some(session) => {
       guard self.pending.length() < 1024 else {
         return Err(
           oauth_error("temporarily_unavailable", "Too many login interactions"),
@@ -92,12 +157,81 @@ pub fn AuthorizationServer::begin(
       self.pending[id] = {
         request,
         browser,
-        expires: (self.clock)() + 300,
+        expires: now + 300,
         attempts: 0,
+        session: Some(session.sid),
       }
-      Ok(id)
+      Ok(NeedsConsent(id))
+    }
+    None => {
+      guard self.pending.length() < 1024 else {
+        return Err(
+          oauth_error("temporarily_unavailable", "Too many login interactions"),
+        )
+      }
+      let id = (self.random)()
+      self.pending[id] = {
+        request,
+        browser,
+        expires: now + 300,
+        attempts: 0,
+        session: None,
+      }
+      Ok(NeedsLogin(id))
     }
   }
+}
+
+///|
+/// Issue an authorization code for an approved request.
+fn AuthorizationServer::insert_code(
+  self : AuthorizationServer,
+  request : ValidatedAuthorization,
+  subject : String,
+  auth_time : Int64,
+) -> String {
+  let code = (self.random)()
+  self.codes[code] = {
+    request,
+    subject,
+    auth_time,
+    expires: (self.clock)() + 60,
+  }
+  code
+}
+
+///|
+/// Whether a stored consent already covers every scope this request asks for.
+fn AuthorizationServer::consent_allows(
+  self : AuthorizationServer,
+  subject : String,
+  request : ValidatedAuthorization,
+) -> Bool {
+  match self.consents.get(subject + "|" + request.client_id) {
+    Some(approved) => request.scopes.all(scope => approved.contains(scope))
+    None => false
+  }
+}
+
+///|
+/// Remember the scopes a user approved for a client, so the next request from
+/// that client does not prompt again.
+fn AuthorizationServer::remember_consent(
+  self : AuthorizationServer,
+  subject : String,
+  request : ValidatedAuthorization,
+) -> Unit {
+  let key = subject + "|" + request.client_id
+  let approved = match self.consents.get(key) {
+    Some(approved) => approved
+    None => []
+  }
+  for scope in request.scopes {
+    if !approved.contains(scope) {
+      approved.push(scope)
+    }
+  }
+  self.consents[key] = approved
 }
 
 ///|
@@ -134,13 +268,87 @@ pub fn AuthorizationServer::login(
       ),
     )
   }
-  let code = (self.random)()
-  self.codes[code] = {
-    request,
+  let code = self.insert_code(request, subject, (self.clock)())
+  self.remember_consent(subject, request)
+  Ok((request.redirect_uri, Some("code=" + code + state_query(request.state))))
+}
+
+///|
+/// Open a browser session after a successful password login. The host stores the
+/// returned sid in an HttpOnly cookie.
+pub fn AuthorizationServer::open_session(
+  self : AuthorizationServer,
+  subject : String,
+) -> Session {
+  let now = (self.clock)()
+  let sid = (self.random)()
+  let session = {
+    sid,
     subject,
-    auth_time: (self.clock)(),
-    expires: (self.clock)() + 60,
+    auth_time: now,
+    expires: now + session_lifetime,
   }
+  self.sessions[sid] = session
+  session
+}
+
+///|
+/// Resolve a browser session id, ignoring expired sessions.
+pub fn AuthorizationServer::session(
+  self : AuthorizationServer,
+  sid : String,
+) -> Session? {
+  match self.sessions.get(sid) {
+    Some(session) if session.expires > (self.clock)() => Some(session)
+    _ => None
+  }
+}
+
+///|
+/// End a browser session. Tokens already issued stay valid; logout is not a
+/// claim that offline JWTs can be revoked.
+pub fn AuthorizationServer::close_session(
+  self : AuthorizationServer,
+  sid : String,
+) -> Unit {
+  self.sessions.remove(sid)
+}
+
+///|
+/// Finish a consent-only interaction: the user is already signed in, so this only
+/// records the decision and issues a code. The browser binding still applies.
+pub fn AuthorizationServer::approve(
+  self : AuthorizationServer,
+  id : String,
+  browser : String,
+  consent~ : Bool,
+) -> Result[(String, String?), OAuthError] {
+  let interaction = match self.pending.get(id) {
+    Some(i) if i.expires > (self.clock)() && i.browser == browser => i
+    _ =>
+      return Err(
+        oauth_error("invalid_request", "Invalid or expired consent interaction"),
+      )
+  }
+  self.pending.remove(id)
+  let request = interaction.request
+  guard consent else {
+    return Ok(
+      (
+        request.redirect_uri,
+        Some("error=access_denied" + state_query(request.state)),
+      ),
+    )
+  }
+  let session = match interaction.session {
+    Some(sid) => self.session(sid)
+    None => None
+  }
+  guard session is Some(session) else {
+    return Err(oauth_error("login_required", "The browser session has ended"))
+  }
+  let code = self.insert_code(request, session.subject, session.auth_time)
+  self.remember_consent(session.subject, request)
   Ok((request.redirect_uri, Some("code=" + code + state_query(request.state))))
 }
 
@@ -259,13 +467,31 @@ pub fn AuthorizationServer::snapshot(self : AuthorizationServer) -> Json {
       "family": Json::string(family),
     })
   }
+  let sessions : Array[Json] = []
+  for _, session in self.sessions {
+    sessions.push({
+      "sid": Json::string(session.sid),
+      "subject": Json::string(session.subject),
+      "auth_time": Json::number(session.auth_time.to_double()),
+      "expires": Json::number(session.expires.to_double()),
+    })
+  }
+  let consents : Array[Json] = []
+  for key, scopes in self.consents {
+    consents.push({
+      "key": Json::string(key),
+      "scopes": Json::array(scopes.map(Json::string)),
+    })
+  }
   {
-    "version": Json::number(2),
+    "version": Json::number(3),
     "codes": Json::array(codes),
     "access": Json::array(access),
     "used": Json::array(used),
     "refresh": Json::array(refresh),
     "access_family": Json::array(access_family),
+    "sessions": Json::array(sessions),
+    "consents": Json::array(consents),
   }
 }
 
@@ -285,7 +511,7 @@ pub fn AuthorizationServer::restore(
       "used": Array(used_items),
       ..
     } &&
-    (version.to_int() == 1 || version.to_int() == 2) else {
+    (version.to_int() == 1 || version.to_int() == 2 || version.to_int() == 3) else {
     return Err("unsupported state document version or shape")
   }
   for item in code_items {
@@ -357,6 +583,45 @@ pub fn AuthorizationServer::restore(
       return Err("malformed access family entry")
     }
     self.access_family[token] = family
+  }
+  let session_items = match json {
+    { "sessions": Array(items), .. } => items
+    _ => []
+  }
+  for item in session_items {
+    guard item
+      is {
+        "sid": String(sid),
+        "subject": String(subject),
+        "auth_time": Number(auth_time, ..),
+        "expires": Number(expires, ..),
+        ..
+      } else {
+      return Err("malformed session entry")
+    }
+    self.sessions[sid] = {
+      sid,
+      subject,
+      auth_time: auth_time.to_int64(),
+      expires: expires.to_int64(),
+    }
+  }
+  let consent_items = match json {
+    { "consents": Array(items), .. } => items
+    _ => []
+  }
+  for item in consent_items {
+    guard item is { "key": String(key), "scopes": Array(scope_items), .. } else {
+      return Err("malformed consent entry")
+    }
+    let scopes : Array[String] = []
+    for scope_item in scope_items {
+      guard scope_item is String(scope) else {
+        return Err("malformed consent scopes")
+      }
+      scopes.push(scope)
+    }
+    self.consents[key] = scopes
   }
   Ok(())
 }
@@ -740,6 +1005,11 @@ fn AuthorizationServer::cleanup(self : AuthorizationServer) -> Unit {
   for (token, grant) in self.refresh.to_array() {
     if grant.expires <= now && !grant.used {
       self.refresh.remove(token)
+    }
+  }
+  for (sid, session) in self.sessions.to_array() {
+    if session.expires <= now {
+      self.sessions.remove(sid)
     }
   }
 }

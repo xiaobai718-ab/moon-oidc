@@ -11,6 +11,7 @@ fn confidential_client() -> Client {
     secret_hash: Some(
       hash_password("client-secret", b"0123456789abcdef", iterations=10_000),
     ),
+    post_logout_redirect_uris: [],
   }
 }
 
