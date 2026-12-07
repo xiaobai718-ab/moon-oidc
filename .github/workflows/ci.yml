@@ -71,6 +71,9 @@ jobs:
       - name: Verify restart, key continuity and code consumption
         run: python scripts/restart_check.py
 
+      - name: Verify two demo relying parties end to end
+        run: python scripts/rp_flow_check.py
+
       - name: Upload verified client report
         uses: actions/upload-artifact@v4
         with:
