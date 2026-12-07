@@ -278,7 +278,7 @@ async fn main {
           let result = if consent_only {
             engine.approve(
               required(fields, "interaction"),
-              cookie_value,
+              browser_part,
               consent=decision,
             )
           } else {
@@ -293,7 +293,7 @@ async fn main {
             }
             engine.login(
               required(fields, "interaction"),
-              cookie_value,
+              browser_part,
               subject,
               consent=decision,
             )
