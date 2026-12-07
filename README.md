@@ -6,7 +6,7 @@
 
 MoonBit 原生 OAuth 2.0 / OpenID Connect 授权服务器，主要移植参考：[node-oidc-provider](https://github.com/panva/node-oidc-provider)。
 
-**当前 M1：已跑通登录与授权同意 → 一次性授权码 → PKCE S256 换取凭据 → ID Token 独立公钥验签 → Access Token 访问 UserInfo。**
+**当前 M2：在 M1 的登录、授权同意、一次性授权码、PKCE S256、RS256 ID Token、Access Token、Discovery/JWKS/UserInfo 之上，增加了可配置的多客户端、多账号、PBKDF2 密码记录与账号/资料适配接口。** 状态仍为内存、签名密钥仍是临时的，持久化、会话、Refresh/撤销/内省/退出属于后续阶段。
 
 ## 一条命令复现客户端案例
 
@@ -30,15 +30,45 @@ python scripts/client_demo.py --report docs/mvp-example.json
 
 服务端的 HTTP、授权状态机、SHA-256 和 RSA 签名均为 MoonBit。Python 只扮演外部客户端，使用标准库模幂和 SHA-256 独立验证 RS256 PKCS#1 v1.5 签名，不参与服务端凭据生成。
 
+## 配置、账号与客户端
+
+服务不再把客户端和账号写死在代码里。默认读取 `config/demo.json`（可用 `MOON_OIDC_CONFIG` 指定其他路径）：
+
+```json
+{
+  "allow_loopback_http": true,
+  "clients": [
+    {"client_id": "demo-web", "redirect_uris": ["http://127.0.0.1:8080/callback"], "scopes": ["openid", "profile", "email"]},
+    {"client_id": "demo-app", "redirect_uris": ["http://127.0.0.1:8081/callback"], "scopes": ["openid", "profile"]}
+  ],
+  "users": [
+    {"sub": "demo-user", "username": "alice", "password_hash": "pbkdf2-sha256$...", "name": "Alice (local demo)", "email": "alice@example.test", "email_verified": false}
+  ]
+}
+```
+
+- `users[].sub` 是该用户的稳定 OIDC subject；`users[].password_hash` 只接受 `pbkdf2-sha256$迭代次数$salt$派生密钥` 记录，不接受明文或普通 SHA-256。
+- 文件里的 `issuer` 可省略：省略时宿主按监听端口生成 `http://127.0.0.1:<port>`（仅当 `allow_loopback_http` 为 true 时合法）；`MOON_OIDC_ISSUER` 可覆盖两者，便于放到 TLS 终止代理之后。
+- 每个客户端有独立回调和 scope；请求未注册的 scope 会在 `/authorize` 直接返回 `invalid_scope`，不同客户端的授权码不能互用。
+
+演示文件内置两个账号：`alice` / `demo-password`（sub `demo-user`）与 `bob` / `bob-password`（sub `demo-user-bob`）。它们只是本地演示凭据，明文密码只写在本文档里，仓库只保存 PBKDF2 记录。
+
+生成新密码记录或校验配置（密码从环境变量读入，不进入 shell 历史或进程参数）：
+
+```sh
+MOON_OIDC_PASSWORD='your-password' moon run cmd/admin --target native -- hash-password
+moon run cmd/admin --target native -- check-config config/demo.json
+```
+
 ## 手动运行
 
 ```sh
 moon run cmd/server --target native
 ```
 
-默认仅监听 http://127.0.0.1:3000。启动时用 OS 熵源生成 RSA-2048 临时密钥，需要等待数秒。MOON_OIDC_PORT 可修改本地端口；MOON_OIDC_DEMO_PASSWORD 可修改演示密码。issuer 固定由本地配置生成，不从请求 Host 推导。
+默认仅监听 http://127.0.0.1:3000，读取 `config/demo.json`。启动时用 OS 熵源生成 RSA-2048 临时密钥，需要等待数秒。`MOON_OIDC_PORT` 修改本地端口，`MOON_OIDC_CONFIG` 指定配置文件，`MOON_OIDC_ISSUER` 覆盖 issuer。issuer 不从请求 Host 推导。
 
-演示账号：alice / demo-password。浏览器打开下面地址，输入账号密码并选择允许授权：
+演示账号：`alice` / `demo-password` 或 `bob` / `bob-password`。浏览器打开下面地址，输入任一账号密码并选择允许授权：
 
 ```text
 http://127.0.0.1:3000/authorize?client_id=demo-web&redirect_uri=http%3A%2F%2F127.0.0.1%3A8080%2Fcallback&response_type=code&scope=openid%20profile%20email&state=demo-state&nonce=demo-nonce&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256
@@ -66,24 +96,25 @@ GitHub Actions 在 main 推送、PR 和手动触发时，使用固定的 MoonBit
 
 | 端点 | 行为 |
 | --- | --- |
-| GET /.well-known/openid-configuration | 实际支持的 code、S256、RS256 配置 |
+| GET /.well-known/openid-configuration | 从实际配置与已实现能力生成：code、S256、RS256、scope 列表 |
 | GET /jwks | RSA 公钥，不含私钥 |
-| GET /authorize | 客户端、精确回调、scope、响应类型与 PKCE 校验；创建浏览器绑定的登录交互 |
-| POST /login | 本地账号认证与明确允许/拒绝授权；检查 interaction、HttpOnly cookie 与 Origin |
+| GET /authorize | 按客户端校验回调和 scope；响应类型与 PKCE 校验；创建浏览器绑定的登录交互 |
+| POST /login | 账号适配器校验 PBKDF2 密码；明确允许/拒绝授权；检查 interaction、HttpOnly cookie 与 Origin |
 | POST /token | form 编码授权码交换；校验客户端、回调、S256 verifier、过期与一次性消费 |
-| GET /userinfo | 使用实际 Access Token，按授权 scope 返回身份字段 |
+| GET /userinfo | 使用实际 Access Token，按该用户的授权 scope 返回身份字段 |
+| GET /health | 阶段自述与客户端/账号数量，供本地与 CI 探测 |
 
 登录交互有效 300 秒，授权码 60 秒，凭据 600 秒。交互/code/access 均使用 OS 256-bit 随机数，熵源失败即停止；授权码重放会撤销关联 Access Token。登录最多 5 次密码尝试；请求读取有大小与超时限制，重复参数被拒绝，状态设有数量上限及过期清理。服务不记录密码或凭据。
 
-单元测试覆盖 RFC 7636 附录 B 哈希向量、交互/code/access 过期、一次性消费、重试限制、scope 和 NumericDate 数字编码。独立 HTTP 客户端另验证 state/nonce、公钥验签、issuer/audience/exp、UserInfo、错误密码、跨浏览器/Origin、错误 verifier、客户端/回调绑定、拒绝授权、篡改 JWT、重复参数及重放。scripts/smoke.py 为同一客户端验证的兼容入口。
+单元测试覆盖 RFC 7636 附录 B 哈希向量、RFC 7914 的 PBKDF2-HMAC-SHA256 向量、配置解析与冲突、账号认证与 scope 资料映射、交互/code/access 过期、一次性消费、重试限制、scope 和 NumericDate 数字编码。独立 HTTP 客户端另验证 state/nonce、公钥验签、issuer/audience/exp、UserInfo、错误密码、跨浏览器/Origin、错误 verifier、客户端/回调绑定、拒绝授权、篡改 JWT、重复参数、重放，以及多账号 sub/资料、第二客户端 scope 隔离和跨客户端换码。scripts/smoke.py 为同一客户端验证的兼容入口。
 
 ## 当前边界与后续工作
 
-这是完整主流程的本地 MVP，仅支持预注册 public client demo-web、code + S256 与单个开发账号。状态在内存中，签名密钥每次启动重新生成，重启后旧凭据失效。未实现账号数据库、会话 SSO、Refresh Token、撤销/内省端点、动态注册、密钥持久化和轮换；未通过 OIDC 一致性认证或安全审计。目前只提供 loopback HTTP 演示，不用于公网部署。后续继续完善上述生命周期与持久化能力，并接入现成 OIDC 客户端做互操作验证。
+这是可运行的本地授权服务器，已支持多客户端、多账号与配置化资料，但仍不是生产产品：状态（交互、授权码、Access Token）在内存中，签名密钥每次启动重新生成，重启后旧凭据失效。未实现持久化存储、浏览器 SSO 会话、confidential client 认证、Refresh Token、撤销/内省端点、退出登录、动态注册、密钥持久化与轮换；未通过 OIDC 一致性认证或安全审计。目前只提供 loopback HTTP 演示，不用于公网部署。后续阶段按交接文档推进持久化、密钥连续性和完整凭据生命周期。
 
 ## 结构与来源
 
-config.mbt / authorization.mbt 为配置和请求校验；flow.mbt 为可复用状态机，注入 clock、entropy 和 signer；cmd/server 为 HTTP 宿主、开发账号适配和 RS256 signer；scripts/client_demo.py 为独立客户端。
+config.mbt / config_file.mbt / account.mbt / password.mbt 为配置、配置解析、账号适配器和密码记录；authorization.mbt 为请求校验；flow.mbt 为可复用状态机，注入账号适配器、clock、entropy 和 signer；cmd/server 为 HTTP 宿主与 RS256 signer；cmd/admin 为密码记录/配置校验工具；scripts/client_demo.py 为独立客户端。
 
 项目采用 [MIT](LICENSE)。参考 node-oidc-provider（MIT）和协议规范实现服务端子集，不承诺上游全部扩展或 JavaScript API 兼容。后续逐文件移植时保留来源与版权。SHA-256/RSA 使用 moonbitstack/mooncrypt 0.5.2，熵源接口使用 moonbitstack/moonseed 0.2.1（均 Apache-2.0）；OS 熵源由 MoonBit core/env 提供。
 

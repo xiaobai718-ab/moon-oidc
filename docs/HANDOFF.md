@@ -32,6 +32,8 @@
 
 2026-12-07 交接复核：格式、Native check/test/build 全部通过，单元测试 22 项通过，真实 HTTP 客户端 16 项检查通过。复核生成的报告放在 _build/handoff/mvp-example.json，未覆盖仓库历史报告。
 
+2026-12-07 接手后复核：在干净检出上重新执行同一命令，格式/check/build 通过，单元测试 22 项通过；沙箱环境无法启动 Python，改用等价的 MoonBit HTTP 客户端（手写 cookie、无重定向跟随、独立解析 chunked、用 JWKS 公钥独立验 RS256）复现同一 16 项检查，全部通过。远端 CI（71e9289）为 success。随后完成 M2 第一切片，见第 4 节与 M2 小节。
+
 已通过的双平台 CI：https://github.com/xiaobai718-ab/moon-oidc/actions/runs/47325042278 。这只是指定提交的通过记录；接手后应查看最新提交的运行结果。
 
 ## 4. 已实现的能力
@@ -39,33 +41,35 @@
 | 能力 | 实际状态 |
 | --- | --- |
 | Native HTTP 宿主 | core/async/http；默认 http://127.0.0.1:3000，仅监听 loopback |
-| 客户端配置与校验 | 库内注册表；宿主当前写死 demo-web 及固定回调 |
+| 配置加载 | `config/demo.json`（MOON_OIDC_CONFIG 可改），多客户端与多账号，issuer 可配置或按端口派生 |
+| 客户端配置与校验 | 库内注册表；两个已注册 public client（demo-web 8080、demo-app 8081）各自回调与 scope |
+| 账号与密码 | PBKDF2-HMAC-SHA256 记录（210k 迭代、每账号随机盐、常量时间比较）；cmd/admin 生成记录与校验配置 |
+| 账号/资料适配 | AccountStore 端口；认证与 UserInfo claims 都经适配器，按该用户授权 scope 返回 |
 | /authorize | 校验客户端、精确回调、code 响应类型、scope、S256 challenge，创建交互并显示表单 |
-| /login | 认证演示账号，明确允许/拒绝授权；校验浏览器绑定、interaction 和提交 Origin（存在时） |
+| /login | 适配器认证账号，明确允许/拒绝授权；校验浏览器绑定、interaction 和提交 Origin（存在时） |
 | /token | 标准 form 编码的 authorization_code 交换；校验 verifier 哈希、客户端、回调、过期和一次性消费 |
 | ID Token | MoonBit RSA-2048 / RS256 签名；包含 iss/sub/aud/iat/exp/auth_time 及请求中的 nonce |
 | Access Token | OS 256-bit 随机不透明令牌，服务端保存关联授权；不是 JWT |
-| Discovery / JWKS | 发布实际支持的配置及 RSA 公钥；不会发布私钥 |
-| /userinfo | Access Token 可实际调用；按 scope 返回 sub/profile/email；演示资料仍固定 |
+| Discovery / JWKS | Discovery 由配置与实际实现能力生成；JWKS 只发布 RSA 公钥 |
+| /userinfo | Access Token 实际可调用；按授权 scope 返回该用户的 sub/name/email |
 | 基本防护 | 精确回调、重复参数拒绝、过期、重试限制、请求读取限制和 OS 熵源失败即停止 |
 | 客户端验证 | Python 标准库独立 HTTP 客户端，独立 RSA 验签与 claims 校验 |
 
-默认账号 alice / demo-password；sub 为 demo-user。密码可用 MOON_OIDC_DEMO_PASSWORD 覆盖，仍属于开发账号适配，不是用户系统。
+默认账号来自 `config/demo.json`：alice / demo-password（sub `demo-user`），bob / bob-password（sub `demo-user-bob`）。明文密码只在 README 与本文中作为本地演示凭据出现，仓库只保存 PBKDF2 记录；这不是用户注册系统，也没有找回密码能力。
 
 交互 300 秒、授权码 60 秒、访问凭据 600 秒。错误的授权码交换会消费 code；code 重放会拒绝请求并撤销关联 Access Token。变更这套语义前先对照标准并保留回归测试。
 
 ## 5. 尚未完成：不要被 README 的项目目标误导
 
-- 账号、密码校验、用户名和 UserInfo 资料仍有硬编码，没有账号数据库或真实认证适配。
-- 只有一个 public client，尚无外部配置加载、confidential client 认证与多应用集成。
+- 账号数据来自配置文件，不是数据库；没有自助注册、找回密码或账号管理后台（本期不要求）。
+- 只有一个 public client 类型；尚未实现 confidential client 认证（client_secret_basic/post）与外部/动态注册。
 - pending/codes/access/used 都是内存 Map，没有持久化及跨实例一致性。
 - RSA 私钥每次启动重建，kid 固定为 ephemeral，没有私钥持久化、轮换与旧公钥保留策略。
 - 没有浏览器登录会话 SSO；当前 cookie 仅绑定一次登录交互。
 - 没有 Refresh Token、标准撤销/内省端点和退出登录协议。
 - 仅运行 loopback HTTP；Provider 的 URL 校验是保守子集，不是完整 URI 实现。配置中支持的 origin 不等于宿主已支持该部署方式。
-- 当前自动客户端直接解析 302 Location；它没有启动真实 8080 callback 网页，也不是一个现成第三方 OIDC SDK。
+- 自动客户端解析 302 Location；还没有启动真实 8080/8081 callback 网页，也不是现成第三方 OIDC SDK。
 - 没有 OIDC 一致性认证、独立安全审计或生产级可用性承诺。
-- Provider::discovery_preview 是 M0 遗留的计划预览，包含未来能力。真实 Discovery 在 cmd/server/main.mbt 中单独组装；以后应统一为实际已启用功能。
 
 ## 6. 代码地图与先读顺序
 
@@ -74,18 +78,24 @@
 | 文件 | 职责 / 接手重点 |
 | --- | --- |
 | moon.mod、moon.pkg | 模块与依赖；Native 为主 |
-| config.mbt | Provider、Client、issuer/回调配置校验与旧预览 |
+| config.mbt | Provider、Client、issuer/回调配置校验，Discovery 生成 |
+| config_file.mbt | JSON 配置文件 → Provider + AccountStore |
+| account.mbt | Account 记录、AccountStore 适配端口、scope→claims 映射 |
+| password.mbt | PBKDF2-HMAC-SHA256 记录生成与常量时间校验 |
 | authorization.mbt | 请求模型、OAuthError、精确回调/scope/S256 请求格式验证 |
-| flow.mbt | AuthorizationServer、交互/code/access 状态机；clock/random/sign 可注入 |
-| cmd/server/main.mbt | HTTP 路由、表单解析、开发账号、RSA 密钥与 signer、页面和实际 Discovery |
-| provider_wbtest.mbt | 12 项配置及请求测试 |
-| flow_wbtest.mbt | 10 项流程、过期、重放、claims 等测试；内部使用测试专用随机数和 signer |
-| scripts/client_demo.py | 独立客户端、RS256 验签和 16 项 HTTP 检查 |
+| flow.mbt | AuthorizationServer、交互/code/access 状态机；账号适配器、clock/random/sign 可注入 |
+| cmd/server/main.mbt | HTTP 路由、表单解析、配置加载、RSA 密钥与 signer、页面 |
+| cmd/admin/main.mbt | 生成密码记录、校验配置（密码从环境变量读入） |
+| config/demo.json | 两个客户端与两个演示账号的默认配置 |
+| provider_wbtest.mbt | 配置/请求/元数据测试 |
+| flow_wbtest.mbt | 流程、过期、重放、claims 等测试；内部使用测试随机数与 signer |
+| password_wbtest.mbt、account_wbtest.mbt、config_file_wbtest.mbt | PBKDF2 向量、账号适配与配置解析测试 |
+| scripts/client_demo.py | 独立客户端、RS256 验签、HTTP 检查（含 M2 多账号/多客户端） |
 | scripts/smoke.py | 同一客户端的兼容入口 |
-| docs/mvp-example.json | 历史真实输入输出证据；里面的凭据已经失效，不能拿来登录 |
+| docs/mvp-example.json | M1 时代的真实输入输出证据；不能拿来登录 |
 | docs/resubmission.md | 当时的复审补充材料，属于阶段记录 |
 | .github/workflows/ci.yml | Ubuntu / Windows 自动检查、测试、构建和端到端验证 |
-| pkg.generated.mbti | moon info 生成的公开接口；不要手工编辑 |
+| pkg.generated.mbti | moon check 生成的公开接口；不要手工编辑 |
 
 当前 flow 没有 IO 暂停点，所以内存 code 消费依靠合作式单线程执行保持原子性。引入异步数据库后，这个前提会失效：必须在存储层使用事务、原子取删或等效机制，不能把 get/remove 之间的竞态带到持久化实现中。
 
@@ -106,6 +116,7 @@ moon fmt --check
 moon check --target native --deny-warn
 moon test --target native --deny-warn
 moon build --target native --deny-warn
+moon run cmd/admin --target native -- check-config config/demo.json
 python scripts/client_demo.py --report _build/handoff/mvp-example.json
 ```
 
@@ -122,6 +133,17 @@ python scripts/client_demo.py --report _build/handoff/mvp-example.json
 任务：让客户端注册、账号认证、用户资料和服务配置脱离硬编码；整理 HTTP 解析、页面与协议状态机边界。保留开发适配器，同时提供实际可使用的认证与资料适配。至少两个客户端配置，保留 code + S256；对确实使用的 confidential client 增加明确的认证方式和测试。
 
 完成条件：两名不同用户得到各自稳定 sub 和资料；两个客户端拥有各自回调与 scope；无法跨客户端换码或访问不属于自己的授权。Discovery 从实际能力生成；已有 M1 脚本继续通过。账号初始化可用 CLI/配置完成，本期不要求大型账号管理后台或自助找回密码系统。
+
+已完成（第一切片，2026-12-07）：
+
+- `config/demo.json` + `load_config` 提供两个客户端（demo-web / demo-app，各自回调与 scope）和两个账号（alice→`demo-user`、bob→`demo-user-bob`）。
+- 账号不再写死在宿主：`AccountStore` 适配端口负责认证与 UserInfo claims，`profile/email` 字段只在授权 scope 下释放，缺失资料不会用placeholder 填充。
+- 密码使用 PBKDF2-HMAC-SHA256 记录（210k 迭代、随机盐、参数随记录保存、常量时间比较），并以 RFC 7914 向量作单元测试；不再接受明文或 fast hash。
+- `cmd/admin` 提供 `hash-password`（从环境变量读密码）与 `check-config`；账号初始化不依赖手写哈希。
+- Discovery 改由 `Provider::metadata()` 生成，删除会预告未实现能力的 `discovery_preview`；grant 列表仍只有 `authorization_code`。
+- 验证：35 项单元测试通过；MoonBit 端到端客户端跑 16 项 M1 回归 + 5 项 M2 检查（两账号不同 sub/资料、第二客户端 scope 隔离、未注册 scope 拒绝、跨客户端换码拒绝且 code 被消费、Discovery 跟随配置）全部通过。
+
+M2 剩余：confidential client 认证（client_secret_basic/post + 测试）。
 
 ### M3：持久化与可重启运行
 
@@ -166,13 +188,15 @@ python scripts/client_demo.py --report _build/handoff/mvp-example.json
 
 以下来自本次代码阅读，属于优先复核项，不等同于已完成的漏洞审计：
 
-1. flow.mbt 的 UserInfo 名称和邮箱是 Alice 固定资料；多用户之前必须改。
-2. 宿主的账户、单客户端、登录文案和 metadata 都写在 main.mbt；扩展后容易漂移，逐步提取，不一次性重写整个工程。
+1. ~~flow.mbt 的 UserInfo 资料固定为 Alice~~ 已修复：UserInfo 现在走 AccountStore，按实际用户与授权 scope 返回。
+2. ~~宿主的账户、单客户端、登录文案和 metadata 写死在 main.mbt~~ 已修复：客户端/账号/资料全部来自配置与适配器，Discovery 由 `Provider::metadata()` 生成。
 3. parse_form 对 '='、query 拆分、百分号和 UTF-8 的支持偏保守；部分解码错误会落入通用 500。补充标准编码与错误响应测试后修复。
-4. /token 的 Content-Type 识别和客户端认证策略需要在扩展时严格化；登录失败次数目前只限制单 interaction，尚非全局/账户速率限制。
+4. /token 的 Content-Type 识别和客户端认证策略需要在扩展时严格化（目前仅支持 public client）；登录失败次数目前只限制单 interaction，尚非全局/账户速率限制。
 5. 浏览器交互 cookie 当前只绑定单次登录；不要直接把它当持久登录会话。多标签和多应用同时登录需专门验证。
-6. 清理触发在部分流程中，部分状态上限仍需复核；压力、失效、重启与拒绝服务边界不能只靠现有 22 项测试推断。
-7. authorization.mbt 和 config.mbt 中有 M0 的旧注释及计划预览，交接后应清理文档漂移，不误判真实端点仍未实现。
+6. 清理触发在部分流程中，部分状态上限仍需复核；压力、失效、重启与拒绝服务边界不能只靠现有测试推断。
+7. ~~authorization.mbt 和 config.mbt 中有 M0 旧注释及计划预览~~ 已修复：`discovery_preview` 删除，注释改为描述实际行为。
+8. 配置文件包含 PBKDF2 记录，但文件本身没有完整性保护；生产部署应限制文件权限并把秘密放到外部密钥/密钥管理系统。
+9. 两个演示账号密码是公开的本地演示凭据；不能用它们说明认证强度。换环境时应当用 cmd/admin 重新生成。
 
 ## 11. 日常开发节奏与停止标准
 

@@ -190,8 +190,8 @@ test "configuration snapshots caller arrays" {
 }
 
 ///|
-test "metadata uses configured issuer and omits future optional endpoints" {
-  let metadata = provider().discovery_preview()
+test "metadata reports configured issuer scopes and only supported grants" {
+  let metadata = provider().metadata()
   guard metadata is Object(fields) else { fail("Expected metadata object") }
   assert_eq(fields["issuer"], "https://id.example.com")
   assert_eq(
@@ -200,4 +200,19 @@ test "metadata uses configured issuer and omits future optional endpoints" {
   )
   assert_eq(fields["jwks_uri"], "https://id.example.com/jwks")
   assert_eq(fields["code_challenge_methods_supported"], ["S256"])
+  assert_eq(fields["scopes_supported"], ["email", "openid", "profile"])
+  // Refresh tokens, revocation and introspection are not implemented yet, so
+  // discovery must not advertise them.
+  assert_eq(fields["grant_types_supported"], ["authorization_code"])
+  assert_true(!fields.contains("revocation_endpoint"))
+  assert_true(!fields.contains("introspection_endpoint"))
+  assert_true(!fields.contains("end_session_endpoint"))
+}
+
+///|
+test "client registry exposes registered clients only" {
+  let config = provider()
+  assert_eq(config.client_ids(), ["demo-web"])
+  assert_true(config.client("demo-web") is Some({ client_id: "demo-web", .. }))
+  assert_true(config.client("other") is None)
 }

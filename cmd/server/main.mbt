@@ -26,22 +26,34 @@ suberror BadInput {
 ///|
 async fn main {
   let port = @env.get_env_var("MOON_OIDC_PORT").unwrap_or("3000")
-  let issuer = "http://127.0.0.1:" + port
-  let provider = @oidc.Provider::new(
-    issuer,
-    [
-      {
-        client_id: "demo-web",
-        redirect_uris: ["http://127.0.0.1:8080/callback"],
-        scopes: ["openid", "profile", "email"],
-      },
-    ],
-    allow_loopback_http=true,
-  ).unwrap()
-  let password = @env.get_env_var("MOON_OIDC_DEMO_PASSWORD").unwrap_or(
-    "demo-password",
-  )
-  guard !password.is_empty() else { abort("Empty demo password") }
+  let path = @env.get_env_var("MOON_OIDC_CONFIG").unwrap_or("config/demo.json")
+  let text = @fs.read_text(path) catch {
+    _ => abort("Cannot read configuration: " + path)
+  }
+  // A configuration that names its issuer keeps it; the loopback demo derives
+  // the issuer from the port it actually listens on. MOON_OIDC_ISSUER overrides
+  // both, so a deployment can sit behind a TLS terminator.
+  let configured = match @json.parse(text) {
+    Object(fields) =>
+      match fields.get("issuer") {
+        Some(String(_)) => true
+        _ => false
+      }
+    _ => false
+  }
+  let derived = "http://127.0.0.1:" + port
+  let issuer_override = match @env.get_env_var("MOON_OIDC_ISSUER") {
+    Some(issuer) => Some(issuer)
+    None => if configured { None } else { Some(derived) }
+  }
+  let config = match @oidc.load_config(text, issuer_override) {
+    Ok(config) => config
+    Err(error) => abort(error.message())
+  }
+  let provider = config.provider()
+  let accounts = config.accounts()
+  let issuer = provider.issuer()
+  guard accounts.length() > 0 else { abort("Configuration has no users") }
   println("Generating ephemeral RSA-2048 signing key...")
   let key = @rsa.PrivateKey::generate(
     SystemEntropy::{ },
@@ -64,6 +76,7 @@ async fn main {
   }
   let engine = @oidc.AuthorizationServer::new(
     provider,
+    accounts~,
     clock=() => (@env.now() / 1000).reinterpret_as_int64(),
     random=random_id,
     sign=claims => {
@@ -88,32 +101,31 @@ async fn main {
       )
     },
   )
-  let metadata : Json = {
-    "issuer": issuer,
-    "authorization_endpoint": issuer + "/authorize",
-    "token_endpoint": issuer + "/token",
-    "jwks_uri": issuer + "/jwks",
-    "userinfo_endpoint": issuer + "/userinfo",
-    "response_types_supported": ["code"],
-    "grant_types_supported": ["authorization_code"],
-    "subject_types_supported": ["public"],
-    "id_token_signing_alg_values_supported": ["RS256"],
-    "token_endpoint_auth_methods_supported": ["none"],
-    "code_challenge_methods_supported": ["S256"],
-    "scopes_supported": ["openid", "profile", "email"],
-    "claims_supported": [
-      "sub", "iss", "aud", "exp", "iat", "nonce", "auth_time", "name", "email", "email_verified",
-    ],
-  }
+  // Discovery is generated from the same registry and capability set the
+  // server uses, so it cannot drift from what is actually implemented.
+  let metadata : Json = provider.metadata()
   let server = @http.Server(@socket.Addr::parse("127.0.0.1:" + port))
   defer server.close()
-  println("MoonOIDC M1: " + issuer + " (loopback demo account: alice)")
+  println(
+    "MoonOIDC M2: " +
+    issuer +
+    " (clients: " +
+    provider.client_ids().length().to_string() +
+    ", accounts: " +
+    accounts.length().to_string() +
+    ")",
+  )
   server.run_forever(
     (req, conn) => {
       try {
         let path = req.path.split("?").next().unwrap_or("")
         if req.meth == Get && path == "/health" {
-          respond(conn, 200, { "milestone": "M1", "token_issuance": true })
+          respond(conn, 200, {
+            "milestone": "M2",
+            "token_issuance": true,
+            "clients": provider.client_ids().length(),
+            "accounts": accounts.length(),
+          })
         } else if req.meth == Get && path == "/.well-known/openid-configuration" {
           respond(conn, 200, metadata)
         } else if req.meth == Get && path == "/jwks" {
@@ -148,8 +160,13 @@ async fn main {
                 browser +
                 "; HttpOnly; SameSite=Lax; Path=/login; Max-Age=300",
               })
+              let client_id = request.client_id
               let html = "<!doctype html><html lang='zh'><meta charset='utf-8'><title>MoonOIDC 登录与授权</title>" +
-                "<h1>MoonOIDC 登录与授权</h1><p>本地演示：demo-web 请求身份信息。账号 alice，默认密码 demo-password。</p>" +
+                "<h1>MoonOIDC 登录与授权</h1><p>应用 <strong>" +
+                client_id +
+                "</strong> 请求授权：" +
+                request.scope +
+                "。请使用配置中的本地账号登录。</p>" +
                 "<form method='post' action='/login'><input type='hidden' name='interaction' value='" +
                 id +
                 "'>" +
@@ -167,11 +184,11 @@ async fn main {
           }
           let fields = parse_form(read_body(conn))
           let cookies = parse_cookies(req.headers.get("Cookie").unwrap_or(""))
-          let subject = if fields.get("username") == Some("alice") &&
-            fields.get("password") == Some(password) {
-            Some("demo-user")
-          } else {
-            None
+          let username = fields.get("username").unwrap_or("")
+          let submitted = fields.get("password").unwrap_or("")
+          let subject = match accounts.authenticate(username, submitted) {
+            Some(account) => Some(account.subject)
+            None => None
           }
           match
             engine.login(

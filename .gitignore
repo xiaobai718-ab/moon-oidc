@@ -5,3 +5,5 @@
 *.log
 
 __pycache__/
+
+/.openseek/

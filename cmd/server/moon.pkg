@@ -1,6 +1,7 @@
 import {
   "xiaobai718-ab/moon-oidc" @oidc,
   "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
   "moonbitlang/core/async/http",
   "moonbitlang/core/async/socket",
   "moonbitlang/core/encoding/utf8",

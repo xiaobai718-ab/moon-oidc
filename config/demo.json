@@ -1,0 +1,33 @@
+{
+  "allow_loopback_http": true,
+  "clients": [
+    {
+      "client_id": "demo-web",
+      "redirect_uris": ["http://127.0.0.1:8080/callback"],
+      "scopes": ["openid", "profile", "email"]
+    },
+    {
+      "client_id": "demo-app",
+      "redirect_uris": ["http://127.0.0.1:8081/callback"],
+      "scopes": ["openid", "profile"]
+    }
+  ],
+  "users": [
+    {
+      "sub": "demo-user",
+      "username": "alice",
+      "password_hash": "pbkdf2-sha256$210000$VvsmiNFfFNET1MybwhGVfQ$oz4W3KXATMUMs9NUScuynDkGBkpwleLyB_f_r0-_PT8",
+      "name": "Alice (local demo)",
+      "email": "alice@example.test",
+      "email_verified": false
+    },
+    {
+      "sub": "demo-user-bob",
+      "username": "bob",
+      "password_hash": "pbkdf2-sha256$210000$bNdxrxkLUU-qaCa4Zg9skA$AL1hDF5t1vmuAeD_YLypKqd8JBN1LSR11_HfG8u7qLg",
+      "name": "Bob (local demo)",
+      "email": "bob@example.test",
+      "email_verified": true
+    }
+  ]
+}

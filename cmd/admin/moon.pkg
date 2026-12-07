@@ -1,0 +1,8 @@
+import {
+  "xiaobai718-ab/moon-oidc" @oidc,
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/env",
+  "moonbitlang/core/string",
+}
+
+pkgtype(kind: "executable")

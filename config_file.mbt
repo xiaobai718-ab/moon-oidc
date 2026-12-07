@@ -1,0 +1,217 @@
+///|
+/// A loaded application configuration: the validated provider registry plus the
+/// account adapter records from the same file. Hosts never hardcode either.
+pub struct AppConfig {
+  priv provider : Provider
+  priv accounts : AccountStore
+}
+
+///|
+pub fn AppConfig::provider(self : AppConfig) -> Provider {
+  self.provider
+}
+
+///|
+pub fn AppConfig::accounts(self : AppConfig) -> AccountStore {
+  self.accounts
+}
+
+///|
+fn config_object(json : Json) -> Result[Map[String, Json], ConfigError] {
+  match json {
+    Object(fields) => Ok(fields)
+    _ => Err(InvalidConfig("the configuration must be a JSON object"))
+  }
+}
+
+///|
+fn require_string(
+  fields : Map[String, Json],
+  name : String,
+) -> Result[String, ConfigError] {
+  match fields.get(name) {
+    Some(String(value)) if !value.is_empty() => Ok(value)
+    Some(String(_)) => Err(InvalidConfig("empty value for " + name))
+    Some(_) => Err(InvalidConfig(name + " must be a string"))
+    None => Err(InvalidConfig("missing " + name))
+  }
+}
+
+///|
+fn optional_string(
+  fields : Map[String, Json],
+  name : String,
+) -> Result[String?, ConfigError] {
+  match fields.get(name) {
+    Some(String(value)) => Ok(Some(value))
+    Some(Null) => Ok(None)
+    Some(_) => Err(InvalidConfig(name + " must be a string"))
+    None => Ok(None)
+  }
+}
+
+///|
+fn require_bool(
+  fields : Map[String, Json],
+  name : String,
+  default~ : Bool,
+) -> Result[Bool, ConfigError] {
+  match fields.get(name) {
+    Some(True) => Ok(true)
+    Some(False) => Ok(false)
+    Some(_) => Err(InvalidConfig(name + " must be a boolean"))
+    None => Ok(default)
+  }
+}
+
+///|
+fn require_string_array(
+  fields : Map[String, Json],
+  name : String,
+) -> Result[Array[String], ConfigError] {
+  match fields.get(name) {
+    Some(Array(items)) => {
+      let values : Array[String] = []
+      for item in items {
+        match item {
+          String(value) => values.push(value)
+          _ => return Err(InvalidConfig(name + " must contain only strings"))
+        }
+      }
+      Ok(values)
+    }
+    Some(_) => Err(InvalidConfig(name + " must be an array of strings"))
+    None => Err(InvalidConfig("missing " + name))
+  }
+}
+
+///|
+fn parse_clients(
+  fields : Map[String, Json],
+) -> Result[Array[Client], ConfigError] {
+  let clients : Array[Client] = []
+  match fields.get("clients") {
+    Some(Array(items)) =>
+      for item in items {
+        let entry = match config_object(item) {
+          Ok(entry) => entry
+          Err(error) => return Err(error)
+        }
+        let client_id = match require_string(entry, "client_id") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        let redirect_uris = match require_string_array(entry, "redirect_uris") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        let scopes = match require_string_array(entry, "scopes") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        clients.push({ client_id, redirect_uris, scopes, })
+      }
+    Some(_) => return Err(InvalidConfig("clients must be an array"))
+    None => return Err(InvalidConfig("missing clients"))
+  }
+  Ok(clients)
+}
+
+///|
+fn parse_accounts(
+  fields : Map[String, Json],
+) -> Result[Array[Account], ConfigError] {
+  let accounts : Array[Account] = []
+  match fields.get("users") {
+    Some(Array(items)) =>
+      for item in items {
+        let entry = match config_object(item) {
+          Ok(entry) => entry
+          Err(error) => return Err(error)
+        }
+        let subject = match require_string(entry, "sub") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        let username = match require_string(entry, "username") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        let password_hash = match require_string(entry, "password_hash") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        let name = match optional_string(entry, "name") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        let email = match optional_string(entry, "email") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        let email_verified = match
+          require_bool(entry, "email_verified", default=false) {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        accounts.push({
+          subject,
+          username,
+          password_hash,
+          name,
+          email,
+          email_verified,
+        })
+      }
+    Some(_) => return Err(InvalidConfig("users must be an array"))
+    None => return Err(InvalidConfig("missing users"))
+  }
+  Ok(accounts)
+}
+
+///|
+/// Parse a configuration file into a provider and account store. `issuer_override`
+/// lets a host derive the issuer from its own listen address while keeping the
+/// file's client registrations; without it the file must name the issuer.
+pub fn load_config(
+  text : String,
+  issuer_override : String?,
+) -> Result[AppConfig, ConfigError] {
+  let parsed = @json.parse(text) catch {
+    _ => return Err(InvalidConfig("the configuration is not valid JSON"))
+  }
+  let fields = match config_object(parsed) {
+    Ok(fields) => fields
+    Err(error) => return Err(error)
+  }
+  let issuer = match issuer_override {
+    Some(issuer) => issuer
+    None =>
+      match require_string(fields, "issuer") {
+        Ok(issuer) => issuer
+        Err(error) => return Err(error)
+      }
+  }
+  let allow_loopback_http = match
+    require_bool(fields, "allow_loopback_http", default=false) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let clients = match parse_clients(fields) {
+    Ok(clients) => clients
+    Err(error) => return Err(error)
+  }
+  let accounts = match parse_accounts(fields) {
+    Ok(accounts) => accounts
+    Err(error) => return Err(error)
+  }
+  let provider = match Provider::new(issuer, clients, allow_loopback_http~) {
+    Ok(provider) => provider
+    Err(error) => return Err(error)
+  }
+  let store = match AccountStore::new(accounts) {
+    Ok(store) => store
+    Err(error) => return Err(error)
+  }
+  Ok({ provider, accounts: store, })
+}

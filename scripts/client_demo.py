@@ -71,8 +71,8 @@ class Client:
         assert status == 200, (status, html)
         interaction = re.search("name='interaction' value='([^']+)'", html).group(1)
         return params, verifier, interaction
-    def login(self, interaction, password='demo-password', consent='yes'):
-        return self.request('/login', dict(interaction=interaction, username='alice',
+    def login(self, interaction, password='demo-password', consent='yes', username='alice'):
+        return self.request('/login', dict(interaction=interaction, username=username,
             password=password, consent=consent), {'Origin': self.base})
     def exchange(self, code, verifier, **updates):
         form = dict(grant_type='authorization_code', client_id='demo-web', code=code,
@@ -80,6 +80,85 @@ class Client:
         form.update(updates)
         status, body, _ = self.request('/token', form)
         return status, json.loads(body)
+
+    def start_for(self, client_id, redirect_uri, scope):
+        verifier = b64(secrets.token_bytes(32))
+        params = dict(client_id=client_id, redirect_uri=redirect_uri, response_type='code',
+            scope=scope, code_challenge=b64(hashlib.sha256(verifier.encode()).digest()),
+            code_challenge_method='S256', state=secrets.token_urlsafe(16), nonce=secrets.token_urlsafe(16))
+        status, html, _ = self.request('/authorize?' + urllib.parse.urlencode(params))
+        return status, html, params, verifier
+    def exchange_for(self, client_id, redirect_uri, code, verifier):
+        status, body, _ = self.request('/token', dict(grant_type='authorization_code',
+            client_id=client_id, redirect_uri=redirect_uri, code=code, code_verifier=verifier))
+        return status, json.loads(body)
+
+def scenario_m2(base):
+    """Multiple configured accounts and clients, plus per-client isolation."""
+    checks = []
+    web = ('demo-web', 'http://127.0.0.1:8080/callback')
+    app = ('demo-app', 'http://127.0.0.1:8081/callback')
+    profiles = {}
+    for username, password in (('alice', 'demo-password'), ('bob', 'bob-password')):
+        client = Client(base)
+        status, html, _, verifier = client.start_for(web[0], web[1], 'openid profile email')
+        assert status == 200, (status, html)
+        interaction = re.search("name='interaction' value='([^']+)'", html).group(1)
+        status, _, headers = client.login(interaction, password=password, username=username)
+        assert status == 302, (username, status)
+        code = urllib.parse.parse_qs(urllib.parse.urlparse(headers['Location']).query)['code'][0]
+        status, tokens = client.exchange_for(web[0], web[1], code, verifier)
+        assert status == 200, (username, tokens)
+        status, body, _ = client.request('/userinfo',
+            headers={'Authorization': 'Bearer ' + tokens['access_token']})
+        assert status == 200
+        profiles[username] = json.loads(body)
+    assert profiles['alice']['sub'] == 'demo-user'
+    assert profiles['alice']['name'] == 'Alice (local demo)'
+    assert profiles['alice']['email'] == 'alice@example.test'
+    assert profiles['bob']['sub'] == 'demo-user-bob'
+    assert profiles['bob']['name'] == 'Bob (local demo)'
+    assert profiles['bob']['email'] == 'bob@example.test'
+    assert profiles['bob']['email_verified'] is True
+    assert profiles['alice']['sub'] != profiles['bob']['sub']
+    checks.append('two accounts get distinct subjects and profiles')
+    client = Client(base)
+    status, html, _, verifier = client.start_for(app[0], app[1], 'openid profile')
+    assert status == 200, (status, html)
+    interaction = re.search("name='interaction' value='([^']+)'", html).group(1)
+    status, _, headers = client.login(interaction, username='alice')
+    assert status == 302
+    code = urllib.parse.parse_qs(urllib.parse.urlparse(headers['Location']).query)['code'][0]
+    status, tokens = client.exchange_for(app[0], app[1], code, verifier)
+    assert status == 200, tokens
+    status, body, _ = client.request('/userinfo',
+        headers={'Authorization': 'Bearer ' + tokens['access_token']})
+    info = json.loads(body)
+    assert info['sub'] == 'demo-user' and info['name'] == 'Alice (local demo)'
+    assert 'email' not in info, info
+    checks.append('second client uses its own redirect URI and scope')
+    verifier = b64(secrets.token_bytes(32))
+    params = dict(client_id=app[0], redirect_uri=app[1], response_type='code',
+        scope='openid profile email', code_challenge=b64(hashlib.sha256(verifier.encode()).digest()),
+        code_challenge_method='S256')
+    status, body, _ = client.request('/authorize?' + urllib.parse.urlencode(params))
+    assert status == 400 and 'invalid_scope' in body, (status, body)
+    checks.append('unregistered scope refused per client')
+    client = Client(base)
+    status, html, _, verifier = client.start_for(web[0], web[1], 'openid profile')
+    interaction = re.search("name='interaction' value='([^']+)'", html).group(1)
+    status, _, headers = client.login(interaction)
+    code = urllib.parse.parse_qs(urllib.parse.urlparse(headers['Location']).query)['code'][0]
+    status, _ = client.exchange_for(app[0], web[1], code, verifier)
+    assert status == 400, 'cross-client exchange was accepted'
+    status, _ = client.exchange_for(web[0], web[1], code, verifier)
+    assert status == 400, 'code survived a cross-client attempt'
+    checks.append('cross-client code exchange refused and code consumed')
+    status, body, _ = client.request('/.well-known/openid-configuration')
+    metadata = json.loads(body)
+    assert 'email' in metadata['scopes_supported']
+    checks.append('discovery follows configuration')
+    return checks
 
 def scenario(base, password):
     client = Client(base)
@@ -136,7 +215,8 @@ def scenario(base, password):
     assert status == 302 and 'error=access_denied' in h['Location'] and 'code=' not in h['Location']
     assert client.request('/authorize?client_id=demo-web&client_id=evil')[0] == 400
     checks += ['consent denial', 'duplicate parameter rejection']
-    return dict(milestone='M1', input=params, token_request=dict(grant_type='authorization_code',
+    checks += scenario_m2(base)
+    return dict(milestone='M2', input=params, token_request=dict(grant_type='authorization_code',
         client_id='demo-web', code=code, code_verifier=verifier, redirect_uri=params['redirect_uri']),
         token_response=tokens, independently_verified_claims=claims, userinfo=info, checks=checks,
         note='Captured from a real local run. Access token was revoked by replay test; signing key is ephemeral. Not reusable credentials.')
@@ -179,9 +259,10 @@ def main():
             if args.report:
                 Path(args.report).parent.mkdir(parents=True, exist_ok=True)
                 Path(args.report).write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding='utf-8')
-            print('PASS: authorization code + PKCE login MVP')
+            print('PASS: authorization code + PKCE login, multi-user and multi-client profiles')
             for check in report['checks']: print('  PASS', check)
             print('Verified identity:', report['userinfo'])
+            print('Checks:', len(report['checks']))
         finally:
             if process:
                 process.terminate()

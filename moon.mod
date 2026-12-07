@@ -1,6 +1,6 @@
 name = "xiaobai718-ab/moon-oidc"
 
-version = "0.2.0"
+version = "0.3.0"
 
 readme = "README.md"
 
@@ -10,7 +10,7 @@ license = "MIT"
 
 keywords = [ "oauth2", "oidc", "authorization-server" ]
 
-description = "MoonBit authorization-code + PKCE MVP with login, RS256 ID Tokens, JWKS and UserInfo"
+description = "MoonBit OAuth 2.0 / OpenID Connect provider: code + PKCE, RS256, multi-client configuration and account adapters"
 
 preferred_target = "native"
 

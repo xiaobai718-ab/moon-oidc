@@ -1,7 +1,9 @@
 ///|
-/// Stateful authorization-code profile. Host injects clock, OS entropy and signer.
+/// Stateful authorization-code profile. Host injects clock, OS entropy, signer
+/// and the account adapter used for authentication records and UserInfo.
 pub struct AuthorizationServer {
   provider : Provider
+  accounts : AccountStore
   clock : () -> Int64
   random : () -> String
   sign : (Json) -> String
@@ -23,18 +25,21 @@ struct Interaction {
 struct CodeGrant {
   request : ValidatedAuthorization
   subject : String
+  auth_time : Int64
   expires : Int64
 }
 
 ///|
 pub fn AuthorizationServer::new(
   provider : Provider,
+  accounts~ : AccountStore,
   clock~ : () -> Int64,
   random~ : () -> String,
   sign~ : (Json) -> String,
 ) -> AuthorizationServer {
   {
     provider,
+    accounts,
     clock,
     random,
     sign,
@@ -108,7 +113,12 @@ pub fn AuthorizationServer::login(
     )
   }
   let code = (self.random)()
-  self.codes[code] = { request, subject, expires: (self.clock)() + 60, }
+  self.codes[code] = {
+    request,
+    subject,
+    auth_time: (self.clock)(),
+    expires: (self.clock)() + 60,
+  }
   Ok((request.redirect_uri, Some("code=" + code + state_query(request.state))))
 }
 
@@ -150,7 +160,7 @@ pub fn AuthorizationServer::exchange(
     "aud": Json::string(client_id),
     "iat": Json::number(now.to_double()),
     "exp": Json::number((now + 600).to_double()),
-    "auth_time": Json::number((grant.expires - 60).to_double()),
+    "auth_time": Json::number(grant.auth_time.to_double()),
   }
   if grant.request.nonce is Some(nonce) {
     claims["nonce"] = Json::string(nonce)
@@ -169,7 +179,9 @@ pub fn AuthorizationServer::exchange(
 }
 
 ///|
-/// The demo subject has claims supplied by the local account adapter.
+/// UserInfo answers come from the injected account adapter, filtered by the
+/// scopes this access token was actually granted. An unknown subject is an
+/// invalid token, never placeholder profile data.
 pub fn AuthorizationServer::userinfo(
   self : AuthorizationServer,
   token : String,
@@ -177,15 +189,15 @@ pub fn AuthorizationServer::userinfo(
   guard self.access.get(token) is Some(grant) && grant.expires > (self.clock)() else {
     return Err(oauth_error("invalid_token", "Invalid or expired access token"))
   }
-  let claims : Map[String, Json] = { "sub": Json::string(grant.subject) }
-  if grant.request.scopes.contains("profile") {
-    claims["name"] = "Alice (local demo)"
+  match self.accounts.claims(grant.subject, grant.request.scopes) {
+    Some(claims) => Ok(Json::object(claims))
+    None =>
+      Err(
+        oauth_error(
+          "invalid_token", "The account for this token is unavailable",
+        ),
+      )
   }
-  if grant.request.scopes.contains("email") {
-    claims["email"] = "alice@example.test"
-    claims["email_verified"] = false
-  }
-  Ok(Json::object(claims))
 }
 
 ///|

@@ -2,10 +2,35 @@
 let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
 
 ///|
+/// Test accounts: the flow engine never authenticates passwords itself, but
+/// UserInfo claims come from this adapter.
+fn test_accounts() -> AccountStore {
+  AccountStore::new([
+    {
+      subject: "demo-user",
+      username: "alice",
+      password_hash: "pbkdf2-sha256$10000$MDEyMzQ1Njc4OWFiY2RlZg$not-a-real-key",
+      name: Some("Alice (test)"),
+      email: Some("alice@example.test"),
+      email_verified: false,
+    },
+    {
+      subject: "demo-user-2",
+      username: "bob",
+      password_hash: "pbkdf2-sha256$10000$MDEyMzQ1Njc4OWFiY2RlZg$not-a-real-key",
+      name: Some("Bob (test)"),
+      email: Some("bob@example.test"),
+      email_verified: true,
+    },
+  ]).unwrap()
+}
+
+///|
 fn test_engine(now : Ref[Int64]) -> AuthorizationServer {
   let count = Ref(0)
   AuthorizationServer::new(
     provider(),
+    accounts=test_accounts(),
     clock=() => now.val,
     random=() => {
       count.val += 1
@@ -151,6 +176,7 @@ test "ID Token NumericDate values are JSON numbers" {
   let count = Ref(0)
   let engine = AuthorizationServer::new(
     provider(),
+    accounts=test_accounts(),
     clock=() => 1000L,
     random=() => {
       count.val += 1

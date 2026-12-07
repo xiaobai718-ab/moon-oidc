@@ -21,6 +21,8 @@ pub(all) enum ConfigError {
   InvalidIssuer
   InvalidClient(String)
   DuplicateClient(String)
+  InvalidAccount(String)
+  InvalidConfig(String)
 }
 
 ///|
@@ -30,6 +32,8 @@ pub fn ConfigError::message(self : ConfigError) -> String {
       "Issuer must be a supported HTTPS origin (or explicit development loopback)"
     InvalidClient(id) => "Invalid client configuration: " + id
     DuplicateClient(id) => "Duplicate client_id: " + id
+    InvalidAccount(reason) => "Invalid account configuration: " + reason
+    InvalidConfig(reason) => "Invalid configuration: " + reason
   }
 }
 
@@ -71,9 +75,19 @@ pub fn Provider::issuer(self : Provider) -> String {
 }
 
 ///|
-/// Return a draft metadata document for development tooling. This is a planned
-/// profile, not an assertion that the listed protocol endpoints work yet.
-pub fn Provider::discovery_preview(self : Provider) -> Json {
+/// Discovery metadata generated from the configuration this build actually
+/// supports. Endpoints and grants appear only when the running server implements
+/// them, so this document cannot advertise capabilities that are not wired yet.
+pub fn Provider::metadata(self : Provider) -> Json {
+  let scopes : Array[String] = []
+  for _, client in self.clients {
+    for scope in client.scopes {
+      if !scopes.contains(scope) {
+        scopes.push(scope)
+      }
+    }
+  }
+  scopes.sort()
   {
     "issuer": self.issuer,
     "authorization_endpoint": self.issuer + "/authorize",
@@ -81,12 +95,35 @@ pub fn Provider::discovery_preview(self : Provider) -> Json {
     "userinfo_endpoint": self.issuer + "/userinfo",
     "jwks_uri": self.issuer + "/jwks",
     "response_types_supported": ["code"],
-    "grant_types_supported": ["authorization_code", "refresh_token"],
+    "grant_types_supported": ["authorization_code"],
     "subject_types_supported": ["public"],
     "id_token_signing_alg_values_supported": ["RS256"],
-    "code_challenge_methods_supported": ["S256"],
     "token_endpoint_auth_methods_supported": ["none"],
+    "code_challenge_methods_supported": ["S256"],
+    "scopes_supported": scopes,
+    "claims_supported": [
+      "sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "name", "email", "email_verified",
+    ],
   }
+}
+
+///|
+/// The client registry as configured, for hosts and tests that need to list or
+/// re-validate registration.
+pub fn Provider::client_ids(self : Provider) -> Array[String] {
+  let ids : Array[String] = []
+  for id, _ in self.clients {
+    ids.push(id)
+  }
+  ids.sort()
+  ids
+}
+
+///|
+/// Look up a registered client, which hosts use to show the requesting
+/// application on the consent page.
+pub fn Provider::client(self : Provider, client_id : String) -> Client? {
+  self.clients.get(client_id)
 }
 
 ///|

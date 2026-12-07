@@ -9,11 +9,47 @@ import {
 // Values
 pub fn form_encode(String) -> String
 
+pub fn hash_password(String, Bytes, iterations? : Int32) -> String
+
+pub fn load_config(String, String?) -> Result[AppConfig, ConfigError]
+
+pub let password_iterations : Int32
+
+pub let password_salt_bytes : Int32
+
+pub fn pbkdf2_sha256(BytesView, BytesView, Int32, Int32) -> Bytes
+
 pub fn pkce_challenge(String) -> String
+
+pub fn verify_password(String, String) -> Bool
 
 // Errors
 
 // Types and methods
+pub(all) struct Account {
+  subject : String
+  username : String
+  password_hash : String
+  name : String?
+  email : String?
+  email_verified : Bool
+}
+
+pub struct AccountStore {
+  // private fields
+}
+pub fn AccountStore::account(Self, String) -> Account?
+pub fn AccountStore::authenticate(Self, String, String) -> Account?
+pub fn AccountStore::claims(Self, String, Array[String]) -> Map[String, @json.Json]?
+pub fn AccountStore::length(Self) -> Int32
+pub fn AccountStore::new(Array[Account]) -> Result[Self, ConfigError]
+
+pub struct AppConfig {
+  // private fields
+}
+pub fn AppConfig::accounts(Self) -> AccountStore
+pub fn AppConfig::provider(Self) -> Provider
+
 #derive(Eq, @debug.Debug, @json.FromJson)
 pub(all) struct AuthorizationRequest {
   client_id : String
@@ -28,6 +64,7 @@ pub(all) struct AuthorizationRequest {
 
 pub struct AuthorizationServer {
   provider : Provider
+  accounts : AccountStore
   clock : () -> Int64
   random : () -> String
   sign : (@json.Json) -> String
@@ -39,7 +76,7 @@ pub struct AuthorizationServer {
 pub fn AuthorizationServer::begin(Self, AuthorizationRequest, String) -> Result[String, OAuthError]
 pub fn AuthorizationServer::exchange(Self, String, String, String, String) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::login(Self, String, String, String?, consent~ : Bool) -> Result[(String, String?), OAuthError]
-pub fn AuthorizationServer::new(Provider, clock~ : () -> Int64, random~ : () -> String, sign~ : (@json.Json) -> String) -> Self
+pub fn AuthorizationServer::new(Provider, accounts~ : AccountStore, clock~ : () -> Int64, random~ : () -> String, sign~ : (@json.Json) -> String) -> Self
 pub fn AuthorizationServer::userinfo(Self, String) -> Result[@json.Json, OAuthError]
 
 #derive(Eq, @debug.Debug)
@@ -56,6 +93,8 @@ pub(all) enum ConfigError {
   InvalidIssuer
   InvalidClient(String)
   DuplicateClient(String)
+  InvalidAccount(String)
+  InvalidConfig(String)
 }
 pub fn ConfigError::message(Self) -> String
 
@@ -70,8 +109,10 @@ pub(all) struct OAuthError {
 pub struct Provider {
   // private fields
 }
-pub fn Provider::discovery_preview(Self) -> @json.Json
+pub fn Provider::client(Self, String) -> Client?
+pub fn Provider::client_ids(Self) -> Array[String]
 pub fn Provider::issuer(Self) -> String
+pub fn Provider::metadata(Self) -> @json.Json
 pub fn Provider::new(String, Array[Client], allow_loopback_http? : Bool) -> Result[Self, ConfigError]
 pub fn Provider::validate_authorization(Self, AuthorizationRequest) -> Result[ValidatedAuthorization, OAuthError]
 
