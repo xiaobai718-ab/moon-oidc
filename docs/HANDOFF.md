@@ -41,6 +41,9 @@
 | 能力 | 实际状态 |
 | --- | --- |
 | Native HTTP 宿主 | core/async/http；默认 http://127.0.0.1:3000，仅监听 loopback |
+| 持久化 | `data/state.json`（MOON_OIDC_DATA）；授权码/授权/已用码墓碑，临时文件+原子重命名 |
+| 签名密钥 | `data/keys.json`；按记录熵流重建同一 RSA-2048，kid 稳定，启动时用公钥校验 |
+| 密钥轮换 | cmd/admin rotate-key；旧 kid 在 168h 重叠窗口内继续发布 |
 | 配置加载 | `config/demo.json`（MOON_OIDC_CONFIG 可改），多客户端与多账号，issuer 可配置或按端口派生 |
 | 客户端配置与校验 | 库内注册表；三个已注册客户端：public demo-web（8080）、public demo-app（8081）、confidential demo-confidential（8082，client_secret_basic） |
 | 客户端认证 | `none` / `client_secret_basic` / `client_secret_post`；密钥以 PBKDF2 记录保存，认证失败 401 + WWW-Authenticate |
@@ -64,8 +67,8 @@
 
 - 账号数据来自配置文件，不是数据库；没有自助注册、找回密码或账号管理后台（本期不要求）。
 - 只有一个 public client 类型和三种客户端认证方式中的子集；没有私钥 JWT 客户端认证、动态注册或对外管理 API。
-- pending/codes/access/used 都是内存 Map，没有持久化及跨实例一致性。
-- RSA 私钥每次启动重建，kid 固定为 ephemeral，没有私钥持久化、轮换与旧公钥保留策略。
+- pending/codes/access/used 中，codes/access/used 已持久化；pending 登录交互仍在内存（5 分钟、浏览器绑定），重启后需重新发起。
+- 持久化是单实例文件后端，没有多实例一致性、分布式锁或事务隔离；并发写入依赖单进程串行执行。
 - 没有浏览器登录会话 SSO；当前 cookie 仅绑定一次登录交互。
 - 没有 Refresh Token、标准撤销/内省端点和退出登录协议。
 - 仅运行 loopback HTTP；Provider 的 URL 校验是保守子集，不是完整 URI 实现。配置中支持的 origin 不等于宿主已支持该部署方式。
@@ -84,10 +87,11 @@
 | account.mbt | Account 记录、AccountStore 适配端口、scope→claims 映射 |
 | password.mbt | PBKDF2-HMAC-SHA256 记录生成与常量时间校验 |
 | authorization.mbt | 请求模型、OAuthError、精确回调/scope/S256 请求格式验证 |
-| flow.mbt | AuthorizationServer、交互/code/access 状态机；账号适配器、clock/random/sign 可注入 |
+| flow.mbt | AuthorizationServer、交互/code/access 状态机、快照/恢复；账号适配器、clock/random/sign 可注入 |
+| keystore.mbt | 密钥记录、熵流录制与重建、JWKS 窗口与轮换 |
 | cmd/server/main.mbt | HTTP 路由、表单解析、配置加载、RSA 密钥与 signer、页面 |
-| cmd/admin/main.mbt | 生成密码记录、校验配置（密码从环境变量读入） |
-| config/demo.json | 两个客户端与两个演示账号的默认配置 |
+| cmd/admin/main.mbt | 生成密码记录、校验配置、轮换密钥（密码从环境变量读入） |
+| config/demo.json | 三个客户端与两个演示账号的默认配置 |
 | provider_wbtest.mbt | 配置/请求/元数据测试 |
 | flow_wbtest.mbt | 流程、过期、重放、claims 等测试；内部使用测试随机数与 signer |
 | password_wbtest.mbt、account_wbtest.mbt、config_file_wbtest.mbt | PBKDF2 向量、账号适配与配置解析测试 |
@@ -154,6 +158,18 @@ M2 已完成；下一阶段为 M3（持久化与密钥连续性）。
 完成条件：按明确策略恢复账号、客户端、授权与有效凭据；重启后已消费 code 不会复活，撤销记录不会丢失。错误、并发交换、写入失败与恢复有测试。账号密码使用成熟的密码哈希方案，不能用明文或普通 SHA-256 代替密码哈希。
 
 同阶段完成密钥安全持久化：私钥与数据配置不进入 Git，kid 标识具体密钥，重启保持身份连续。轮换时新旧公钥按明确期限共存；新令牌使用新 key，旧令牌在有效期与缓存窗口内仍可验证。用真实重启和轮换测试证明，不能只读写文件作演示。
+
+已完成（2026-12-07）：
+
+- 持久化后端选用单实例文件 + 原子替换，而不是引入 SQLite/Redis：状态量小，关键需求是“消费即落盘、重启不回退”，不需要跨实例事务。`data/state.json` 保存未消费授权码、有效 Access Token 授权与已用码墓碑；写入为 `state.json.tmp` + rename，崩溃只会留下旧或新文档。
+- 两阶段交换：`/token` 先 `consume` 授权码并落盘，再 `redeem` 校验并签发。崩溃只会丢码（fail closed），已消费码不会复活。`exchange` 保留为一次性便捷入口，供不持久化的嵌入使用。
+- 恢复策略：损坏/未知版本的状态文件阻止启动，不静默重置；pending 登录交互不入盘（短时浏览器状态，重启需重新发起）。
+- 密钥：mooncrypt 不导出私钥分量，因此 `keys.json` 记录生成时由 `EntropyRecorder` 录下的熵流；重启时用 `moonseed.Replay` 重建同一密钥，并用已存 `n`/`e` 校验，不一致即拒绝启动。kid 随密钥记录持久，JWT 头使用该 kid。
+- 轮换：`cmd/admin rotate-key <data>` 生成新密钥并把旧密钥标记 retired；`jwks_for` 在 168 小时重叠窗口内同时发布新旧公钥，新令牌只用 active key 签名。
+- 文件不进 Git：`/data/`、`/.openseek/` 已加入 .gitignore；密钥文件权限由部署方负责，文档明确说明。
+- 验证：48 项单元测试通过，包括状态快照/恢复、已消费码不复活、已用码墓碑跨恢复、损坏文档拒绝、密钥记录重生成并验签、轮换窗口；端到端增加 4 项真实重启检查（kid 不变、旧 Access Token 仍可用、已消费 code 仍被拒、新令牌可换取），全部通过。
+
+M3 剩余边界：单实例、无分布式锁；写入失败路径以“阻止启动/500 不发令牌”处理，没有独立磁盘故障注入测试。下一阶段为 M4（刷新、撤销、内省、会话与退出）。
 
 ### M4：完整凭据生命周期、会话与退出
 

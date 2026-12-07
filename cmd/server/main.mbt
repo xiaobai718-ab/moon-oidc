@@ -1,18 +1,6 @@
 ///|
-/// Development account adapter; all protocol state is in the reusable library.
-struct SystemEntropy {}
-
-///|
-impl @moonseed.Source for SystemEntropy with fn fill(_, target) {
-  guard @env.rand(target.length()) is Some(bytes) else {
-    raise @moonseed.Unavailable::Platform
-  }
-  for i = 0; i < target.length(); i = i + 1 {
-    target[i] = bytes[i]
-  }
-}
-
-///|
+/// Process-level entropy for identifiers; key material is generated inside the
+/// library, which records its own entropy stream.
 fn random_id() -> String {
   guard @env.rand(32) is Some(bytes) else { abort("OS entropy unavailable") }
   @base64.encode(bytes, padding=false, url_safe=true)
@@ -54,34 +42,60 @@ async fn main {
   let accounts = config.accounts()
   let issuer = provider.issuer()
   guard accounts.length() > 0 else { abort("Configuration has no users") }
-  println("Generating ephemeral RSA-2048 signing key...")
-  let key = @rsa.PrivateKey::generate(
-    SystemEntropy::{ },
-    bits=2048,
-    digest=Sha256,
-    scheme=Pkcs1,
-  )
-  let public = key.public()
-  let jwks : Json = {
-    "keys": [
-      {
-        "kty": "RSA",
-        "use": "sig",
-        "alg": "RS256",
-        "kid": "ephemeral",
-        "n": @base64.encode(public.modulus(), padding=false, url_safe=true),
-        "e": @base64.encode(public.exponent(), padding=false, url_safe=true),
-      },
-    ],
+  // Durable state lives in a data directory that is never committed. Losing it
+  // deliberately invalidates every credential instead of silently resetting a
+  // consumption history.
+  let data_dir = @env.get_env_var("MOON_OIDC_DATA").unwrap_or("data")
+  @fs.mkdir(data_dir, recursive=true, allow_existing=true) catch {
+    _ => abort("Cannot create data directory: " + data_dir)
   }
+  let keys_path = data_dir + "/keys.json"
+  let state_path = data_dir + "/state.json"
+  let now = () => (@env.now() / 1000).reinterpret_as_int64()
+  let stored_text = @fs.read_text(keys_path) catch { _ => "" }
+  let stored_keys = match stored_text {
+    "" => []
+    text =>
+      match
+        @oidc.keys_from_json(@json.parse(text) catch { _ => Json::null() }) {
+        Ok(keys) => keys
+        Err(error) => abort("Invalid key file " + keys_path + ": " + error)
+      }
+  }
+  let keys = match @oidc.active_key(stored_keys) {
+    Some(_) => stored_keys
+    None => {
+      println("Generating RSA-2048 signing key...")
+      let record = @oidc.generate_key("k-" + random_id()[:12].to_owned(), now()) catch {
+        _ => abort("Key generation failed")
+      }
+      let updated = [..stored_keys, record]
+      @fs.write_text(keys_path, @oidc.keys_to_json(updated).stringify()) catch {
+        _ => abort("Cannot write key file " + keys_path)
+      }
+      updated
+    }
+  }
+  let active_key = match @oidc.active_key(keys) {
+    Some(key) => key
+    None => abort("No active signing key")
+  }
+  let signing_key = active_key.private_key() catch {
+    _ => abort("Cannot restore the signing key from " + keys_path)
+  }
+  let jwks : Json = @oidc.jwks_for(keys, now())
   let engine = @oidc.AuthorizationServer::new(
     provider,
     accounts~,
-    clock=() => (@env.now() / 1000).reinterpret_as_int64(),
+    clock=now,
     random=random_id,
     sign=claims => {
       let header = @base64.encode(
-        b"{\"alg\":\"RS256\",\"typ\":\"JWT\",\"kid\":\"ephemeral\"}",
+        @utf8.encode(
+          "{\"alg\":\"RS256\",\"typ\":\"JWT\",\"kid\":\"" +
+          active_key.kid +
+          "\"}",
+        ),
         padding=false,
         url_safe=true,
       )
@@ -95,12 +109,27 @@ async fn main {
       input +
       "." +
       @base64.encode(
-        key.sign(@utf8.encode(input)),
+        signing_key.sign(@utf8.encode(input)),
         padding=false,
         url_safe=true,
       )
     },
   )
+  // Restore durable protocol state. A corrupt file stops the server rather than
+  // starting with an empty (and therefore resurrecting) history.
+  let state_text = @fs.read_text(state_path) catch { _ => "" }
+  if !state_text.is_empty() {
+    let restore = @oidc.AuthorizationServer::restore(
+      engine,
+      @json.parse(state_text) catch {
+        _ => Json::null()
+      },
+    )
+    match restore {
+      Ok(_) => println("Restored protocol state from " + state_path)
+      Err(error) => abort("Invalid state file " + state_path + ": " + error)
+    }
+  }
   // Discovery is generated from the same registry and capability set the
   // server uses, so it cannot drift from what is actually implemented.
   let metadata : Json = provider.metadata()
@@ -199,6 +228,9 @@ async fn main {
             ) {
             Err(e) => respond(conn, 400, @json.ToJson::to_json(e))
             Ok((uri, query)) => {
+              // A code that was just issued must be durable before the client is
+              // redirected, or a restart could lose it after the redirect.
+              persist_state(engine, state_path)
               let suffix = query.unwrap_or("")
               let location = uri +
                 (if uri.contains("?") { "&" } else { "?" }) +
@@ -250,27 +282,48 @@ async fn main {
               Some((_, secret)) => Some(secret)
               None => body_secret
             }
-            match
-              engine.exchange(
-                required(fields, "code"),
-                client_id,
-                required(fields, "redirect_uri"),
-                required(fields, "code_verifier"),
-                client_secret~,
-              ) {
-              Ok(tokens) => respond(conn, 200, tokens)
-              Err(e) =>
-                if e.error == "invalid_client" {
-                  conn.send_response(401, "Unauthorized", extra_headers={
-                    "Content-Type": "application/json; charset=utf-8",
-                    "Cache-Control": "no-store",
-                    "Connection": "close",
-                    "WWW-Authenticate": "Basic realm=\"token\"",
-                  })
-                  conn.write(@utf8.encode(@json.ToJson::to_json(e).stringify()))
-                  conn.end_response()
-                } else {
-                  respond(conn, 400, @json.ToJson::to_json(e))
+            let ticket = engine.consume(required(fields, "code"))
+            // The code must be durably gone before any token is issued, so a
+            // crash between the two phases loses the code instead of
+            // resurrecting it. A failed persist aborts with a 500 and issues
+            // nothing.
+            persist_state(engine, state_path)
+            let redirect_uri = required(fields, "redirect_uri")
+            let verifier = required(fields, "code_verifier")
+            match ticket {
+              None =>
+                respond(conn, 400, {
+                  "error": "invalid_grant",
+                  "error_description": "Invalid, expired or already used authorization code",
+                })
+              Some(ticket) =>
+                match
+                  engine.redeem(
+                    ticket,
+                    client_id,
+                    redirect_uri,
+                    verifier,
+                    client_secret~,
+                  ) {
+                  Ok(tokens) => {
+                    persist_state(engine, state_path)
+                    respond(conn, 200, tokens)
+                  }
+                  Err(e) =>
+                    if e.error == "invalid_client" {
+                      conn.send_response(401, "Unauthorized", extra_headers={
+                        "Content-Type": "application/json; charset=utf-8",
+                        "Cache-Control": "no-store",
+                        "Connection": "close",
+                        "WWW-Authenticate": "Basic realm=\"token\"",
+                      })
+                      conn.write(
+                        @utf8.encode(@json.ToJson::to_json(e).stringify()),
+                      )
+                      conn.end_response()
+                    } else {
+                      respond(conn, 400, @json.ToJson::to_json(e))
+                    }
                 }
             }
           }
@@ -309,6 +362,20 @@ async fn main {
     allow_failure=true,
     max_connections=32,
   )
+}
+
+///|
+/// Persist the durable protocol state. Writing a temporary file and renaming it
+/// over the previous one means a crash leaves either the old or the new document,
+/// never a half-written one.
+async fn persist_state(
+  engine : @oidc.AuthorizationServer,
+  path : String,
+) -> Unit {
+  let text = engine.snapshot().stringify()
+  let tmp = path + ".tmp"
+  @fs.write_text(tmp, text)
+  @fs.rename(tmp, path, replace=true)
 }
 
 ///|

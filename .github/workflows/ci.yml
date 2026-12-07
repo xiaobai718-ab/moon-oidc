@@ -68,6 +68,9 @@ jobs:
       - name: Verify login, PKCE, RS256 and UserInfo over HTTP
         run: python scripts/client_demo.py --report _build/ci/mvp-example.json
 
+      - name: Verify restart, key continuity and code consumption
+        run: python scripts/restart_check.py
+
       - name: Upload verified client report
         uses: actions/upload-artifact@v4
         with:

@@ -93,6 +93,24 @@ curl http://127.0.0.1:3000/userinfo -H "Authorization: Bearer ACCESS_TOKEN"
 
 已启动服务时，也可执行 python scripts/client_demo.py --base http://127.0.0.1:3000 自动完成演示。脚本生成的 verifier、state、nonce 均为新的随机值。
 
+## 持久化、重启与密钥轮换
+
+服务把持久状态放在 `data/`（`MOON_OIDC_DATA` 可改），目录不进入 Git：
+
+- `keys.json`：签名密钥记录。每把密钥用“生成时录下的熵流”保存，重启时重放得到同一把密钥，并用已存公钥校验；不会导出或写出私钥分量，也不会静默换钥。
+- `state.json`：未消费的授权码、有效 Access Token 授权、已用授权码墓碑。写入采用临时文件加原子重命名，崩溃后只会是旧文档或新文档。
+
+关键顺序：`/token` 先消费授权码并落盘，再校验并签发令牌。崩溃只会丢码，不会让已消费的码复活；损坏的状态文件会阻止启动，而不是当成空历史。登录交互（5 分钟、浏览器绑定）仍在内存，重启后需要重新发起。
+
+轮换密钥（旧密钥在 168 小时重叠窗口内继续发布在 JWKS，新令牌用新 kid 签名）：
+
+```sh
+moon run cmd/admin --target native -- rotate-key data
+moon run cmd/server --target native
+```
+
+重启后用旧 Access Token 访问 `/userinfo` 仍有效，已消费的 code 仍被拒绝；这两点由端到端重启用例验证。当前是单实例文件持久化，没有多实例一致性与分布式锁。
+
 ## 已支持与验证
 
 GitHub Actions 在 main 推送、PR 和手动触发时，使用固定的 MoonBit 编译器及标准库版本 1.0.0-rc1+3c0520448，在 Ubuntu、Windows 上执行格式检查、Native 检查/单元测试/构建和完整 HTTP 客户端验证。成功运行的实际输入输出报告保存为 mvp-evidence-Linux / mvp-evidence-Windows 构建产物，保留 7 天，可在 Actions 对应运行页下载。
@@ -109,11 +127,11 @@ GitHub Actions 在 main 推送、PR 和手动触发时，使用固定的 MoonBit
 
 登录交互有效 300 秒，授权码 60 秒，凭据 600 秒。交互/code/access 均使用 OS 256-bit 随机数，熵源失败即停止；授权码重放会撤销关联 Access Token。登录最多 5 次密码尝试；请求读取有大小与超时限制，重复参数被拒绝，状态设有数量上限及过期清理。服务不记录密码或凭据。
 
-单元测试覆盖 RFC 7636 附录 B 哈希向量、RFC 7914 的 PBKDF2-HMAC-SHA256 向量、配置解析与冲突、账号认证与 scope 资料映射、交互/code/access 过期、一次性消费、重试限制、scope 和 NumericDate 数字编码。独立 HTTP 客户端另验证 state/nonce、公钥验签、issuer/audience/exp、UserInfo、错误密码、跨浏览器/Origin、错误 verifier、客户端/回调绑定、拒绝授权、篡改 JWT、重复参数、重放，以及多账号 sub/资料、第二客户端 scope 隔离和跨客户端换码。scripts/smoke.py 为同一客户端验证的兼容入口。
+单元测试覆盖 RFC 7636 附录 B 哈希向量、RFC 7914 的 PBKDF2-HMAC-SHA256 向量、配置解析与冲突、账号认证与 scope 资料映射、交互/code/access 过期、一次性消费、重试限制、scope 和 NumericDate 数字编码，以及状态快照/恢复、已消费码不复活、已用码墓标、密钥记录重生成与轮换窗口。独立 HTTP 客户端另验证 state/nonce、公钥验签、issuer/audience/exp、UserInfo、错误密码、跨浏览器/Origin、错误 verifier、客户端/回调绑定、拒绝授权、篡改 JWT、重复参数、重放，以及多账号 sub/资料、第二客户端 scope 隔离、跨客户端换码、confidential client 认证与 401 语义。scripts/smoke.py 为同一客户端验证的兼容入口。
 
 ## 当前边界与后续工作
 
-这是可运行的本地授权服务器，已支持多客户端、多账号与配置化资料，但仍不是生产产品：状态（交互、授权码、Access Token）在内存中，签名密钥每次启动重新生成，重启后旧凭据失效。未实现持久化存储、浏览器 SSO 会话、confidential client 认证、Refresh Token、撤销/内省端点、退出登录、动态注册、密钥持久化与轮换；未通过 OIDC 一致性认证或安全审计。目前只提供 loopback HTTP 演示，不用于公网部署。后续阶段按交接文档推进持久化、密钥连续性和完整凭据生命周期。
+这是可运行的本地授权服务器，已支持多客户端（public 与 confidential）、多账号、配置化资料、文件持久化和可重启的密钥连续性，但仍不是生产产品：会话、Refresh Token、撤销/内省端点、退出登录和动态注册尚未实现；持久化是单实例文件后端，没有多实例一致性；未通过 OIDC 一致性认证或安全审计。目前只提供 loopback HTTP 演示，不用于公网部署。
 
 ## 结构与来源
 

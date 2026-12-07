@@ -4,9 +4,12 @@ package "xiaobai718-ab/moon-oidc"
 import {
   "moonbitlang/core/debug",
   "moonbitlang/core/json",
+  "moonbitstack/mooncrypt/rsa",
 }
 
 // Values
+pub fn active_key(Array[KeyRecord]) -> KeyRecord?
+
 pub let client_auth_basic : String
 
 pub let client_auth_none : String
@@ -15,7 +18,19 @@ pub let client_auth_post : String
 
 pub fn form_encode(String) -> String
 
+pub fn generate_key(String, Int64, bits? : Int32) -> KeyRecord raise
+
 pub fn hash_password(String, Bytes, iterations? : Int32) -> String
+
+pub fn jwks_for(Array[KeyRecord], Int64) -> @json.Json
+
+pub fn key_is_published(KeyRecord, Int64) -> Bool
+
+pub let key_overlap_seconds : Int64
+
+pub fn keys_from_json(@json.Json) -> Result[Array[KeyRecord], String]
+
+pub fn keys_to_json(Array[KeyRecord]) -> @json.Json
 
 pub fn load_config(String, String?) -> Result[AppConfig, ConfigError]
 
@@ -27,9 +42,14 @@ pub fn pbkdf2_sha256(BytesView, BytesView, Int32, Int32) -> Bytes
 
 pub fn pkce_challenge(String) -> String
 
+pub fn retire_active(Array[KeyRecord], Int64) -> Array[KeyRecord]
+
 pub fn verify_password(String, String) -> Bool
 
 // Errors
+pub suberror KeyRestoreFailed {
+  KeyRestoreFailed
+}
 
 // Types and methods
 pub(all) struct Account {
@@ -80,9 +100,13 @@ pub struct AuthorizationServer {
   used : Map[String, String]
 }
 pub fn AuthorizationServer::begin(Self, AuthorizationRequest, String) -> Result[String, OAuthError]
+pub fn AuthorizationServer::consume(Self, String) -> CodeTicket?
 pub fn AuthorizationServer::exchange(Self, String, String, String, String, client_secret? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::login(Self, String, String, String?, consent~ : Bool) -> Result[(String, String?), OAuthError]
 pub fn AuthorizationServer::new(Provider, accounts~ : AccountStore, clock~ : () -> Int64, random~ : () -> String, sign~ : (@json.Json) -> String) -> Self
+pub fn AuthorizationServer::redeem(Self, CodeTicket, String, String, String, client_secret? : String?) -> Result[@json.Json, OAuthError]
+pub fn AuthorizationServer::restore(Self, @json.Json) -> Result[Unit, String]
+pub fn AuthorizationServer::snapshot(Self) -> @json.Json
 pub fn AuthorizationServer::userinfo(Self, String) -> Result[@json.Json, OAuthError]
 
 #derive(Eq, @debug.Debug)
@@ -96,6 +120,18 @@ pub(all) struct Client {
 
 type CodeGrant
 
+pub(all) struct CodeTicket {
+  code : String
+  client_id : String
+  redirect_uri : String
+  scopes : Array[String]
+  code_challenge : String
+  nonce : String?
+  subject : String
+  auth_time : Int64
+  expires : Int64
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum ConfigError {
   InvalidIssuer
@@ -107,6 +143,17 @@ pub(all) enum ConfigError {
 pub fn ConfigError::message(Self) -> String
 
 type Interaction
+
+pub(all) struct KeyRecord {
+  kid : String
+  seed : String
+  n : String
+  e : String
+  created_at : Int64
+  retired_at : Int64?
+}
+pub fn KeyRecord::private_key(Self) -> @rsa.PrivateKey raise
+pub fn KeyRecord::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) struct OAuthError {

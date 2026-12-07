@@ -123,33 +123,225 @@ pub fn AuthorizationServer::login(
 }
 
 ///|
-/// No suspension points: consumption is atomic on MoonBit's cooperative runtime.
-/// A reused code revokes the associated access token. A failed exchange burns
-/// code, including a failed client authentication, so guessing cannot keep a code
-/// alive.
-pub fn AuthorizationServer::exchange(
+/// A consumed authorization code with everything needed to finish the exchange.
+/// The host can persist the engine snapshot between consumption and issuance, so
+/// a crash loses the code (fails closed) instead of resurrecting it.
+pub(all) struct CodeTicket {
+  code : String
+  client_id : String
+  redirect_uri : String
+  scopes : Array[String]
+  code_challenge : String
+  nonce : String?
+  subject : String
+  auth_time : Int64
+  expires : Int64
+}
+
+///|
+/// Snapshot of the durable protocol state: unconsumed codes, live access grants
+/// and used-code tombstones. Pending login interactions are intentionally not
+/// persisted; they are short-lived browser state that must be restarted.
+fn grant_snapshot(grant : CodeGrant) -> Json {
+  let fields : Map[String, Json] = {
+    "client_id": Json::string(grant.request.client_id),
+    "redirect_uri": Json::string(grant.request.redirect_uri),
+    "scopes": Json::array(grant.request.scopes.map(Json::string)),
+    "code_challenge": Json::string(grant.request.code_challenge),
+    "subject": Json::string(grant.subject),
+    "auth_time": Json::number(grant.auth_time.to_double()),
+    "expires": Json::number(grant.expires.to_double()),
+  }
+  if grant.request.nonce is Some(nonce) {
+    fields["nonce"] = Json::string(nonce)
+  }
+  Json::object(fields)
+}
+
+///|
+fn grant_restore(json : Json) -> CodeGrant? {
+  guard json
+    is {
+      "client_id": String(client_id),
+      "redirect_uri": String(redirect_uri),
+      "scopes": Array(scope_items),
+      "code_challenge": String(code_challenge),
+      "subject": String(subject),
+      "auth_time": Number(auth_time, ..),
+      "expires": Number(expires, ..),
+      ..
+    } else {
+    return None
+  }
+  let scopes : Array[String] = []
+  for item in scope_items {
+    guard item is String(scope) else { return None }
+    scopes.push(scope)
+  }
+  let nonce = match json {
+    { "nonce": String(value), .. } => Some(value)
+    _ => None
+  }
+  Some({
+    request: {
+      client_id,
+      redirect_uri,
+      scopes,
+      code_challenge,
+      state: None,
+      nonce,
+    },
+    subject,
+    auth_time: auth_time.to_int64(),
+    expires: expires.to_int64(),
+  })
+}
+
+///|
+pub fn AuthorizationServer::snapshot(self : AuthorizationServer) -> Json {
+  let codes : Array[Json] = []
+  for code, grant in self.codes {
+    let entry = grant_snapshot(grant)
+    guard entry is Object(fields) else { continue }
+    fields["code"] = Json::string(code)
+    codes.push(Json::object(fields))
+  }
+  let access : Array[Json] = []
+  for token, grant in self.access {
+    let entry = grant_snapshot(grant)
+    guard entry is Object(fields) else { continue }
+    fields["token"] = Json::string(token)
+    access.push(Json::object(fields))
+  }
+  let used : Array[Json] = []
+  for code, token in self.used {
+    used.push({ "code": Json::string(code), "token": Json::string(token) })
+  }
+  {
+    "version": Json::number(1),
+    "codes": Json::array(codes),
+    "access": Json::array(access),
+    "used": Json::array(used),
+  }
+}
+
+///|
+/// Restore a snapshot into an engine that has no protocol state yet. Malformed
+/// documents are rejected rather than partially applied, so a corrupt file can
+/// never silently reset consumption history.
+pub fn AuthorizationServer::restore(
+  self : AuthorizationServer,
+  json : Json,
+) -> Result[Unit, String] {
+  guard json
+    is {
+      "version": Number(version, ..),
+      "codes": Array(code_items),
+      "access": Array(access_items),
+      "used": Array(used_items),
+      ..
+    } &&
+    version.to_int() == 1 else {
+    return Err("unsupported state document version or shape")
+  }
+  for item in code_items {
+    guard item is { "code": String(code), .. } &&
+      grant_restore(item) is Some(grant) else {
+      return Err("malformed code entry")
+    }
+    self.codes[code] = grant
+  }
+  for item in access_items {
+    guard item is { "token": String(token), .. } &&
+      grant_restore(item) is Some(grant) else {
+      return Err("malformed access entry")
+    }
+    self.access[token] = grant
+  }
+  for item in used_items {
+    guard item is { "code": String(code), "token": String(token), .. } else {
+      return Err("malformed used-code entry")
+    }
+    self.used[code] = token
+  }
+  Ok(())
+}
+
+///|
+fn CodeGrant::ticket(self : CodeGrant, code : String) -> CodeTicket {
+  {
+    code,
+    client_id: self.request.client_id,
+    redirect_uri: self.request.redirect_uri,
+    scopes: self.request.scopes.copy(),
+    code_challenge: self.request.code_challenge,
+    nonce: self.request.nonce,
+    subject: self.subject,
+    auth_time: self.auth_time,
+    expires: self.expires,
+  }
+}
+
+///|
+fn CodeTicket::grant(self : CodeTicket) -> CodeGrant {
+  {
+    request: {
+      client_id: self.client_id,
+      redirect_uri: self.redirect_uri,
+      scopes: self.scopes.copy(),
+      code_challenge: self.code_challenge,
+      state: None,
+      nonce: self.nonce,
+    },
+    subject: self.subject,
+    auth_time: self.auth_time,
+    expires: self.expires,
+  }
+}
+
+///|
+/// Consume a code without validating anything else. Replaying an already used
+/// code revokes the access token issued for it. No suspension point exists
+/// between the lookup and the removal on MoonBit's cooperative runtime, so one
+/// process consumes a code at most once.
+pub fn AuthorizationServer::consume(
   self : AuthorizationServer,
   code : String,
+) -> CodeTicket? {
+  if self.used.get(code) is Some(token) {
+    self.access.remove(token)
+    return None
+  }
+  match self.codes.get(code) {
+    Some(grant) => {
+      self.codes.remove(code)
+      Some(grant.ticket(code))
+    }
+    None => None
+  }
+}
+
+///|
+/// Finish an exchange for a code that was already consumed. Validates expiry,
+/// client binding, redirect binding, PKCE and client authentication. A failure
+/// cannot leave the code usable because consumption already happened.
+pub fn AuthorizationServer::redeem(
+  self : AuthorizationServer,
+  ticket : CodeTicket,
   client_id : String,
   redirect_uri : String,
   verifier : String,
   client_secret~ : String? = None,
 ) -> Result[Json, OAuthError] {
-  if self.used.get(code) is Some(token) {
-    self.access.remove(token)
-  }
-  let grant = self.codes.get(code)
-  self.codes.remove(code)
   match self.provider.authenticate_client(client_id, client_secret) {
     Ok(_) => ()
     Err(error) => return Err(error)
   }
-  guard grant is Some(grant) &&
-    grant.expires > (self.clock)() &&
-    grant.request.client_id == client_id &&
-    grant.request.redirect_uri == redirect_uri &&
+  guard ticket.expires > (self.clock)() &&
+    ticket.client_id == client_id &&
+    ticket.redirect_uri == redirect_uri &&
     valid_verifier(verifier) &&
-    pkce_challenge(verifier) == grant.request.code_challenge else {
+    pkce_challenge(verifier) == ticket.code_challenge else {
     return Err(
       oauth_error(
         "invalid_grant", "Invalid, expired or already used authorization code",
@@ -163,26 +355,51 @@ pub fn AuthorizationServer::exchange(
   let now = (self.clock)()
   let claims : Map[String, Json] = {
     "iss": Json::string(self.provider.issuer),
-    "sub": Json::string(grant.subject),
+    "sub": Json::string(ticket.subject),
     "aud": Json::string(client_id),
     "iat": Json::number(now.to_double()),
     "exp": Json::number((now + 600).to_double()),
-    "auth_time": Json::number(grant.auth_time.to_double()),
+    "auth_time": Json::number(ticket.auth_time.to_double()),
   }
-  if grant.request.nonce is Some(nonce) {
+  if ticket.nonce is Some(nonce) {
     claims["nonce"] = Json::string(nonce)
   }
   let id_token = (self.sign)(Json::object(claims))
   let access_token = (self.random)()
+  let grant = ticket.grant()
   self.access[access_token] = { ..grant, expires: now + 600, }
-  self.used[code] = access_token
+  self.used[ticket.code] = access_token
   Ok({
     "access_token": access_token,
     "token_type": "Bearer",
-    "expires_in": 600,
     "id_token": id_token,
-    "scope": grant.request.scopes.join(" "),
+    "expires_in": 600,
+    "scope": ticket.scopes.join(" "),
   })
+}
+
+///|
+/// One-shot exchange for hosts that do not persist between the two phases. It
+/// consumes the code first, so every failure path still burns the code,
+/// including a failed client authentication.
+pub fn AuthorizationServer::exchange(
+  self : AuthorizationServer,
+  code : String,
+  client_id : String,
+  redirect_uri : String,
+  verifier : String,
+  client_secret~ : String? = None,
+) -> Result[Json, OAuthError] {
+  match self.consume(code) {
+    Some(ticket) =>
+      self.redeem(ticket, client_id, redirect_uri, verifier, client_secret~)
+    None =>
+      Err(
+        oauth_error(
+          "invalid_grant", "Invalid, expired or already used authorization code",
+        ),
+      )
+  }
 }
 
 ///|
