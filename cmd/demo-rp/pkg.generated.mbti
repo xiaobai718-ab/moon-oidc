@@ -1,0 +1,15 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "xiaobai718-ab/moon-oidc/cmd/demo-rp"
+
+// Values
+
+// Errors
+
+// Types and methods
+type Config
+
+type Flow
+
+// Type aliases
+
+// Traits

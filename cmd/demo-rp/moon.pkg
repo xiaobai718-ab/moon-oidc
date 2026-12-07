@@ -1,0 +1,12 @@
+import {
+  "xiaobai718-ab/moon-oidc" @oidc,
+  "moonbitlang/core/async/http",
+  "moonbitlang/core/async/socket",
+  "moonbitlang/core/encoding/base64",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+  "moonbitstack/mooncrypt/hash/sha2",
+}
+
+pkgtype(kind: "executable")

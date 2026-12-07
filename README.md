@@ -111,6 +111,24 @@ moon run cmd/server --target native
 
 重启后用旧 Access Token 访问 `/userinfo` 仍有效，已消费的 code 仍被拒绝；这两点由端到端重启用例验证。当前是单实例文件持久化，没有多实例一致性与分布式锁。
 
+## 示例应用（两个真实回调 RP）
+
+`cmd/demo-rp` 是一个带真实回调地址的最小 RP（不是库）：`:8080` 用 `demo-web`，`:8081` 用 `demo-app`。它发起带 PKCE 的重定向、在 `/callback` 校验 state 并交换授权码、调用 UserInfo 展示身份，`/logout` 调 `/end_session`。
+
+```sh
+moon run cmd/server --target native
+MOON_RP_PORT=8080 MOON_RP_CLIENT=demo-web \
+MOON_RP_REDIRECT=http://127.0.0.1:8080/callback \
+  moon run cmd/demo-rp --target native
+MOON_RP_PORT=8081 MOON_RP_CLIENT=demo-app MOON_RP_SCOPES='openid profile' \
+MOON_RP_REDIRECT=http://127.0.0.1:8081/callback \
+  moon run cmd/demo-rp --target native
+```
+
+浏览器访问 http://127.0.0.1:8080/ 或 http://127.0.0.1:8081/ 即可。两个应用共用同一个 MoonOIDC 实例与同一个浏览器会话；登录一次后第二个应用需要同意但不需再输密码。
+
+已自动验证的 RP 部分：启动、带 S256 的授权重定向、未知 state 拒绍、退出转 `/end_session`。完整浏览器链路自动化与第三方 OIDC 库互操作尚未完成，见交接文档。
+
 ## 已支持与验证
 
 GitHub Actions 在 main 推送、PR 和手动触发时，使用固定的 MoonBit 编译器及标准库版本 1.0.0-rc1+3c0520448，在 Ubuntu、Windows 上执行格式检查、Native 检查/单元测试/构建和完整 HTTP 客户端验证。成功运行的实际输入输出报告保存为 mvp-evidence-Linux / mvp-evidence-Windows 构建产物，保留 7 天，可在 Actions 对应运行页下载。
