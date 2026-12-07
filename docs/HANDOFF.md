@@ -204,6 +204,14 @@ M3 剩余边界：单实例、无分布式锁；写入失败路径以“阻止�
 
 整理 API/配置/存储说明、支持矩阵、迁移来源、许可证和已知限制。是否需要 Mooncakes 发布、最终截止与材料形式，以用户和赛事当期通知为准；不要自行编造日期或把额外平台发布当作已完成。
 
+已完成（2026-12-07）：
+
+- `cmd/demo-rp`：真实回调的 RP 应用（S256 授权、state 校验、换取令牌、UserInfo 渲染、RP 发起退出），两个实例分别服务 8080 demo-web 与 8081 demo-app。
+- `scripts/rp_flow_check.py`：CI 启动 provider + 两个 RP，走完登录 → 回调 → 身份页 → 会话复用（第二个应用只显示同意页）→ 退出 → 退出后重新登录。
+- `scripts/interop_authlib.py`：用维护中的第三方库 Authlib 作为 OIDC 客户端，完成授权码 + PKCE、用 Authlib JOSE 对照 JWKS 验签 ID Token、UserInfo、刷新轮换与撤销；CI 安装 Authlib 后执行。
+- 新检出环境按 README 启动即可跑通：unit tests → client_demo → restart → 两个 RP → Authlib 互操作，均已固化为 CI 步骤。
+- 已知限制（如实保留）：未做 OIDC 一致性认证或外部安全审计；单实例文件持久化；无动态注册与前后通道全局退出；`docs/mvp-example.json` 仍是 M1 时代证据，最新证据以 CI 上传的 mvp-evidence-* 为准。
+
 ## 9. 实现过程中不可退让的验证点
 
 | 主题 | 应验证的行为 |

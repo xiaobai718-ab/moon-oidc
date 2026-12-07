@@ -129,6 +129,17 @@ MOON_RP_REDIRECT=http://127.0.0.1:8081/callback \
 
 已自动验证的 RP 部分：两个应用各自的启动、带 S256 的授权重定向、第二应用复用会话并只拿自己的 scope、回调后的身份页、退出回跳与退出后重新登录（`scripts/rp_flow_check.py`，CI 双平台执行）。第三方 OIDC 库互操作尚未完成，见交接文档。
 
+## 第三方客户端互操作
+
+`scripts/interop_authlib.py` 用维护中的第三方库 [Authlib](https://github.com/authlib/authlib) 作为 OIDC 客户端：`OAuth2Session` 带 PKCE 发起授权、换取令牌、用 Authlib 的 JOSE 实现对照 JWKS 验签 ID Token、调用 UserInfo、刷新轮换与撤销。CI 在 Ubuntu/Windows 安装 Authlib 后执行，不依赖仓库自带客户端。
+
+```sh
+python -m pip install authlib
+python scripts/interop_authlib.py
+```
+
+这一项验证的是“现成库能接入”，不等于 OIDC 一致性认证或安全审计。
+
 ## 已支持与验证
 
 GitHub Actions 在 main 推送、PR 和手动触发时，使用固定的 MoonBit 编译器及标准库版本 1.0.0-rc1+3c0520448，在 Ubuntu、Windows 上执行格式检查、Native 检查/单元测试/构建和完整 HTTP 客户端验证。成功运行的实际输入输出报告保存为 mvp-evidence-Linux / mvp-evidence-Windows 构建产物，保留 7 天，可在 Actions 对应运行页下载。
