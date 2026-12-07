@@ -138,9 +138,7 @@ python -m pip install authlib
 python scripts/interop_authlib.py
 ```
 
-这一项验证的是“现成库能接入”，不等于 OIDC 一致性认证或安全审计。
-
-> 状态：`scripts/interop_authlib.py` 已在 CI 中执行，但目前**失败**，因此该步骤标记为 advisory（`continue-on-error`），不计入绿灯。原因尚未定位（本地无法运行 Python，且匿名无法读取 Actions 日志）。在修复前，仓库不宣称已完成第三方库互操作。
+这一项验证的是“现成库能接入”，不等于 OIDC 一致性认证或安全审计。CI 安装 `authlib`、`requests` 与 `cryptography`（Authlib 的 requests 集成和 RS256 验签需要后两者）。
 
 ## 已支持与验证
 

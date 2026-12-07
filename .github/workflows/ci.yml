@@ -48,7 +48,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install a third-party OIDC client for interop checks
-        run: python -m pip install --quiet authlib
+        run: python -m pip install --quiet authlib requests cryptography
 
       - name: Show toolchain
         run: moon version --all
@@ -77,11 +77,7 @@ jobs:
       - name: Verify two demo relying parties end to end
         run: python scripts/rp_flow_check.py
 
-      # KNOWN FAILING: the Authlib interop check is kept so the failure is
-      # visible and reproducible, but it must not pretend to pass. It is
-      # advisory until the library-side failure is diagnosed.
-      - name: Verify interoperability with Authlib (advisory)
-        continue-on-error: true
+      - name: Verify interoperability with Authlib
         run: python scripts/interop_authlib.py
 
       - name: Upload verified client report
