@@ -4,6 +4,8 @@ fn demo_client() -> Client {
     client_id: "demo-web",
     redirect_uris: ["http://127.0.0.1:8080/callback"],
     scopes: ["openid", "profile", "email"],
+    auth_method: client_auth_none,
+    secret_hash: None,
   }
 }
 

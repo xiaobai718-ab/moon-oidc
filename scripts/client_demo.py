@@ -158,6 +158,43 @@ def scenario_m2(base):
     metadata = json.loads(body)
     assert 'email' in metadata['scopes_supported']
     checks.append('discovery follows configuration')
+    # Confidential client: HTTP Basic credentials at the token endpoint.
+    conf_redirect = 'http://127.0.0.1:8082/callback'
+
+    def confidential_code():
+        holder = Client(base)
+        status, html, _, verifier = holder.start_for('demo-confidential', conf_redirect, 'openid profile')
+        assert status == 200, (status, html)
+        interaction = re.search("name='interaction' value='([^']+)'", html).group(1)
+        status, _, headers = holder.login(interaction)
+        assert status == 302, status
+        code = urllib.parse.parse_qs(urllib.parse.urlparse(headers['Location']).query)['code'][0]
+        return holder, code, verifier
+
+    holder, code, verifier = confidential_code()
+    basic = base64.b64encode(b'demo-confidential:demo-secret').decode()
+    status, body, _ = holder.request('/token', dict(grant_type='authorization_code',
+        redirect_uri=conf_redirect, code=code, code_verifier=verifier),
+        {'Authorization': 'Basic ' + basic})
+    assert status == 200, (status, body)
+    checks.append('confidential client authenticates with Basic')
+    holder, code, verifier = confidential_code()
+    wrong = base64.b64encode(b'demo-confidential:wrong-secret').decode()
+    status, body, _ = holder.request('/token', dict(grant_type='authorization_code',
+        redirect_uri=conf_redirect, code=code, code_verifier=verifier),
+        {'Authorization': 'Basic ' + wrong})
+    assert status == 401, (status, body)
+    checks.append('wrong client secret rejected with 401')
+    client = Client(base)
+    status, html, _, verifier = client.start_for(web[0], web[1], 'openid profile')
+    interaction = re.search("name='interaction' value='([^']+)'", html).group(1)
+    status, _, headers = client.login(interaction)
+    code = urllib.parse.parse_qs(urllib.parse.urlparse(headers['Location']).query)['code'][0]
+    status, body, _ = client.request('/token', dict(grant_type='authorization_code',
+        client_id=web[0], redirect_uri=web[1], code=code, code_verifier=verifier,
+        client_secret='anything'))
+    assert status == 401, (status, body)
+    checks.append('public client refuses a secret')
     return checks
 
 def scenario(base, password):
@@ -201,13 +238,16 @@ def scenario(base, password):
     checks = ['login+consent', 'state+nonce', 'S256 exchange', 'independent RS256+claims verification',
         'UserInfo with issued access token', 'wrong password', 'browser binding', 'Origin rejection',
         'tampered JWT rejection', 'code replay rejection and access revocation']
-    for override in [{'code_verifier': b64(secrets.token_bytes(32))}, {'client_id': 'other'},
-                     {'redirect_uri': 'https://evil.example/callback'}]:
+    for override, expected in [({'code_verifier': b64(secrets.token_bytes(32))}, 400),
+                               ({'client_id': 'other'}, 401),
+                               ({'redirect_uri': 'https://evil.example/callback'}, 400)]:
         _, v, i = client.start()
         status, _, h = client.login(i, password=password)
         assert status == 302
         c = urllib.parse.parse_qs(urllib.parse.urlparse(h['Location']).query)['code'][0]
-        assert client.exchange(c, v, **override)[0] == 400
+        # An unknown client fails client authentication (401); a wrong verifier
+        # or redirect fails the grant binding (400). Either way the code burns.
+        assert client.exchange(c, v, **override)[0] == expected
         assert client.exchange(c, v)[0] == 400
     checks += ['wrong verifier rejection', 'client binding', 'redirect binding', 'failed code consumed']
     _, _, i = client.start()

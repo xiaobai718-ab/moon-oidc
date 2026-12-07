@@ -7,6 +7,12 @@ import {
 }
 
 // Values
+pub let client_auth_basic : String
+
+pub let client_auth_none : String
+
+pub let client_auth_post : String
+
 pub fn form_encode(String) -> String
 
 pub fn hash_password(String, Bytes, iterations? : Int32) -> String
@@ -74,7 +80,7 @@ pub struct AuthorizationServer {
   used : Map[String, String]
 }
 pub fn AuthorizationServer::begin(Self, AuthorizationRequest, String) -> Result[String, OAuthError]
-pub fn AuthorizationServer::exchange(Self, String, String, String, String) -> Result[@json.Json, OAuthError]
+pub fn AuthorizationServer::exchange(Self, String, String, String, String, client_secret? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::login(Self, String, String, String?, consent~ : Bool) -> Result[(String, String?), OAuthError]
 pub fn AuthorizationServer::new(Provider, accounts~ : AccountStore, clock~ : () -> Int64, random~ : () -> String, sign~ : (@json.Json) -> String) -> Self
 pub fn AuthorizationServer::userinfo(Self, String) -> Result[@json.Json, OAuthError]
@@ -84,6 +90,8 @@ pub(all) struct Client {
   client_id : String
   redirect_uris : Array[String]
   scopes : Array[String]
+  auth_method : String
+  secret_hash : String?
 }
 
 type CodeGrant
@@ -109,7 +117,9 @@ pub(all) struct OAuthError {
 pub struct Provider {
   // private fields
 }
+pub fn Provider::authenticate_client(Self, String, String?) -> Result[Client, OAuthError]
 pub fn Provider::client(Self, String) -> Client?
+pub fn Provider::client_auth_methods(Self) -> Array[String]
 pub fn Provider::client_ids(Self) -> Array[String]
 pub fn Provider::issuer(Self) -> String
 pub fn Provider::metadata(Self) -> @json.Json

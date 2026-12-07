@@ -124,19 +124,26 @@ pub fn AuthorizationServer::login(
 
 ///|
 /// No suspension points: consumption is atomic on MoonBit's cooperative runtime.
-/// A reused code revokes the associated access token. A failed exchange burns code.
+/// A reused code revokes the associated access token. A failed exchange burns
+/// code, including a failed client authentication, so guessing cannot keep a code
+/// alive.
 pub fn AuthorizationServer::exchange(
   self : AuthorizationServer,
   code : String,
   client_id : String,
   redirect_uri : String,
   verifier : String,
+  client_secret~ : String? = None,
 ) -> Result[Json, OAuthError] {
   if self.used.get(code) is Some(token) {
     self.access.remove(token)
   }
   let grant = self.codes.get(code)
   self.codes.remove(code)
+  match self.provider.authenticate_client(client_id, client_secret) {
+    Ok(_) => ()
+    Err(error) => return Err(error)
+  }
   guard grant is Some(grant) &&
     grant.expires > (self.clock)() &&
     grant.request.client_id == client_id &&

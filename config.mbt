@@ -1,10 +1,14 @@
 ///|
-/// Client configuration for the initial public-client/code-flow profile.
+/// Client registration. `auth_method` is one of `none`, `client_secret_basic` or
+/// `client_secret_post`; confidential clients carry a PBKDF2 record for their
+/// secret, never the secret itself.
 #derive(Eq, Debug)
 pub(all) struct Client {
   client_id : String
   redirect_uris : Array[String]
   scopes : Array[String]
+  auth_method : String
+  secret_hash : String?
 }
 
 ///|
@@ -60,10 +64,15 @@ pub fn Provider::new(
     guard !registry.contains(client.client_id) else {
       return Err(DuplicateClient(client.client_id))
     }
+    guard valid_client_auth(client) else {
+      return Err(InvalidClient(client.client_id))
+    }
     registry[client.client_id] = {
       client_id: client.client_id,
       redirect_uris: client.redirect_uris.copy(),
       scopes: client.scopes.copy(),
+      auth_method: client.auth_method,
+      secret_hash: client.secret_hash,
     }
   }
   Ok({ issuer, clients: registry, })
@@ -98,7 +107,7 @@ pub fn Provider::metadata(self : Provider) -> Json {
     "grant_types_supported": ["authorization_code"],
     "subject_types_supported": ["public"],
     "id_token_signing_alg_values_supported": ["RS256"],
-    "token_endpoint_auth_methods_supported": ["none"],
+    "token_endpoint_auth_methods_supported": self.client_auth_methods(),
     "code_challenge_methods_supported": ["S256"],
     "scopes_supported": scopes,
     "claims_supported": [
@@ -124,6 +133,79 @@ pub fn Provider::client_ids(self : Provider) -> Array[String] {
 /// application on the consent page.
 pub fn Provider::client(self : Provider, client_id : String) -> Client? {
   self.clients.get(client_id)
+}
+
+///|
+/// Supported client authentication methods. Public clients use `none`;
+/// confidential clients use HTTP Basic or a form field (RFC 6749 §2.3.1).
+pub let client_auth_none : String = "none"
+
+///|
+pub let client_auth_basic : String = "client_secret_basic"
+
+///|
+pub let client_auth_post : String = "client_secret_post"
+
+///|
+/// A confidential client must carry a PBKDF2 record for its secret; a public
+/// client must not carry one. Anything else is a configuration error rather than
+/// a client that silently falls back to no authentication.
+fn valid_client_auth(client : Client) -> Bool {
+  match client.auth_method {
+    "none" => client.secret_hash is None
+    "client_secret_basic" | "client_secret_post" =>
+      match client.secret_hash {
+        Some(hash) => hash.has_prefix("pbkdf2-sha256$")
+        None => false
+      }
+    _ => false
+  }
+}
+
+///|
+/// Authenticate a client at the token endpoint. Public clients must not send a
+/// secret; confidential clients must send the one matching their record.
+/// Failures are `invalid_client` so the host can answer 401 per RFC 6749.
+pub fn Provider::authenticate_client(
+  self : Provider,
+  client_id : String,
+  secret : String?,
+) -> Result[Client, OAuthError] {
+  let client = match self.clients.get(client_id) {
+    Some(client) => client
+    None => return Err(oauth_error("invalid_client", "Unknown client"))
+  }
+  match client.auth_method {
+    "none" =>
+      match secret {
+        None => Ok(client)
+        Some(_) =>
+          Err(
+            oauth_error(
+              "invalid_client", "Public clients must not send a secret",
+            ),
+          )
+      }
+    _ =>
+      match (secret, client.secret_hash) {
+        (Some(secret), Some(hash)) if verify_password(secret, hash) =>
+          Ok(client)
+        _ => Err(oauth_error("invalid_client", "Client authentication failed"))
+      }
+  }
+}
+
+///|
+/// The client authentication methods this configuration actually uses.
+pub fn Provider::client_auth_methods(self : Provider) -> Array[String] {
+  let methods : Array[String] = []
+  for _, client in self.clients {
+    if !methods.contains(client.auth_method) {
+      methods.push(client.auth_method)
+    }
+  }
+  methods.sort()
+  methods
 }
 
 ///|

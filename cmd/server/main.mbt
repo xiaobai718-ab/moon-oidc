@@ -224,15 +224,54 @@ async fn main {
           if fields.get("grant_type") != Some("authorization_code") {
             respond(conn, 400, { "error": "unsupported_grant_type" })
           } else {
+            // RFC 6749 §2.3.1: the client authenticates with HTTP Basic or a
+            // form field, never both. The library decides whether the
+            // registered method accepts the presented secret.
+            let authorization = req.headers.get("Authorization").unwrap_or("")
+            let basic = if authorization.has_prefix("Basic ") {
+              parse_basic_credentials(authorization[6:].to_owned())
+            } else {
+              None
+            }
+            let body_secret = fields.get("client_secret")
+            guard !(basic is Some(_) && body_secret is Some(_)) else {
+              raise BadInput("Multiple client authentication methods")
+            }
+            let client_id = match basic {
+              Some((id, _)) => {
+                if fields.get("client_id") is Some(body_id) && body_id != id {
+                  raise BadInput("client_id mismatch")
+                }
+                id
+              }
+              None => required(fields, "client_id")
+            }
+            let client_secret = match basic {
+              Some((_, secret)) => Some(secret)
+              None => body_secret
+            }
             match
               engine.exchange(
                 required(fields, "code"),
-                required(fields, "client_id"),
+                client_id,
                 required(fields, "redirect_uri"),
                 required(fields, "code_verifier"),
+                client_secret~,
               ) {
               Ok(tokens) => respond(conn, 200, tokens)
-              Err(e) => respond(conn, 400, @json.ToJson::to_json(e))
+              Err(e) =>
+                if e.error == "invalid_client" {
+                  conn.send_response(401, "Unauthorized", extra_headers={
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Cache-Control": "no-store",
+                    "Connection": "close",
+                    "WWW-Authenticate": "Basic realm=\"token\"",
+                  })
+                  conn.write(@utf8.encode(@json.ToJson::to_json(e).stringify()))
+                  conn.end_response()
+                } else {
+                  respond(conn, 400, @json.ToJson::to_json(e))
+                }
             }
           }
         } else if req.meth == Get && path == "/userinfo" {
@@ -270,6 +309,24 @@ async fn main {
     allow_failure=true,
     max_connections=32,
   )
+}
+
+///|
+/// Decode `Authorization: Basic base64(client_id:client_secret)` per RFC 6749
+/// §2.3.1: both halves are form-urlencoded before base64. A malformed header is
+/// a request error rather than an anonymous client.
+fn parse_basic_credentials(encoded : String) -> (String, String)? raise {
+  let raw = @base64.decode(encoded.trim()) catch {
+    _ => raise BadInput("Malformed Basic credentials")
+  }
+  let text = @utf8.decode(raw) catch {
+    _ => raise BadInput("Malformed Basic credentials")
+  }
+  match text.split(":").collect() {
+    [id, secret, ..] =>
+      Some((form_decode(id.to_owned()), form_decode(secret.to_owned())))
+    _ => raise BadInput("Malformed Basic credentials")
+  }
 }
 
 ///|

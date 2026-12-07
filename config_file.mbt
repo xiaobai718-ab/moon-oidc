@@ -109,7 +109,23 @@ fn parse_clients(
           Ok(value) => value
           Err(error) => return Err(error)
         }
-        clients.push({ client_id, redirect_uris, scopes, })
+        let auth_method = match
+          optional_string(entry, "token_endpoint_auth_method") {
+          Ok(Some(auth_method_value)) => auth_method_value
+          Ok(None) => client_auth_none
+          Err(error) => return Err(error)
+        }
+        let secret_hash = match optional_string(entry, "client_secret_hash") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        clients.push({
+          client_id,
+          redirect_uris,
+          scopes,
+          auth_method,
+          secret_hash,
+        })
       }
     Some(_) => return Err(InvalidConfig("clients must be an array"))
     None => return Err(InvalidConfig("missing clients"))

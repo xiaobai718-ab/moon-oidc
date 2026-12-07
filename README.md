@@ -39,7 +39,9 @@ python scripts/client_demo.py --report docs/mvp-example.json
   "allow_loopback_http": true,
   "clients": [
     {"client_id": "demo-web", "redirect_uris": ["http://127.0.0.1:8080/callback"], "scopes": ["openid", "profile", "email"]},
-    {"client_id": "demo-app", "redirect_uris": ["http://127.0.0.1:8081/callback"], "scopes": ["openid", "profile"]}
+    {"client_id": "demo-app", "redirect_uris": ["http://127.0.0.1:8081/callback"], "scopes": ["openid", "profile"]},
+    {"client_id": "demo-confidential", "redirect_uris": ["http://127.0.0.1:8082/callback"], "scopes": ["openid", "profile"],
+     "token_endpoint_auth_method": "client_secret_basic", "client_secret_hash": "pbkdf2-sha256$..."}
   ],
   "users": [
     {"sub": "demo-user", "username": "alice", "password_hash": "pbkdf2-sha256$...", "name": "Alice (local demo)", "email": "alice@example.test", "email_verified": false}
@@ -50,8 +52,9 @@ python scripts/client_demo.py --report docs/mvp-example.json
 - `users[].sub` 是该用户的稳定 OIDC subject；`users[].password_hash` 只接受 `pbkdf2-sha256$迭代次数$salt$派生密钥` 记录，不接受明文或普通 SHA-256。
 - 文件里的 `issuer` 可省略：省略时宿主按监听端口生成 `http://127.0.0.1:<port>`（仅当 `allow_loopback_http` 为 true 时合法）；`MOON_OIDC_ISSUER` 可覆盖两者，便于放到 TLS 终止代理之后。
 - 每个客户端有独立回调和 scope；请求未注册的 scope 会在 `/authorize` 直接返回 `invalid_scope`，不同客户端的授权码不能互用。
+- `token_endpoint_auth_method` 可为 `none`（默认，public client）、`client_secret_basic` 或 `client_secret_post`。后两者必须同时提供 `client_secret_hash`（PBKDF2 记录）；缺失、明文或不匹配都视为配置/认证错误，不会退化成无认证。客户端认证失败返回 401 与 `WWW-Authenticate`，和授权码绑定错误（400）区分。
 
-演示文件内置两个账号：`alice` / `demo-password`（sub `demo-user`）与 `bob` / `bob-password`（sub `demo-user-bob`）。它们只是本地演示凭据，明文密码只写在本文档里，仓库只保存 PBKDF2 记录。
+演示文件内置两个账号：`alice` / `demo-password`（sub `demo-user`）与 `bob` / `bob-password`（sub `demo-user-bob`）；机密客户端 `demo-confidential` 的密钥为 `demo-secret`。它们只是本地演示凭据，明文只写在本文档里，仓库只保存 PBKDF2 记录。
 
 生成新密码记录或校验配置（密码从环境变量读入，不进入 shell 历史或进程参数）：
 
@@ -100,7 +103,7 @@ GitHub Actions 在 main 推送、PR 和手动触发时，使用固定的 MoonBit
 | GET /jwks | RSA 公钥，不含私钥 |
 | GET /authorize | 按客户端校验回调和 scope；响应类型与 PKCE 校验；创建浏览器绑定的登录交互 |
 | POST /login | 账号适配器校验 PBKDF2 密码；明确允许/拒绝授权；检查 interaction、HttpOnly cookie 与 Origin |
-| POST /token | form 编码授权码交换；校验客户端、回调、S256 verifier、过期与一次性消费 |
+| POST /token | form 编码授权码交换；校验客户端认证（public 无密钥 / Basic / form 密钥）、回调、S256 verifier、过期与一次性消费 |
 | GET /userinfo | 使用实际 Access Token，按该用户的授权 scope 返回身份字段 |
 | GET /health | 阶段自述与客户端/账号数量，供本地与 CI 探测 |
 

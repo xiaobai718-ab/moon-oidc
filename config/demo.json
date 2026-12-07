@@ -10,6 +10,13 @@
       "client_id": "demo-app",
       "redirect_uris": ["http://127.0.0.1:8081/callback"],
       "scopes": ["openid", "profile"]
+    },
+    {
+      "client_id": "demo-confidential",
+      "redirect_uris": ["http://127.0.0.1:8082/callback"],
+      "scopes": ["openid", "profile"],
+      "token_endpoint_auth_method": "client_secret_basic",
+      "client_secret_hash": "pbkdf2-sha256$210000$8hfazXp1T3pSVQhza-zjSg$fnrjCcWkll_YjmoHofHXsWlz8kGhQOT8NRNgenYjkMQ"
     }
   ],
   "users": [

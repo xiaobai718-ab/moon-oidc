@@ -42,7 +42,8 @@
 | --- | --- |
 | Native HTTP 宿主 | core/async/http；默认 http://127.0.0.1:3000，仅监听 loopback |
 | 配置加载 | `config/demo.json`（MOON_OIDC_CONFIG 可改），多客户端与多账号，issuer 可配置或按端口派生 |
-| 客户端配置与校验 | 库内注册表；两个已注册 public client（demo-web 8080、demo-app 8081）各自回调与 scope |
+| 客户端配置与校验 | 库内注册表；三个已注册客户端：public demo-web（8080）、public demo-app（8081）、confidential demo-confidential（8082，client_secret_basic） |
+| 客户端认证 | `none` / `client_secret_basic` / `client_secret_post`；密钥以 PBKDF2 记录保存，认证失败 401 + WWW-Authenticate |
 | 账号与密码 | PBKDF2-HMAC-SHA256 记录（210k 迭代、每账号随机盐、常量时间比较）；cmd/admin 生成记录与校验配置 |
 | 账号/资料适配 | AccountStore 端口；认证与 UserInfo claims 都经适配器，按该用户授权 scope 返回 |
 | /authorize | 校验客户端、精确回调、code 响应类型、scope、S256 challenge，创建交互并显示表单 |
@@ -62,7 +63,7 @@
 ## 5. 尚未完成：不要被 README 的项目目标误导
 
 - 账号数据来自配置文件，不是数据库；没有自助注册、找回密码或账号管理后台（本期不要求）。
-- 只有一个 public client 类型；尚未实现 confidential client 认证（client_secret_basic/post）与外部/动态注册。
+- 只有一个 public client 类型和三种客户端认证方式中的子集；没有私钥 JWT 客户端认证、动态注册或对外管理 API。
 - pending/codes/access/used 都是内存 Map，没有持久化及跨实例一致性。
 - RSA 私钥每次启动重建，kid 固定为 ephemeral，没有私钥持久化、轮换与旧公钥保留策略。
 - 没有浏览器登录会话 SSO；当前 cookie 仅绑定一次登录交互。
@@ -136,14 +137,15 @@ python scripts/client_demo.py --report _build/handoff/mvp-example.json
 
 已完成（第一切片，2026-12-07）：
 
-- `config/demo.json` + `load_config` 提供两个客户端（demo-web / demo-app，各自回调与 scope）和两个账号（alice→`demo-user`、bob→`demo-user-bob`）。
+- `config/demo.json` + `load_config` 提供三个客户端（demo-web / demo-app / demo-confidential，各自回调、scope 与认证方式）和两个账号（alice→`demo-user`、bob→`demo-user-bob`）。
+- 客户端认证：public client 不得携带密钥；confidential client 必须携带 PBKDF2 密钥记录。token 端点支持 `client_secret_basic`（Authorization 头）与 `client_secret_post`（表单），同时提供两种视为 `invalid_request`，认证失败返回 401 + `WWW-Authenticate`，并会消耗授权码。
 - 账号不再写死在宿主：`AccountStore` 适配端口负责认证与 UserInfo claims，`profile/email` 字段只在授权 scope 下释放，缺失资料不会用placeholder 填充。
 - 密码使用 PBKDF2-HMAC-SHA256 记录（210k 迭代、随机盐、参数随记录保存、常量时间比较），并以 RFC 7914 向量作单元测试；不再接受明文或 fast hash。
 - `cmd/admin` 提供 `hash-password`（从环境变量读密码）与 `check-config`；账号初始化不依赖手写哈希。
 - Discovery 改由 `Provider::metadata()` 生成，删除会预告未实现能力的 `discovery_preview`；grant 列表仍只有 `authorization_code`。
-- 验证：35 项单元测试通过；MoonBit 端到端客户端跑 16 项 M1 回归 + 5 项 M2 检查（两账号不同 sub/资料、第二客户端 scope 隔离、未注册 scope 拒绝、跨客户端换码拒绝且 code 被消费、Discovery 跟随配置）全部通过。
+- 验证：41 项单元测试通过；MoonBit 端到端客户端跑 16 项 M1 回归 + 8 项 M2 检查（两账号不同 sub/资料、第二客户端 scope 隔离、未注册 scope 拒绝、跨客户端换码拒绝且 code 被消费、Discovery 跟随配置、Basic 认证成功、错误密钥 401、public client 带密钥被拒）全部通过。Python 客户端已同步这些检查，由 CI 在 Ubuntu/Windows 上执行。
 
-M2 剩余：confidential client 认证（client_secret_basic/post + 测试）。
+M2 已完成；下一阶段为 M3（持久化与密钥连续性）。
 
 ### M3：持久化与可重启运行
 
@@ -191,7 +193,7 @@ M2 剩余：confidential client 认证（client_secret_basic/post + 测试）。
 1. ~~flow.mbt 的 UserInfo 资料固定为 Alice~~ 已修复：UserInfo 现在走 AccountStore，按实际用户与授权 scope 返回。
 2. ~~宿主的账户、单客户端、登录文案和 metadata 写死在 main.mbt~~ 已修复：客户端/账号/资料全部来自配置与适配器，Discovery 由 `Provider::metadata()` 生成。
 3. parse_form 对 '='、query 拆分、百分号和 UTF-8 的支持偏保守；部分解码错误会落入通用 500。补充标准编码与错误响应测试后修复。
-4. /token 的 Content-Type 识别和客户端认证策略需要在扩展时严格化（目前仅支持 public client）；登录失败次数目前只限制单 interaction，尚非全局/账户速率限制。
+4. /token 的 Content-Type 识别可再严格；登录失败次数目前只限制单 interaction，尚非全局/账户速率限制。
 5. 浏览器交互 cookie 当前只绑定单次登录；不要直接把它当持久登录会话。多标签和多应用同时登录需专门验证。
 6. 清理触发在部分流程中，部分状态上限仍需复核；压力、失效、重启与拒绝服务边界不能只靠现有测试推断。
 7. ~~authorization.mbt 和 config.mbt 中有 M0 旧注释及计划预览~~ 已修复：`discovery_preview` 删除，注释改为描述实际行为。
