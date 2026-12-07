@@ -140,6 +140,8 @@ python scripts/interop_authlib.py
 
 这一项验证的是“现成库能接入”，不等于 OIDC 一致性认证或安全审计。
 
+> 状态：`scripts/interop_authlib.py` 已在 CI 中执行，但目前**失败**，因此该步骤标记为 advisory（`continue-on-error`），不计入绿灯。原因尚未定位（本地无法运行 Python，且匿名无法读取 Actions 日志）。在修复前，仓库不宣称已完成第三方库互操作。
+
 ## 已支持与验证
 
 GitHub Actions 在 main 推送、PR 和手动触发时，使用固定的 MoonBit 编译器及标准库版本 1.0.0-rc1+3c0520448，在 Ubuntu、Windows 上执行格式检查、Native 检查/单元测试/构建和完整 HTTP 客户端验证。成功运行的实际输入输出报告保存为 mvp-evidence-Linux / mvp-evidence-Windows 构建产物，保留 7 天，可在 Actions 对应运行页下载。
