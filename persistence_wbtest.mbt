@@ -10,7 +10,10 @@ test "consumed code does not survive a restart" {
   // The host persists here; the in-memory ticket is lost with the process.
   let snapshot = engine.snapshot()
   let restarted = test_engine(now)
-  restarted.restore(snapshot).unwrap()
+  match restarted.restore(snapshot) {
+    Ok(_) => ()
+    Err(error) => fail("restore failed: " + error)
+  }
   assert_true(
     restarted.exchange(code, "demo-web", valid_request().redirect_uri, verifier)
     is Err({ error: "invalid_grant", .. }),
@@ -29,7 +32,10 @@ test "live access tokens and replay tombstones survive a restart" {
     fail("expected an access token")
   }
   let restarted = test_engine(now)
-  restarted.restore(engine.snapshot()).unwrap()
+  match restarted.restore(engine.snapshot()) {
+    Ok(_) => ()
+    Err(error) => fail("restore failed: " + error)
+  }
   // The token still works after a restart...
   assert_true(restarted.userinfo(access) is Ok(_))
   // ...and a replayed code still revokes it, so the tombstone persisted.
@@ -47,12 +53,24 @@ test "a corrupt state document is rejected instead of silently reset" {
   assert_true(engine.restore({ "version": Json::number(1) }) is Err(_))
   assert_true(
     engine.restore({
-      "version": Json::number(2),
+      "version": Json::number(3),
       "codes": Json::array([]),
       "access": Json::array([]),
       "used": Json::array([]),
     })
     is Err(_),
+  )
+  // A version 2 shell with no grants is valid and applies nothing.
+  assert_true(
+    engine.restore({
+      "version": Json::number(2),
+      "codes": Json::array([]),
+      "access": Json::array([]),
+      "used": Json::array([]),
+      "refresh": Json::array([]),
+      "access_family": Json::array([]),
+    })
+    is Ok(_),
   )
   let malformed : Json = {
     "version": Json::number(1),
@@ -84,7 +102,10 @@ test "snapshot keeps per-client and per-user bindings" {
   let engine = test_engine(now)
   let code = issue_code(engine)
   let restarted = test_engine(now)
-  restarted.restore(engine.snapshot()).unwrap()
+  match restarted.restore(engine.snapshot()) {
+    Ok(_) => ()
+    Err(error) => fail("restore failed: " + error)
+  }
   // The restored code still checks its client and redirect bindings.
   assert_true(
     restarted.exchange(code, "other", valid_request().redirect_uri, verifier)

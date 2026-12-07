@@ -56,6 +56,9 @@
 | Access Token | OS 256-bit 随机不透明令牌，服务端保存关联授权；不是 JWT |
 | Discovery / JWKS | Discovery 由配置与实际实现能力生成；JWKS 只发布 RSA 公钥 |
 | /userinfo | Access Token 实际可调用；按授权 scope 返回该用户的 sub/name/email |
+| Refresh Token | 30 天，每次刷新轮换；重放撤销整个 token family；不能跨 client 或扩大 scope |
+| /revoke | RFC 7009；需客户端认证，只能撤销自己名下令牌，未知令牌 200 |
+| /introspect | RFC 7662；仅 confidential 客户端，只回应自己名下令牌 |
 | 基本防护 | 精确回调、重复参数拒绝、过期、重试限制、请求读取限制和 OS 熵源失败即停止 |
 | 客户端验证 | Python 标准库独立 HTTP 客户端，独立 RSA 验签与 claims 校验 |
 
@@ -70,7 +73,7 @@
 - pending/codes/access/used 中，codes/access/used 已持久化；pending 登录交互仍在内存（5 分钟、浏览器绑定），重启后需重新发起。
 - 持久化是单实例文件后端，没有多实例一致性、分布式锁或事务隔离；并发写入依赖单进程串行执行。
 - 没有浏览器登录会话 SSO；当前 cookie 仅绑定一次登录交互。
-- 没有 Refresh Token、标准撤销/内省端点和退出登录协议。
+- 没有 RP-Initiated Logout / 前后通道退出协议。
 - 仅运行 loopback HTTP；Provider 的 URL 校验是保守子集，不是完整 URI 实现。配置中支持的 origin 不等于宿主已支持该部署方式。
 - 自动客户端解析 302 Location；还没有启动真实 8080/8081 callback 网页，也不是现成第三方 OIDC SDK。
 - 没有 OIDC 一致性认证、独立安全审计或生产级可用性承诺。
@@ -169,7 +172,21 @@ M2 已完成；下一阶段为 M3（持久化与密钥连续性）。
 - 文件不进 Git：`/data/`、`/.openseek/` 已加入 .gitignore；密钥文件权限由部署方负责，文档明确说明。
 - 验证：48 项单元测试通过，包括状态快照/恢复、已消费码不复活、已用码墓碑跨恢复、损坏文档拒绝、密钥记录重生成并验签、轮换窗口；端到端增加 4 项真实重启检查（kid 不变、旧 Access Token 仍可用、已消费 code 仍被拒、新令牌可换取），全部通过。
 
-M3 剩余边界：单实例、无分布式锁；写入失败路径以“阻止启动/500 不发令牌”处理，没有独立磁盘故障注入测试。下一阶段为 M4（刷新、撤销、内省、会话与退出）。
+M3 剩余边界：单实例、无分布式锁；写入失败路径以“阻止启动/500 不发令牌”处理，没有独立磁盘故障注入测试。
+
+### M4（部分完成）：刷新、撤销与内省
+
+已完成（2026-12-07）：
+
+- Refresh Token：授权码交换签发 30 天 refresh token；`/token` 的 `refresh_token` grant 每次轮换，scope 只能收窄不能扩大，客户端绑定与过期都校验。
+- 重放策略：已轮换的 refresh token 再出现时撤销整个 token family（该族全部 refresh 与已签发 Access Token），并持久化。
+- `/revoke`（RFC 7009）：需客户端认证，只能撤销自己名下的 Access Token 或整个 refresh family；未知令牌返回 200，不泄露存在性。
+- `/introspect`（RFC 7662）：仅 confidential 客户端；只对自己名下的令牌返回 `active:true`，其他情况返回 `active:false`；未认证调用被拒绝。
+- Discovery 同步：`grant_types_supported` 增加 `refresh_token`，新增 `revocation_endpoint`/`introspection_endpoint` 与对应 auth methods。
+- 持久化：快照版本 2 增加 refresh 与 access-family 索引，仍可读取版本 1；重启后刷新族与重放墓标不丢。
+- 验证：55 项单元测试通过；MoonBit 端到端 16 项 M1 + 8 项 M2 + 6 项 M4 + 4 项重启检查全部通过。Python 客户端补充了刷新轮换/重放/撤销检查（由 CI 执行）。
+
+尚未完成：浏览器登录会话（SSO）与 RP-Initiated Logout。当前 cookie 只绑定一次登录交互，没有持久浏览器会话，也没有 `end_session_endpoint`；Discovery 不发布该端点。这是下一阶段的首要工作。
 
 ### M4：完整凭据生命周期、会话与退出
 

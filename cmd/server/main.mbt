@@ -253,35 +253,15 @@ async fn main {
             raise BadInput("Expected form-encoded token request")
           }
           let fields = parse_form(read_body(conn))
-          if fields.get("grant_type") != Some("authorization_code") {
-            respond(conn, 400, { "error": "unsupported_grant_type" })
-          } else {
+          let grant_type = fields.get("grant_type").unwrap_or("")
+          if grant_type == "authorization_code" {
             // RFC 6749 §2.3.1: the client authenticates with HTTP Basic or a
             // form field, never both. The library decides whether the
             // registered method accepts the presented secret.
-            let authorization = req.headers.get("Authorization").unwrap_or("")
-            let basic = if authorization.has_prefix("Basic ") {
-              parse_basic_credentials(authorization[6:].to_owned())
-            } else {
-              None
-            }
-            let body_secret = fields.get("client_secret")
-            guard !(basic is Some(_) && body_secret is Some(_)) else {
-              raise BadInput("Multiple client authentication methods")
-            }
-            let client_id = match basic {
-              Some((id, _)) => {
-                if fields.get("client_id") is Some(body_id) && body_id != id {
-                  raise BadInput("client_id mismatch")
-                }
-                id
-              }
-              None => required(fields, "client_id")
-            }
-            let client_secret = match basic {
-              Some((_, secret)) => Some(secret)
-              None => body_secret
-            }
+            let (client_id, client_secret) = resolve_client(
+              req.headers.get("Authorization").unwrap_or(""),
+              fields,
+            )
             let ticket = engine.consume(required(fields, "code"))
             // The code must be durably gone before any token is issued, so a
             // crash between the two phases loses the code instead of
@@ -309,23 +289,29 @@ async fn main {
                     persist_state(engine, state_path)
                     respond(conn, 200, tokens)
                   }
-                  Err(e) =>
-                    if e.error == "invalid_client" {
-                      conn.send_response(401, "Unauthorized", extra_headers={
-                        "Content-Type": "application/json; charset=utf-8",
-                        "Cache-Control": "no-store",
-                        "Connection": "close",
-                        "WWW-Authenticate": "Basic realm=\"token\"",
-                      })
-                      conn.write(
-                        @utf8.encode(@json.ToJson::to_json(e).stringify()),
-                      )
-                      conn.end_response()
-                    } else {
-                      respond(conn, 400, @json.ToJson::to_json(e))
-                    }
+                  Err(e) => respond_error(conn, e)
                 }
             }
+          } else if grant_type == "refresh_token" {
+            let (client_id, client_secret) = resolve_client(
+              req.headers.get("Authorization").unwrap_or(""),
+              fields,
+            )
+            let result = engine.refresh(
+              required(fields, "refresh_token"),
+              client_id,
+              client_secret~,
+              scope=fields.get("scope"),
+            )
+            // Rotation changed durable state whether or not it succeeded (a
+            // replay revokes the family), so persist either way.
+            persist_state(engine, state_path)
+            match result {
+              Ok(tokens) => respond(conn, 200, tokens)
+              Err(e) => respond_error(conn, e)
+            }
+          } else {
+            respond(conn, 400, { "error": "unsupported_grant_type" })
           }
         } else if req.meth == Get && path == "/userinfo" {
           let auth = req.headers.get("Authorization").unwrap_or("")
@@ -346,6 +332,64 @@ async fn main {
               conn.write(@utf8.encode(@json.ToJson::to_json(e).stringify()))
               conn.end_response()
             }
+          }
+        } else if req.meth == Post && path == "/revoke" {
+          guard req.headers
+            .get("Content-Type")
+            .unwrap_or("")
+            .has_prefix("application/x-www-form-urlencoded") else {
+            raise BadInput("Expected form-encoded revocation request")
+          }
+          let fields = parse_form(read_body(conn))
+          let (client_id, secret) = resolve_client(
+            req.headers.get("Authorization").unwrap_or(""),
+            fields,
+          )
+          match provider.authenticate_client(client_id, secret) {
+            Ok(_) => {
+              engine.revoke(fields.get("token").unwrap_or(""), client_id)
+              persist_state(engine, state_path)
+              // RFC 7009: an unknown token is not an error.
+              conn.send_response(200, "OK", extra_headers={
+                "Cache-Control": "no-store",
+                "Connection": "close",
+              })
+              conn.end_response()
+            }
+            Err(e) => respond_error(conn, e)
+          }
+        } else if req.meth == Post && path == "/introspect" {
+          guard req.headers
+            .get("Content-Type")
+            .unwrap_or("")
+            .has_prefix("application/x-www-form-urlencoded") else {
+            raise BadInput("Expected form-encoded introspection request")
+          }
+          let fields = parse_form(read_body(conn))
+          let (client_id, secret) = resolve_client(
+            req.headers.get("Authorization").unwrap_or(""),
+            fields,
+          )
+          match provider.authenticate_client(client_id, secret) {
+            Ok(client) =>
+              // Introspection reveals token metadata, so it requires a
+              // confidential client rather than a bare public client_id.
+              if client.auth_method == @oidc.client_auth_none {
+                respond(conn, 401, {
+                  "error": "invalid_client",
+                  "error_description": "Introspection requires client authentication",
+                })
+              } else {
+                respond(
+                  conn,
+                  200,
+                  engine.introspect(
+                    fields.get("token").unwrap_or(""),
+                    client_id,
+                  ),
+                )
+              }
+            Err(e) => respond_error(conn, e)
           }
         } else {
           respond(conn, 404, { "error": "not_found" })
@@ -379,10 +423,65 @@ async fn persist_state(
 }
 
 ///|
+/// Resolve the authenticated client from HTTP Basic or a form field. Supplying
+/// both is a request error, and a mismatched body client_id is refused.
+fn resolve_client(
+  authorization : String,
+  fields : Map[String, String],
+) -> (String, String?) raise BadInput {
+  let basic = if authorization.has_prefix("Basic ") {
+    parse_basic_credentials(authorization[6:].to_owned())
+  } else {
+    None
+  }
+  let body_secret = fields.get("client_secret")
+  guard !(basic is Some(_) && body_secret is Some(_)) else {
+    raise BadInput("Multiple client authentication methods")
+  }
+  let client_id = match basic {
+    Some((id, _)) => {
+      if fields.get("client_id") is Some(body_id) && body_id != id {
+        raise BadInput("client_id mismatch")
+      }
+      id
+    }
+    None => required(fields, "client_id")
+  }
+  let client_secret = match basic {
+    Some((_, secret)) => Some(secret)
+    None => body_secret
+  }
+  (client_id, client_secret)
+}
+
+///|
+/// Answer an OAuth library error: client authentication failures are 401 with a
+/// challenge, everything else is a 400 with the error document.
+async fn respond_error(
+  conn : @http.ServerConnection,
+  error : @oidc.OAuthError,
+) -> Unit {
+  if error.error == "invalid_client" {
+    conn.send_response(401, "Unauthorized", extra_headers={
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Connection": "close",
+      "WWW-Authenticate": "Basic realm=\"token\"",
+    })
+    conn.write(@utf8.encode(@json.ToJson::to_json(error).stringify()))
+    conn.end_response()
+  } else {
+    respond(conn, 400, @json.ToJson::to_json(error))
+  }
+}
+
+///|
 /// Decode `Authorization: Basic base64(client_id:client_secret)` per RFC 6749
 /// §2.3.1: both halves are form-urlencoded before base64. A malformed header is
 /// a request error rather than an anonymous client.
-fn parse_basic_credentials(encoded : String) -> (String, String)? raise {
+fn parse_basic_credentials(
+  encoded : String,
+) -> (String, String)? raise BadInput {
   let raw = @base64.decode(encoded.trim()) catch {
     _ => raise BadInput("Malformed Basic credentials")
   }
@@ -452,7 +551,7 @@ fn parse_form(raw : String) -> Map[String, String] raise {
 }
 
 ///|
-fn form_decode(s : String) -> String raise {
+fn form_decode(s : String) -> String raise BadInput {
   let bytes : Array[Byte] = []
   let raw = @utf8.encode(s)
   let mut i = 0
@@ -471,7 +570,9 @@ fn form_decode(s : String) -> String raise {
       i += 1
     }
   }
-  @utf8.decode(Bytes::from_array(bytes))
+  @utf8.decode(Bytes::from_array(bytes)) catch {
+    _ => raise BadInput("Parameters are not valid UTF-8")
+  }
 }
 
 ///|

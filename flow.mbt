@@ -11,6 +11,8 @@ pub struct AuthorizationServer {
   codes : Map[String, CodeGrant]
   access : Map[String, CodeGrant]
   used : Map[String, String]
+  refresh : Map[String, RefreshGrant]
+  access_family : Map[String, String]
 }
 
 ///|
@@ -27,6 +29,24 @@ struct CodeGrant {
   subject : String
   auth_time : Int64
   expires : Int64
+}
+
+///|
+/// Refresh token lifetime. Rotated tokens inherit a fresh lifetime from their
+/// rotation, so an actively used grant does not expire mid-session.
+pub let refresh_lifetime : Int64 = 30L * 24L * 60L * 60L
+
+///|
+/// One refresh token in a rotation family. Reuse of an already rotated token
+/// revokes the whole family, which is this server's replay policy.
+struct RefreshGrant {
+  family : String
+  client_id : String
+  subject : String
+  auth_time : Int64
+  scopes : Array[String]
+  expires : Int64
+  mut used : Bool
 }
 
 ///|
@@ -47,6 +67,8 @@ pub fn AuthorizationServer::new(
     codes: Map([]),
     access: Map([]),
     used: Map([]),
+    refresh: Map([]),
+    access_family: Map([]),
   }
 }
 
@@ -217,11 +239,33 @@ pub fn AuthorizationServer::snapshot(self : AuthorizationServer) -> Json {
   for code, token in self.used {
     used.push({ "code": Json::string(code), "token": Json::string(token) })
   }
+  let refresh : Array[Json] = []
+  for token, grant in self.refresh {
+    refresh.push({
+      "token": Json::string(token),
+      "family": Json::string(grant.family),
+      "client_id": Json::string(grant.client_id),
+      "subject": Json::string(grant.subject),
+      "auth_time": Json::number(grant.auth_time.to_double()),
+      "scopes": Json::array(grant.scopes.map(Json::string)),
+      "expires": Json::number(grant.expires.to_double()),
+      "used": Json::boolean(grant.used),
+    })
+  }
+  let access_family : Array[Json] = []
+  for token, family in self.access_family {
+    access_family.push({
+      "token": Json::string(token),
+      "family": Json::string(family),
+    })
+  }
   {
-    "version": Json::number(1),
+    "version": Json::number(2),
     "codes": Json::array(codes),
     "access": Json::array(access),
     "used": Json::array(used),
+    "refresh": Json::array(refresh),
+    "access_family": Json::array(access_family),
   }
 }
 
@@ -241,7 +285,7 @@ pub fn AuthorizationServer::restore(
       "used": Array(used_items),
       ..
     } &&
-    version.to_int() == 1 else {
+    (version.to_int() == 1 || version.to_int() == 2) else {
     return Err("unsupported state document version or shape")
   }
   for item in code_items {
@@ -263,6 +307,56 @@ pub fn AuthorizationServer::restore(
       return Err("malformed used-code entry")
     }
     self.used[code] = token
+  }
+  // Version 1 documents predate refresh tokens; both shapes are readable.
+  let refresh_items = match json {
+    { "refresh": Array(items), .. } => items
+    _ => []
+  }
+  for item in refresh_items {
+    guard item
+      is {
+        "token": String(token),
+        "family": String(family),
+        "client_id": String(client_id),
+        "subject": String(subject),
+        "auth_time": Number(auth_time, ..),
+        "scopes": Array(scope_items),
+        "expires": Number(expires, ..),
+        ..
+      } else {
+      return Err("malformed refresh entry")
+    }
+    let scopes : Array[String] = []
+    for scope_item in scope_items {
+      guard scope_item is String(scope) else {
+        return Err("malformed refresh scopes")
+      }
+      scopes.push(scope)
+    }
+    let used = match item {
+      { "used": True, .. } => true
+      _ => false
+    }
+    self.refresh[token] = {
+      family,
+      client_id,
+      subject,
+      auth_time: auth_time.to_int64(),
+      scopes,
+      expires: expires.to_int64(),
+      used,
+    }
+  }
+  let family_items = match json {
+    { "access_family": Array(items), .. } => items
+    _ => []
+  }
+  for item in family_items {
+    guard item is { "token": String(token), "family": String(family), .. } else {
+      return Err("malformed access family entry")
+    }
+    self.access_family[token] = family
   }
   Ok(())
 }
@@ -369,11 +463,25 @@ pub fn AuthorizationServer::redeem(
   let grant = ticket.grant()
   self.access[access_token] = { ..grant, expires: now + 600, }
   self.used[ticket.code] = access_token
+  // Offline access: a rotating refresh token that starts a new family.
+  let family = (self.random)()
+  let refresh_token = (self.random)()
+  self.access_family[access_token] = family
+  self.refresh[refresh_token] = {
+    family,
+    client_id,
+    subject: ticket.subject,
+    auth_time: ticket.auth_time,
+    scopes: ticket.scopes.copy(),
+    expires: now + refresh_lifetime,
+    used: false,
+  }
   Ok({
     "access_token": access_token,
     "token_type": "Bearer",
     "id_token": id_token,
     "expires_in": 600,
+    "refresh_token": refresh_token,
     "scope": ticket.scopes.join(" "),
   })
 }
@@ -400,6 +508,188 @@ pub fn AuthorizationServer::exchange(
         ),
       )
   }
+}
+
+///|
+fn AuthorizationServer::revoke_family(
+  self : AuthorizationServer,
+  family : String,
+) -> Unit {
+  for (token, grant) in self.refresh.to_array() {
+    if grant.family == family {
+      self.refresh.remove(token)
+    }
+  }
+  for (token, value) in self.access_family.to_array() {
+    if value == family {
+      self.access_family.remove(token)
+      self.access.remove(token)
+    }
+  }
+}
+
+///|
+/// Exchange a refresh token for a new access token and a rotated refresh token.
+/// Reusing an already rotated token revokes the whole family (replay policy).
+/// A requested scope must be a subset of the original grant, so refreshing can
+/// narrow but never widen access, and the client binding is enforced.
+pub fn AuthorizationServer::refresh(
+  self : AuthorizationServer,
+  refresh_token : String,
+  client_id : String,
+  client_secret~ : String? = None,
+  scope~ : String? = None,
+) -> Result[Json, OAuthError] {
+  match self.provider.authenticate_client(client_id, client_secret) {
+    Ok(_) => ()
+    Err(error) => return Err(error)
+  }
+  let grant = match self.refresh.get(refresh_token) {
+    Some(grant) => grant
+    None =>
+      return Err(
+        oauth_error("invalid_grant", "Unknown or expired refresh token"),
+      )
+  }
+  if grant.used {
+    self.revoke_family(grant.family)
+    return Err(
+      oauth_error(
+        "invalid_grant", "Refresh token reuse revoked the token family",
+      ),
+    )
+  }
+  let now = (self.clock)()
+  guard grant.expires > now && grant.client_id == client_id else {
+    return Err(oauth_error("invalid_grant", "Unknown or expired refresh token"))
+  }
+  let scopes = match scope {
+    None => grant.scopes.copy()
+    Some(requested) => {
+      let wanted = requested.split(" ").map(part => part.to_owned()).collect()
+      guard wanted.all(item => grant.scopes.contains(item)) else {
+        return Err(
+          oauth_error("invalid_scope", "Refresh cannot widen the granted scope"),
+        )
+      }
+      wanted
+    }
+  }
+  // Rotation: the presented token is spent before the replacement exists.
+  grant.used = true
+  let claims : Map[String, Json] = {
+    "iss": Json::string(self.provider.issuer),
+    "sub": Json::string(grant.subject),
+    "aud": Json::string(client_id),
+    "iat": Json::number(now.to_double()),
+    "exp": Json::number((now + 600).to_double()),
+    "auth_time": Json::number(grant.auth_time.to_double()),
+  }
+  let id_token = (self.sign)(Json::object(claims))
+  let access_token = (self.random)()
+  self.access[access_token] = {
+    request: {
+      client_id,
+      redirect_uri: "",
+      scopes: scopes.copy(),
+      code_challenge: "",
+      state: None,
+      nonce: None,
+    },
+    subject: grant.subject,
+    auth_time: grant.auth_time,
+    expires: now + 600,
+  }
+  self.access_family[access_token] = grant.family
+  let rotated = (self.random)()
+  self.refresh[rotated] = {
+    family: grant.family,
+    client_id,
+    subject: grant.subject,
+    auth_time: grant.auth_time,
+    scopes: scopes.copy(),
+    expires: now + refresh_lifetime,
+    used: false,
+  }
+  Ok({
+    "access_token": access_token,
+    "token_type": "Bearer",
+    "expires_in": 600,
+    "id_token": id_token,
+    "refresh_token": rotated,
+    "scope": scopes.join(" "),
+  })
+}
+
+///|
+/// Revoke an access or refresh token presented by its owning client. Unknown
+/// tokens, and tokens that belong to another client, are ignored: RFC 7009 does
+/// not let one client revoke another's grant, and the endpoint always succeeds.
+pub fn AuthorizationServer::revoke(
+  self : AuthorizationServer,
+  token : String,
+  client_id : String,
+) -> Unit {
+  match self.access.get(token) {
+    Some(grant) => {
+      if grant.request.client_id == client_id {
+        self.access.remove(token)
+        self.access_family.remove(token)
+      }
+      return
+    }
+    None => ()
+  }
+  match self.refresh.get(token) {
+    Some(grant) =>
+      if grant.client_id == client_id {
+        self.revoke_family(grant.family)
+      }
+    None => ()
+  }
+}
+
+///|
+/// Introspection answer for the authenticated client only. A token that belongs
+/// to another client is reported inactive, so introspection cannot be used to
+/// probe other clients' credentials.
+pub fn AuthorizationServer::introspect(
+  self : AuthorizationServer,
+  token : String,
+  client_id : String,
+) -> Json {
+  let now = (self.clock)()
+  match self.access.get(token) {
+    Some(grant) =>
+      if grant.expires > now && grant.request.client_id == client_id {
+        return {
+          "active": Json::boolean(true),
+          "token_type": Json::string("Bearer"),
+          "client_id": Json::string(client_id),
+          "sub": Json::string(grant.subject),
+          "scope": Json::string(grant.request.scopes.join(" ")),
+          "exp": Json::number(grant.expires.to_double()),
+          "iss": Json::string(self.provider.issuer),
+        }
+      }
+    None => ()
+  }
+  match self.refresh.get(token) {
+    Some(grant) =>
+      if !grant.used && grant.expires > now && grant.client_id == client_id {
+        return {
+          "active": Json::boolean(true),
+          "token_type": Json::string("refresh_token"),
+          "client_id": Json::string(client_id),
+          "sub": Json::string(grant.subject),
+          "scope": Json::string(grant.scopes.join(" ")),
+          "exp": Json::number(grant.expires.to_double()),
+          "iss": Json::string(self.provider.issuer),
+        }
+      }
+    None => ()
+  }
+  { "active": Json::boolean(false) }
 }
 
 ///|
@@ -445,6 +735,11 @@ fn AuthorizationServer::cleanup(self : AuthorizationServer) -> Unit {
   for (code, token) in self.used.to_array() {
     if !self.access.contains(token) {
       self.used.remove(code)
+    }
+  }
+  for (token, grant) in self.refresh.to_array() {
+    if grant.expires <= now && !grant.used {
+      self.refresh.remove(token)
     }
   }
 }

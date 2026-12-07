@@ -42,6 +42,8 @@ pub fn pbkdf2_sha256(BytesView, BytesView, Int32, Int32) -> Bytes
 
 pub fn pkce_challenge(String) -> String
 
+pub let refresh_lifetime : Int64
+
 pub fn retire_active(Array[KeyRecord], Int64) -> Array[KeyRecord]
 
 pub fn verify_password(String, String) -> Bool
@@ -98,14 +100,19 @@ pub struct AuthorizationServer {
   codes : Map[String, CodeGrant]
   access : Map[String, CodeGrant]
   used : Map[String, String]
+  refresh : Map[String, RefreshGrant]
+  access_family : Map[String, String]
 }
 pub fn AuthorizationServer::begin(Self, AuthorizationRequest, String) -> Result[String, OAuthError]
 pub fn AuthorizationServer::consume(Self, String) -> CodeTicket?
 pub fn AuthorizationServer::exchange(Self, String, String, String, String, client_secret? : String?) -> Result[@json.Json, OAuthError]
+pub fn AuthorizationServer::introspect(Self, String, String) -> @json.Json
 pub fn AuthorizationServer::login(Self, String, String, String?, consent~ : Bool) -> Result[(String, String?), OAuthError]
 pub fn AuthorizationServer::new(Provider, accounts~ : AccountStore, clock~ : () -> Int64, random~ : () -> String, sign~ : (@json.Json) -> String) -> Self
 pub fn AuthorizationServer::redeem(Self, CodeTicket, String, String, String, client_secret? : String?) -> Result[@json.Json, OAuthError]
+pub fn AuthorizationServer::refresh(Self, String, String, client_secret? : String?, scope? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::restore(Self, @json.Json) -> Result[Unit, String]
+pub fn AuthorizationServer::revoke(Self, String, String) -> Unit
 pub fn AuthorizationServer::snapshot(Self) -> @json.Json
 pub fn AuthorizationServer::userinfo(Self, String) -> Result[@json.Json, OAuthError]
 
@@ -172,6 +179,8 @@ pub fn Provider::issuer(Self) -> String
 pub fn Provider::metadata(Self) -> @json.Json
 pub fn Provider::new(String, Array[Client], allow_loopback_http? : Bool) -> Result[Self, ConfigError]
 pub fn Provider::validate_authorization(Self, AuthorizationRequest) -> Result[ValidatedAuthorization, OAuthError]
+
+type RefreshGrant
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) struct ValidatedAuthorization {

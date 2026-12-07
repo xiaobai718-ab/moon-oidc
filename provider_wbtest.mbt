@@ -203,11 +203,16 @@ test "metadata reports configured issuer scopes and only supported grants" {
   assert_eq(fields["jwks_uri"], "https://id.example.com/jwks")
   assert_eq(fields["code_challenge_methods_supported"], ["S256"])
   assert_eq(fields["scopes_supported"], ["email", "openid", "profile"])
-  // Refresh tokens, revocation and introspection are not implemented yet, so
-  // discovery must not advertise them.
-  assert_eq(fields["grant_types_supported"], ["authorization_code"])
-  assert_true(!fields.contains("revocation_endpoint"))
-  assert_true(!fields.contains("introspection_endpoint"))
+  // Refresh, revocation and introspection are implemented, so they appear;
+  // nothing else is advertised yet.
+  assert_eq(fields["grant_types_supported"], [
+    "authorization_code", "refresh_token",
+  ])
+  assert_eq(fields["revocation_endpoint"], "https://id.example.com/revoke")
+  assert_eq(
+    fields["introspection_endpoint"],
+    "https://id.example.com/introspect",
+  )
   assert_true(!fields.contains("end_session_endpoint"))
 }
 

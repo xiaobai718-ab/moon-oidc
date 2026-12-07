@@ -197,12 +197,44 @@ def scenario_m2(base):
     checks.append('public client refuses a secret')
     return checks
 
+def scenario_m4(base):
+    """Refresh rotation, replay handling and revocation over HTTP."""
+    checks = []
+    client = Client(base)
+    _, verifier, interaction = client.start()
+    status, _, headers = client.login(interaction)
+    assert status == 302
+    code = urllib.parse.parse_qs(urllib.parse.urlparse(headers['Location']).query)['code'][0]
+    status, tokens = client.exchange(code, verifier)
+    assert status == 200 and 'refresh_token' in tokens, tokens
+    checks.append('code exchange issues a refresh token')
+    status, body, _ = client.request('/token', dict(grant_type='refresh_token',
+        client_id='demo-web', refresh_token=tokens['refresh_token']))
+    rotated = json.loads(body)
+    assert status == 200 and rotated['refresh_token'] != tokens['refresh_token'], (status, body)
+    assert rotated['scope'] == tokens['scope']
+    checks.append('refresh rotates within the granted scope')
+    status, body, _ = client.request('/token', dict(grant_type='refresh_token',
+        client_id='demo-web', refresh_token=tokens['refresh_token']))
+    assert status == 400, (status, body)
+    status, body, _ = client.request('/token', dict(grant_type='refresh_token',
+        client_id='demo-web', refresh_token=rotated['refresh_token']))
+    assert status == 400, 'rotated token survived a replay'
+    checks.append('refresh replay revokes the token family')
+    status, _, _ = client.request('/revoke', dict(token=rotated['access_token'],
+        token_type_hint='access_token', client_id='demo-web'))
+    assert status == 200
+    assert client.request('/userinfo',
+        headers={'Authorization': 'Bearer ' + rotated['access_token']})[0] == 401
+    checks.append('revocation takes effect for UserInfo')
+    return checks
+
 def scenario(base, password):
     client = Client(base)
     status, body, _ = client.request('/.well-known/openid-configuration', headers={'Host': 'evil.example'})
     metadata = json.loads(body)
     assert status == 200 and metadata['issuer'] == base
-    assert metadata['grant_types_supported'] == ['authorization_code']
+    assert metadata['grant_types_supported'] == ['authorization_code', 'refresh_token']
     status, body, _ = client.request('/jwks')
     jwks = json.loads(body)
     assert status == 200 and set(jwks['keys'][0]) == {'kty', 'n', 'e', 'use', 'alg', 'kid'}
@@ -256,7 +288,8 @@ def scenario(base, password):
     assert client.request('/authorize?client_id=demo-web&client_id=evil')[0] == 400
     checks += ['consent denial', 'duplicate parameter rejection']
     checks += scenario_m2(base)
-    return dict(milestone='M2', input=params, token_request=dict(grant_type='authorization_code',
+    checks += scenario_m4(base)
+    return dict(milestone='M4', input=params, token_request=dict(grant_type='authorization_code',
         client_id='demo-web', code=code, code_verifier=verifier, redirect_uri=params['redirect_uri']),
         token_response=tokens, independently_verified_claims=claims, userinfo=info, checks=checks,
         note='Captured from a real local run. Access token was revoked by replay test; signing key is ephemeral. Not reusable credentials.')
