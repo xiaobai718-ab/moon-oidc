@@ -273,17 +273,21 @@ def scenario(base, password):
     for override, expected in [({'code_verifier': b64(secrets.token_bytes(32))}, 400),
                                ({'client_id': 'other'}, 401),
                                ({'redirect_uri': 'https://evil.example/callback'}, 400)]:
-        _, v, i = client.start()
-        status, _, h = client.login(i, password=password)
+        # A fresh browser has no session, so this flow still starts at the login
+        # form instead of being approved by SSO.
+        fresh = Client(base)
+        _, v, i = fresh.start()
+        status, _, h = fresh.login(i, password=password)
         assert status == 302
         c = urllib.parse.parse_qs(urllib.parse.urlparse(h['Location']).query)['code'][0]
         # An unknown client fails client authentication (401); a wrong verifier
         # or redirect fails the grant binding (400). Either way the code burns.
-        assert client.exchange(c, v, **override)[0] == expected
-        assert client.exchange(c, v)[0] == 400
+        assert fresh.exchange(c, v, **override)[0] == expected
+        assert fresh.exchange(c, v)[0] == 400
     checks += ['wrong verifier rejection', 'client binding', 'redirect binding', 'failed code consumed']
-    _, _, i = client.start()
-    status, _, h = client.login(i, password=password, consent='no')
+    denier = Client(base)
+    _, _, i = denier.start()
+    status, _, h = denier.login(i, password=password, consent='no')
     assert status == 302 and 'error=access_denied' in h['Location'] and 'code=' not in h['Location']
     assert client.request('/authorize?client_id=demo-web&client_id=evil')[0] == 400
     checks += ['consent denial', 'duplicate parameter rejection']
