@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/xiaobai718-ab/moon-oidc/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaobai718-ab/moon-oidc/actions/workflows/ci.yml)
 
+后续开发接手请先阅读：[交接与实施指南](docs/HANDOFF.md) · [给其他模型的启动提示词](docs/NEXT_MODEL_PROMPT.md)。
+
 MoonBit 原生 OAuth 2.0 / OpenID Connect 授权服务器，主要移植参考：[node-oidc-provider](https://github.com/panva/node-oidc-provider)。
 
 **当前 M1：已跑通登录与授权同意 → 一次性授权码 → PKCE S256 换取凭据 → ID Token 独立公钥验签 → Access Token 访问 UserInfo。**
