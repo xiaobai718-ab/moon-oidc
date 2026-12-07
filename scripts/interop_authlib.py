@@ -5,6 +5,8 @@ code, exchange it, verify the ID Token with Authlib's JOSE support against the
 published JWKS, call UserInfo, refresh and revoke. This checks that a library
 written by someone else can talk to MoonOIDC; it is not a MoonBit client test.
 """
+import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -101,9 +103,16 @@ def main():
         try:
             wait_health(base, server, log)
             session = OAuth2Session('demo-web', redirect_uri=redirect_uri,
-                scope='openid profile email', code_challenge_method='S256')
-            authorize_url, state = session.create_authorization_url(
-                base + '/authorize')
+                scope='openid profile email')
+            # RFC 7636 parameters are passed explicitly so the check does not
+            # depend on how the library generates PKCE material internally.
+            verifier = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b'=').decode()
+            challenge = base64.urlsafe_b64encode(
+                hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode()
+            state = secrets.token_urlsafe(16)
+            authorize_url, _ = session.create_authorization_url(
+                base + '/authorize', state=state, code_challenge=challenge,
+                code_challenge_method='S256')
             status, page, headers = request(authorize_url)
             assert status == 200 and "name='interaction'" in page, (status, page[:200])
             checks.append('Authlib authorization request accepted by /authorize')
@@ -117,7 +126,7 @@ def main():
             # Authlib parses the code from the authorization response and adds
             # the PKCE verifier it kept from the authorization request.
             token = session.fetch_token(base + '/token',
-                authorization_response=callback)
+                authorization_response=callback, code_verifier=verifier)
             assert token.get('access_token') and token.get('id_token'), token
             checks.append('Authlib exchanged the code with PKCE')
             jwks = json.loads(request(base + '/jwks')[1])
