@@ -114,7 +114,11 @@ fn form_encode(value : String) -> String {
 }
 
 ///|
-async fn exchange_code(config : Config, code : String, verifier : String) -> Json {
+async fn exchange_code(
+  config : Config,
+  code : String,
+  verifier : String,
+) -> Json {
   let body = "grant_type=authorization_code&client_id=" +
     form_encode(config.client_id) +
     "&redirect_uri=" +
@@ -123,11 +127,9 @@ async fn exchange_code(config : Config, code : String, verifier : String) -> Jso
     form_encode(code) +
     "&code_verifier=" +
     form_encode(verifier)
-  let response = @http.post_text(
-    config.provider + "/token",
-    body,
-    headers={ "Content-Type": "application/x-www-form-urlencoded" },
-  ) catch {
+  let response = @http.post_text(config.provider + "/token", body, headers={
+    "Content-Type": "application/x-www-form-urlencoded",
+  }) catch {
     _ => return { "error": "network_error" }
   }
   let (head, message) = response
@@ -135,22 +137,25 @@ async fn exchange_code(config : Config, code : String, verifier : String) -> Jso
   if head.code != 200 {
     return { "error": "token_endpoint", "status": head.code, "body": text }
   }
-  @json.parse(text) catch { _ => { "error": "invalid_token_response" } }
+  @json.parse(text) catch {
+    _ => { "error": "invalid_token_response" }
+  }
 }
 
 ///|
 async fn userinfo(config : Config, access_token : String) -> Json {
-  let response = @http.get(
-    config.provider + "/userinfo",
-    headers={ "Authorization": "Bearer " + access_token },
-  ) catch {
+  let response = @http.get(config.provider + "/userinfo", headers={
+    "Authorization": "Bearer " + access_token,
+  }) catch {
     _ => return { "error": "network_error" }
   }
   let (head, message) = response
   if head.code != 200 {
     return { "error": "userinfo", "status": head.code }
   }
-  @json.parse(message.text()) catch { _ => { "error": "invalid_userinfo" } }
+  @json.parse(message.text()) catch {
+    _ => { "error": "invalid_userinfo" }
+  }
 }
 
 ///|
@@ -175,7 +180,8 @@ async fn main {
           let verifier = random_id()
           let state = random_id()
           flows[state] = { verifier, }
-          let location = config.provider + "/authorize?client_id=" +
+          let location = config.provider +
+            "/authorize?client_id=" +
             form_encode(config.client_id) +
             "&redirect_uri=" +
             form_encode(config.redirect_uri) +
@@ -203,7 +209,10 @@ async fn main {
           let state = params.get("state").unwrap_or("")
           let code = params.get("code").unwrap_or("")
           match flows.get(state) {
-            None => page(conn, 400, "回调无效", "<p>缺少 code 或 state 不匹配。</p>")
+            None =>
+              page(
+                conn, 400, "回调无效", "<p>缺少 code 或 state 不匹配。</p>",
+              )
             Some(flow) => {
               flows.remove(state)
               if code.is_empty() {
@@ -215,7 +224,7 @@ async fn main {
                     let info = userinfo(config, access)
                     let rows = StringBuilder()
                     match info {
-                      Object(fields) => {
+                      Object(fields) =>
                         for key, value in fields {
                           rows.write_string(
                             "<li><strong>" +
@@ -225,7 +234,6 @@ async fn main {
                             "</li>",
                           )
                         }
-                      }
                       _ =>
                         rows.write_string(
                           "<li>" + html_escape(info.stringify()) + "</li>",
@@ -254,7 +262,8 @@ async fn main {
             }
           }
         } else if req.meth == Get && path == "/logout" {
-          let location = config.provider + "/end_session?client_id=" +
+          let location = config.provider +
+            "/end_session?client_id=" +
             form_encode(config.client_id) +
             "&post_logout_redirect_uri=" +
             form_encode("http://127.0.0.1:" + config.port + "/after-logout") +
@@ -267,7 +276,9 @@ async fn main {
           })
           conn.end_response()
         } else if req.meth == Get && path == "/after-logout" {
-          page(conn, 200, "已退出", "<p>浏览器会话已在 MoonOIDC 结束。</p>")
+          page(
+            conn, 200, "已退出", "<p>浏览器会话已在 MoonOIDC 结束。</p>",
+          )
         } else {
           page(conn, 404, "未找到", "<p>未知路径。</p>")
         }
