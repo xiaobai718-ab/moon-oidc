@@ -19,7 +19,7 @@ import urllib.parse
 import urllib.request
 
 from authlib.integrations.requests_client import OAuth2Session
-from authlib.jose import JsonWebToken
+from authlib.jose import JsonWebKey, JsonWebToken
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -121,17 +121,21 @@ def main():
             assert token.get('access_token') and token.get('id_token'), token
             checks.append('Authlib exchanged the code with PKCE')
             jwks = json.loads(request(base + '/jwks')[1])
+            key_set = JsonWebKey.import_key_set(jwks)
             jwt = JsonWebToken(['RS256'])
-            claims = jwt.decode(token['id_token'], jwks)
+            claims = jwt.decode(token['id_token'], key_set)
             claims.validate()
             assert claims['iss'] == base, claims
             assert claims['aud'] == 'demo-web', claims
             assert claims['sub'] == 'demo-user', claims
             checks.append('Authlib verified the RS256 ID Token against JWKS')
-            info = session.get(base + '/userinfo').json()
+            status, body, _ = request(base + '/userinfo', headers={
+                'Authorization': 'Bearer ' + token['access_token']})
+            assert status == 200, (status, body)
+            info = json.loads(body)
             assert info['sub'] == 'demo-user', info
             assert info['email'] == 'alice@example.test', info
-            checks.append('Authlib called UserInfo with the issued token')
+            checks.append('Authlib token accessed UserInfo')
             refreshed = session.refresh_token(base + '/token')
             assert refreshed.get('access_token'), refreshed
             assert refreshed.get('refresh_token') != token.get('refresh_token')
@@ -140,7 +144,9 @@ def main():
                 token=refreshed['access_token'],
                 token_type_hint='access_token', client_id='demo-web'))
             assert status == 200, status
-            assert session.get(base + '/userinfo').status_code == 401
+            status, _, _ = request(base + '/userinfo', headers={
+                'Authorization': 'Bearer ' + refreshed['access_token']})
+            assert status == 401, status
             checks.append('Authlib revocation removed access')
         finally:
             stop(server)
