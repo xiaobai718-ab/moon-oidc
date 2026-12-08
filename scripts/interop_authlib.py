@@ -7,6 +7,7 @@ written by someone else can talk to MoonOIDC; it is not a MoonBit client test.
 """
 import base64
 import hashlib
+import http.cookiejar
 import json
 import os
 from pathlib import Path
@@ -30,7 +31,9 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 OPENER = urllib.request.build_opener(
-    urllib.request.ProxyHandler({}), NoRedirect())
+    urllib.request.ProxyHandler({}),
+    urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+    NoRedirect())
 
 
 def request(url, form=None, headers=None):
