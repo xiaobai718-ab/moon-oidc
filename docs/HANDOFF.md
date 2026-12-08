@@ -208,7 +208,8 @@ M3 剩余边界：单实例、无分布式锁；写入失败路径以“阻止�
 
 - `cmd/demo-rp`：真实回调的 RP 应用（S256 授权、state 校验、换取令牌、UserInfo 渲染、RP 发起退出），两个实例分别服务 8080 demo-web 与 8081 demo-app。
 - `scripts/rp_flow_check.py`：CI 启动 provider + 两个 RP，走完登录 → 回调 → 身份页 → 会话复用（第二个应用只显示同意页）→ 退出 → 退出后重新登录。
-- `scripts/interop_authlib.py`：用维护中的第三方库 Authlib 作为 OIDC 客户端，完成授权码 + PKCE、用 Authlib JOSE 对照 JWKS 验签 ID Token、UserInfo、刷新轮换与撤销；CI 安装 Authlib 后执行。
+- `scripts/interop_authlib.py`：用维护中的第三方库 Authlib 作为 OIDC 客户端，完成授权码 + PKCE、用 Authlib JOSE 对照 JWKS 验签 ID Token、UserInfo、刷新轮换与撤销；CI 安装 `authlib requests cryptography` 后执行。
+- 第三方互操作已在 CI 双平台通过（运行 47971001837）。之前两次失败分别是缺少 Authlib 的可选依赖与 interop 客户端未保存 cookie，均已修复。
 - 新检出环境按 README 启动即可跑通：unit tests → client_demo → restart → 两个 RP → Authlib 互操作，均已固化为 CI 步骤。
 - 已知限制（如实保留）：未做 OIDC 一致性认证或外部安全审计；单实例文件持久化；无动态注册与前后通道全局退出；`docs/mvp-example.json` 仍是 M1 时代证据，最新证据以 CI 上传的 mvp-evidence-* 为准。
 

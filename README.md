@@ -6,7 +6,7 @@
 
 MoonBit 原生 OAuth 2.0 / OpenID Connect 授权服务器，主要移植参考：[node-oidc-provider](https://github.com/panva/node-oidc-provider)。
 
-**当前 M2：在 M1 的登录、授权同意、一次性授权码、PKCE S256、RS256 ID Token、Access Token、Discovery/JWKS/UserInfo 之上，增加了可配置的多客户端、多账号、PBKDF2 密码记录与账号/资料适配接口。** 状态仍为内存、签名密钥仍是临时的，持久化、会话、Refresh/撤销/内省/退出属于后续阶段。
+**当前状态：M1–M5 已实现。** 登录与授权同意、一次性授权码 + PKCE S256、RS256 ID Token、Access Token、Discovery/JWKS/UserInfo、可配置多客户端（public/confidential）与多账号、PBKDF2 密码记录、文件持久化与可重启的密钥连续性、Refresh Token 轮换与重放撤销、撤销/内省端点、浏览器会话 SSO 与 RP 发起退出，以及两个真实回调示例应用与 Authlib 第三方客户端互操作。
 
 ## 一条命令复现客户端案例
 
@@ -164,6 +164,20 @@ GitHub Actions 在 main 推送、PR 和手动触发时，使用固定的 MoonBit
 ## 当前边界与后续工作
 
 这是可运行的本地授权服务器，已支持多客户端（public 与 confidential）、多账号、配置化资料、Refresh Token 轮换与重放撤销、撤销/内省端点、浏览器会话 SSO、RP 发起退出、文件持久化和可重启的密钥连续性，但仍不是生产产品：动态注册、前后通道全局退出尚未实现；没有多实例一致性；未通过 OIDC 一致性认证或安全审计。目前只提供 loopback HTTP 演示，不用于公网部署。
+
+## 验收矩阵（各自的实际证据）
+
+| 范围 | 证据 | 位置 |
+| --- | --- | --- |
+| 密码与配置解析 | RFC 7914 PBKDF2 向量、配置冲突用例（59 项单元测试） | `moon test --target native --deny-warn` |
+| 授权码 / PKCE / RS256 / UserInfo | 独立客户端 16 项 HTTP 检查 + 独立公钥验签 | `scripts/client_demo.py` |
+| 多账号 / 多客户端 / confidential 认证 | 8 项 HTTP 检查 | 同上（`scenario_m2`） |
+| Refresh 轮换 / 重放撤销 / 撤销 | 6 项 HTTP 检查 | 同上（`scenario_m4`） |
+| 重启 / 密钥连续性 / 码不复活 | 4 项真实重启检查 | `scripts/restart_check.py` |
+| 两个真实回调应用 + 会话 + 退出 | 5 项浏览器链路检查 | `scripts/rp_flow_check.py` |
+| 第三方库互操作 | Authlib 授权/换码/验签/刷新/撤销 6 项 | `scripts/interop_authlib.py` |
+
+本地运行需要 Python 3.12+；`scripts/rp_flow_check.py` 需要先 `moon build --target native`，互操作脚本额外需要 `pip install authlib requests cryptography`。
 
 ## 结构与来源
 
