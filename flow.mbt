@@ -235,6 +235,10 @@ fn AuthorizationServer::remember_consent(
     }
   }
   self.consents[key] = approved
+  (self.store.put)(
+    store_key("consent", key),
+    Json::array(approved.map(Json::string)),
+  )
 }
 
 ///|
@@ -292,6 +296,7 @@ pub fn AuthorizationServer::open_session(
     expires: now + session_lifetime,
   }
   self.sessions[sid] = session
+  (self.store.put)(store_key("session", sid), session_entry(session))
   session
 }
 
@@ -315,6 +320,7 @@ pub fn AuthorizationServer::close_session(
   sid : String,
 ) -> Unit {
   self.sessions.remove(sid)
+  (self.store.delete)(store_key("session", sid))
 }
 
 ///|
@@ -428,6 +434,17 @@ fn grant_restore(json : Json) -> CodeGrant? {
     auth_time: auth_time.to_int64(),
     expires: expires.to_int64(),
   })
+}
+
+///|
+/// Encode a browser session as a store record.
+fn session_entry(session : Session) -> Json {
+  {
+    "sid": Json::string(session.sid),
+    "subject": Json::string(session.subject),
+    "auth_time": Json::number(session.auth_time.to_double()),
+    "expires": Json::number(session.expires.to_double()),
+  }
 }
 
 ///|
@@ -637,6 +654,7 @@ pub fn AuthorizationServer::restore(
       auth_time: auth_time.to_int64(),
       expires: expires.to_int64(),
     }
+    (self.store.put)(store_key("session", sid), item)
   }
   let consent_items = match json {
     { "consents": Array(items), .. } => items
@@ -654,6 +672,7 @@ pub fn AuthorizationServer::restore(
       scopes.push(scope)
     }
     self.consents[key] = scopes
+    (self.store.put)(store_key("consent", key), item)
   }
   Ok(())
 }
@@ -1078,6 +1097,7 @@ fn AuthorizationServer::cleanup(self : AuthorizationServer) -> Unit {
   for (sid, session) in self.sessions.to_array() {
     if session.expires <= now {
       self.sessions.remove(sid)
+      (self.store.delete)(store_key("session", sid))
     }
   }
 }
