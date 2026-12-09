@@ -210,9 +210,13 @@ fn AuthorizationServer::consent_allows(
   subject : String,
   request : ValidatedAuthorization,
 ) -> Bool {
-  match self.consents.get(subject + "|" + request.client_id) {
-    Some(approved) => request.scopes.all(scope => approved.contains(scope))
-    None => false
+  match
+    (self.store.get)(store_key("consent", subject + "|" + request.client_id)) {
+    Some(Array(approved)) =>
+      request.scopes.all(scope => {
+        approved.any(item => item is String(value) && value == scope)
+      })
+    _ => false
   }
 }
 
@@ -306,9 +310,30 @@ pub fn AuthorizationServer::session(
   self : AuthorizationServer,
   sid : String,
 ) -> Session? {
-  match self.sessions.get(sid) {
-    Some(session) if session.expires > (self.clock)() => Some(session)
-    _ => None
+  let record = (self.store.get)(store_key("session", sid))
+  match record {
+    Some(json) =>
+      match json {
+        {
+          "sid": String(stored_sid),
+          "subject": String(subject),
+          "auth_time": Number(auth_time, ..),
+          "expires": Number(expires, ..),
+          ..
+        } =>
+          if expires.to_int64() > (self.clock)() {
+            Some({
+              sid: stored_sid,
+              subject,
+              auth_time: auth_time.to_int64(),
+              expires: expires.to_int64(),
+            })
+          } else {
+            None
+          }
+        _ => None
+      }
+    None => None
   }
 }
 
@@ -673,7 +698,10 @@ pub fn AuthorizationServer::restore(
       scopes.push(scope)
     }
     self.consents[key] = scopes
-    (self.store.put)(store_key("consent", key), item)
+    (self.store.put)(
+      store_key("consent", key),
+      Json::array(scopes.map(Json::string)),
+    )
   }
   Ok(())
 }
@@ -719,16 +747,22 @@ pub fn AuthorizationServer::consume(
   self : AuthorizationServer,
   code : String,
 ) -> CodeTicket? {
-  if self.used.get(code) is Some(token) {
-    self.access.remove(token)
-    (self.store.delete)(store_key("access", token))
-    return None
+  match (self.store.get)(store_key("used", code)) {
+    Some(String(token)) => {
+      self.access.remove(token)
+      (self.store.delete)(store_key("access", token))
+      (self.store.delete)(store_key("used", code))
+      return None
+    }
+    _ => ()
   }
-  match self.codes.get(code) {
-    Some(grant) => {
+  match (self.store.take)(store_key("codes", code)) {
+    Some(record) => {
       self.codes.remove(code)
-      (self.store.delete)(store_key("codes", code))
-      Some(grant.ticket(code))
+      match grant_restore(record) {
+        Some(grant) => Some(grant.ticket(code))
+        None => None
+      }
     }
     None => None
   }
@@ -1051,7 +1085,11 @@ pub fn AuthorizationServer::userinfo(
   self : AuthorizationServer,
   token : String,
 ) -> Result[Json, OAuthError] {
-  guard self.access.get(token) is Some(grant) && grant.expires > (self.clock)() else {
+  let granted = match (self.store.get)(store_key("access", token)) {
+    Some(record) => grant_restore(record)
+    None => None
+  }
+  guard granted is Some(grant) && grant.expires > (self.clock)() else {
     return Err(oauth_error("invalid_token", "Invalid or expired access token"))
   }
   match self.accounts.claims(grant.subject, grant.request.scopes) {
