@@ -541,6 +541,7 @@ pub fn AuthorizationServer::restore(
       return Err("malformed access entry")
     }
     self.access[token] = grant
+    (self.store.put)(store_key("access", token), item)
   }
   for item in used_items {
     guard item is { "code": String(code), "token": String(token), .. } else {
@@ -742,7 +743,12 @@ pub fn AuthorizationServer::redeem(
   let id_token = (self.sign)(Json::object(claims))
   let access_token = (self.random)()
   let grant = ticket.grant()
-  self.access[access_token] = { ..grant, expires: now + 600, }
+  let access_grant = { ..grant, expires: now + 600, }
+  self.access[access_token] = access_grant
+  (self.store.put)(
+    store_key("access", access_token),
+    grant_entry(access_grant, "token", access_token),
+  )
   self.used[ticket.code] = access_token
   // Offline access: a rotating refresh token that starts a new family.
   let family = (self.random)()
@@ -805,6 +811,7 @@ fn AuthorizationServer::revoke_family(
     if value == family {
       self.access_family.remove(token)
       self.access.remove(token)
+      (self.store.delete)(store_key("access", token))
     }
   }
 }
@@ -868,7 +875,7 @@ pub fn AuthorizationServer::refresh(
   }
   let id_token = (self.sign)(Json::object(claims))
   let access_token = (self.random)()
-  self.access[access_token] = {
+  let access_grant = {
     request: {
       client_id,
       redirect_uri: "",
@@ -881,6 +888,11 @@ pub fn AuthorizationServer::refresh(
     auth_time: grant.auth_time,
     expires: now + 600,
   }
+  self.access[access_token] = access_grant
+  (self.store.put)(
+    store_key("access", access_token),
+    grant_entry(access_grant, "token", access_token),
+  )
   self.access_family[access_token] = grant.family
   let rotated = (self.random)()
   self.refresh[rotated] = {
@@ -915,6 +927,7 @@ pub fn AuthorizationServer::revoke(
     Some(grant) => {
       if grant.request.client_id == client_id {
         self.access.remove(token)
+        (self.store.delete)(store_key("access", token))
         self.access_family.remove(token)
       }
       return
@@ -1012,6 +1025,7 @@ fn AuthorizationServer::cleanup(self : AuthorizationServer) -> Unit {
   for (token, item) in self.access.to_array() {
     if item.expires <= now {
       self.access.remove(token)
+      (self.store.delete)(store_key("access", token))
     }
   }
   for (code, token) in self.used.to_array() {
