@@ -34,6 +34,8 @@ pub fn keys_to_json(Array[KeyRecord]) -> @json.Json
 
 pub fn load_config(String, String?) -> Result[AppConfig, ConfigError]
 
+pub fn memory_store() -> Store
+
 pub let password_iterations : Int32
 
 pub let password_salt_bytes : Int32
@@ -47,6 +49,10 @@ pub let refresh_lifetime : Int64
 pub fn retire_active(Array[KeyRecord], Int64) -> Array[KeyRecord]
 
 pub let session_lifetime : Int64
+
+pub fn store_key(String, String) -> String
+
+pub fn store_prefix(String) -> String
 
 pub fn verify_password(String, String) -> Bool
 
@@ -204,6 +210,17 @@ pub(all) struct Session {
   auth_time : Int64
   expires : Int64
 }
+
+pub struct Store {
+  get : (String) -> String?
+  put : (String, String) -> Unit
+  delete : (String) -> Unit
+  take : (String) -> String?
+  list : (String) -> Array[String]
+}
+pub fn Store::clear(Self, String) -> Unit
+pub fn Store::count(Self, String) -> Int32
+pub fn Store::has(Self, String) -> Bool
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) struct ValidatedAuthorization {
