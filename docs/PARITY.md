@@ -1,0 +1,114 @@
+# 与 node-oidc-provider 的功能对齐计划
+
+本文是协议能力对齐（功能、机制、逻辑一致）的路线图，不是“已完成”声明。
+参考实现：`panva/node-oidc-provider`，本地只读克隆在 `.reference/node-oidc-provider`（不进 Git）。
+
+## 0. 实现语言约束（硬性）
+
+- 所有协议端点、状态机、令牌与密钥处理、模型/存储层，**必须用 MoonBit 实现**；
+- 上游 JS 代码只作为**只读参考**，不运行、不引入 Node 运行时、不作为服务端依赖；
+- Python 仅用于外部客户端验证（含第三方库互操作），不实现任何服务端逻辑；
+- 新增依赖必须来自 MoonBit 生态并记录来源与许可证；生态缺失的算法（JWE/ECDSA 等）也要用 MoonBit 实现，不得在运行时调用外部程序。
+
+## 1. 目标与非目标
+
+对齐目标（按语义，不按 JS API）：
+
+- 同一请求在上游与我们这里得到相同的接受/拒绝结论与错误码；
+- 相同的状态机：交互 → 授权码 → 令牌 → 刷新/撤销/内省 → 会话/退出；
+- 相同的可插拔点：客户端、会话、授权、令牌、交互、重放检测都能换后端；
+- Discovery 只发布实际启用的能力。
+
+非目标：兼容上游 JS 模块 API、逐行移植其内部辅助函数、复刻其视图模板。
+
+## 2. 上游结构（克隆实测）
+
+| 目录 | 规模 | 作用 |
+| --- | --- | --- |
+| `lib/actions/` | 36 文件 4,777 行 | 端点：authorization（含 PAR/request object/resume/session/device/CIBA）、token、userinfo、jwks、registration、revocation、introspection、discovery、end_session、code_verification、challenge、credential |
+| `lib/models/` | 24 文件 2,576 行 | client、session、grant、interaction、payload、access/refresh/id token、authorization_code、device_code、replay_detection、registration_access_token 等 |
+| `lib/helpers/` | 87 文件 11,039 行 | JWT/JWK/JWE、client_auth（6 种）、响应模式、错误语义、claims、requests |
+| `lib/adapters/` | 1 文件 180 行 | 内存 adapter 接口（其余后端由生态提供） |
+| `lib/consts/` | 6 文件 | 客户端属性、参数白名单、算法 |
+| `lib/views/` | 4 文件 | 交互页面 |
+| grant | 6 种 | authorization_code、refresh_token、client_credentials、device_code、CIBA、pre_authorized_code |
+
+## 3. 差距矩阵
+
+| 能力 | 上游 | 当前 MoonOIDC | 优先级 |
+| --- | --- | --- | --- |
+| grant | 6 种 | 2 种（code、refresh） | P1 |
+| 客户端认证 | none / secret_basic / secret_post / secret_jwt / private_key_jwt / tls_* | 3 种 | P1 |
+| 响应类型 | code、hybrid 三种 | 仅 code | P2 |
+| 响应模式 | query、fragment、form_post、JARM | query | P2 |
+| 端点 | 13 类（含 registration、PAR、device、CIBA、credential） | 9 条路由 | P1 |
+| 模型/存储 | 全模型可替换 adapter | 引擎内 Map + 文件快照 | **P0（前置）** |
+| 会话 | session 模型、backchannel logout、session_bound_tokens | 浏览器会话 + RP 退出 | P2 |
+| 令牌格式 | JWT AT、JWE IDT、JWT introspection、DPoP、mTLS | 不透明 AT、明文 RS256 | P3 |
+| 注册 | 动态注册 + 管理端点 + 策略 | 配置文件 | P2 |
+| 合规 | OpenID 认证、FAPI/DPoP 套件 | 无 | P4 |
+
+## 4. 分阶段实施（每阶段一次提交、CI 双平台绿、更新支持矩阵）
+
+### S0 模型与存储抽象（前置，所有后续阶段的依赖）
+
+- 抽出 `model.mbt`：`ClientRecord`、`SessionRecord`、`GrantRecord`、`TokenRecord`、`InteractionRecord`、`ReplayRecord`；
+- 定义 `Store` 端口（get/put/delete/list + 原子 take），提供内存实现与现有文件实现；
+- `AuthorizationServer` 改为只依赖 `Store`，禁止直接持有 Map；
+- 验收：现有 59 项测试 + 39 项端到端全部保持通过；新增“换 Store 实现不改引擎”的测试；重启语义不变。
+
+### S1 客户端认证补齐
+
+- `client_secret_jwt`（HS256/RS256 断言）、`private_key_jwt`（客户端 JWKS）、`tls_client_auth`（仅在明确信任代理头时）；
+- 验收：每种方法的成功/错误密钥/受众不符/过期断言；`/token` 401 与 `WWW-Authenticate` 语义与上游一致。
+
+### S2 响应类型与响应模式
+
+- `code id_token`、`code token`、`code id_token token`；`fragment`、`form_post`；
+- 验收：混合流下 token 只在 fragment/form_post 返回；`response_mode` 与 `response_type` 不匹配时 `invalid_request`。
+
+### S3 新 grant：client_credentials 与 device_code
+
+- `/token` 增加 `client_credentials`（仅 confidential，sub=client_id）；
+- `/device_authorization` + `urn:ietf:params:oauth:grant-type:device_code` + `/device` 验证页；
+- 验收：device 轮询的 `authorization_pending`/`slow_down`/`expired_token`/`access_denied` 全部分支。
+
+### S4 PAR 与 request object
+
+- `/par`（`request_uri` 引用、一次性消费、过期）；
+- JAR：`request` 参数验签（客户端密钥），与 `request_uri` 组合规则；
+- 验收：重复使用 `request_uri` 拒绝；签名错误拒绝；PAR 后参数不可篡改。
+
+### S5 动态注册与管理
+
+- `/register`（initial access token 可选）、`/register/:id`（registration access token）；
+- 客户端元数据校验、`redirect_uris`/`grant_types`/`response_types` 一致性；
+- 验收：注册→使用→读取→更新→删除闭环；未授权访问 401。
+
+### S6 会话与退出对齐
+
+- `session` 模型持久化、`sid` 进入 ID Token、`backchannel_logout`（注销令牌）；
+- `end_session` 支持 `id_token_hint` 校验与 `post_logout_redirect_uri` 绑定；
+- 验收：后通道注销使会话失效；`id_token_hint` 与客户端不匹配时拒绝。
+
+### S7 令牌格式与发送方约束
+
+- JWT access token（含 `aud`/`scope`/`client_id`）、JWE ID Token；
+- DPoP（`DPoP` 头、`jkt` 绑定）、mTLS 证书绑定（`cnf`）；
+- 依赖评估：MoonBit 生态当前缺 ECDSA/JWE/JWK 解析，需先补算法包或引入第三方实现并记录来源与许可证；
+- 验收：重放 DPoP 拒绝、令牌绑定不匹配拒绝、JWKS 轮换仍可验签。
+
+### S8 合规与材料
+
+- 覆盖上游 `certification/` 与关键负向用例清单；
+- 形成“规范条款 → 测试”的映射表，明确未覆盖项。
+
+## 5. 风险与约束
+
+- **算法依赖**：JWE、ECDSA、JWK 解析在 MoonBit 生态尚不完整，S7 可能被迫先实现算法，属于最大不确定项。
+- **规模**：上游 `lib/` 21k 行 + 50k 行测试；对齐到“机制一致”预计需要数倍于当前 3.4k 行生产代码，且测试量必须同步增长。
+- **不做的事**：不为了行数填充；不复制上游 JS 代码结构；不声称未通过的认证。
+
+## 6. 工作方式
+
+每一阶段：写代码 → 单元测试 → 端到端检查 → `moon fmt`/`check --deny-warn`/`test`/`build` → 更新 README 支持矩阵与 HANDOFF → 推送并确认双平台 CI。阶段未绿不进入下一阶段。
