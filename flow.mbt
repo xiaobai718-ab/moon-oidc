@@ -431,6 +431,21 @@ fn grant_restore(json : Json) -> CodeGrant? {
 }
 
 ///|
+/// Encode a refresh grant as a store record.
+fn refresh_entry(token : String, grant : RefreshGrant) -> Json {
+  {
+    "token": Json::string(token),
+    "family": Json::string(grant.family),
+    "client_id": Json::string(grant.client_id),
+    "subject": Json::string(grant.subject),
+    "auth_time": Json::number(grant.auth_time.to_double()),
+    "scopes": Json::array(grant.scopes.map(Json::string)),
+    "expires": Json::number(grant.expires.to_double()),
+    "used": Json::boolean(grant.used),
+  }
+}
+
+///|
 /// Encode a grant as a store record, embedding its key so a snapshot can be
 /// rebuilt from the store alone.
 fn grant_entry(grant : CodeGrant, name : String, value : String) -> Json {
@@ -588,6 +603,7 @@ pub fn AuthorizationServer::restore(
       expires: expires.to_int64(),
       used,
     }
+    (self.store.put)(store_key("refresh", token), item)
   }
   let family_items = match json {
     { "access_family": Array(items), .. } => items
@@ -598,6 +614,7 @@ pub fn AuthorizationServer::restore(
       return Err("malformed access family entry")
     }
     self.access_family[token] = family
+    (self.store.put)(store_key("family", token), Json::string(family))
   }
   let session_items = match json {
     { "sessions": Array(items), .. } => items
@@ -763,6 +780,11 @@ pub fn AuthorizationServer::redeem(
     expires: now + refresh_lifetime,
     used: false,
   }
+  (self.store.put)(store_key("family", access_token), Json::string(family))
+  (self.store.put)(
+    store_key("refresh", refresh_token),
+    refresh_entry(refresh_token, self.refresh[refresh_token]),
+  )
   Ok({
     "access_token": access_token,
     "token_type": "Bearer",
@@ -805,11 +827,13 @@ fn AuthorizationServer::revoke_family(
   for (token, grant) in self.refresh.to_array() {
     if grant.family == family {
       self.refresh.remove(token)
+      (self.store.delete)(store_key("refresh", token))
     }
   }
   for (token, value) in self.access_family.to_array() {
     if value == family {
       self.access_family.remove(token)
+      (self.store.delete)(store_key("family", token))
       self.access.remove(token)
       (self.store.delete)(store_key("access", token))
     }
@@ -865,6 +889,10 @@ pub fn AuthorizationServer::refresh(
   }
   // Rotation: the presented token is spent before the replacement exists.
   grant.used = true
+  (self.store.put)(
+    store_key("refresh", refresh_token),
+    refresh_entry(refresh_token, grant),
+  )
   let claims : Map[String, Json] = {
     "iss": Json::string(self.provider.issuer),
     "sub": Json::string(grant.subject),
@@ -894,6 +922,10 @@ pub fn AuthorizationServer::refresh(
     grant_entry(access_grant, "token", access_token),
   )
   self.access_family[access_token] = grant.family
+  (self.store.put)(
+    store_key("family", access_token),
+    Json::string(grant.family),
+  )
   let rotated = (self.random)()
   self.refresh[rotated] = {
     family: grant.family,
@@ -904,6 +936,10 @@ pub fn AuthorizationServer::refresh(
     expires: now + refresh_lifetime,
     used: false,
   }
+  (self.store.put)(
+    store_key("refresh", rotated),
+    refresh_entry(rotated, self.refresh[rotated]),
+  )
   Ok({
     "access_token": access_token,
     "token_type": "Bearer",
@@ -1036,6 +1072,7 @@ fn AuthorizationServer::cleanup(self : AuthorizationServer) -> Unit {
   for (token, grant) in self.refresh.to_array() {
     if grant.expires <= now && !grant.used {
       self.refresh.remove(token)
+      (self.store.delete)(store_key("refresh", token))
     }
   }
   for (sid, session) in self.sessions.to_array() {
