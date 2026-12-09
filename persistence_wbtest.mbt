@@ -163,3 +163,69 @@ test "two engines sharing one store see the same grants" {
   // A cannot consume the code B already used: the tombstone lives in the store.
   assert_true(engine_a.consume(code) is None)
 }
+
+///|
+/// A second Store implementation: values are wrapped in a JSON envelope before
+/// reaching the backing store, and every port call is traced. The engine only
+/// sees the Store interface, so swapping this in must not require engine changes.
+fn tracing_store(base : Store, calls : Array[String]) -> Store {
+  let note = name => calls.push(name)
+  {
+    get: key => {
+      note("get")
+      match (base.get)(key) {
+        Some({ "payload": value, .. }) => Some(value)
+        _ => None
+      }
+    },
+    put: (key, value) => {
+      note("put")
+      (base.put)(key, { "payload": value })
+    },
+    delete: key => {
+      note("delete")
+      (base.delete)(key)
+    },
+    take: key => {
+      note("take")
+      match (base.take)(key) {
+        Some({ "payload": value, .. }) => Some(value)
+        _ => None
+      }
+    },
+    list: kind => {
+      note("list")
+      (base.list)(kind)
+    },
+  }
+}
+
+///|
+/// The protocol flow runs unchanged on a different Store implementation, and the
+/// trace proves the engine went through the injected port rather than a private
+/// in-process map.
+test "the engine runs unchanged on another store implementation" {
+  let now = Ref(1000L)
+  let calls : Array[String] = []
+  let store = tracing_store(memory_store(), calls)
+  let engine = shared_store_engine(now, store, "traced-")
+  let code = issue_code(engine)
+  let tokens = engine
+    .exchange(code, "demo-web", valid_request().redirect_uri, verifier)
+    .unwrap()
+  guard tokens
+    is { "access_token": String(access), "refresh_token": String(refresh), .. } else {
+    fail("expected access and refresh tokens")
+  }
+  assert_true(engine.userinfo(access) is Ok(_))
+  let rotated = engine.refresh(refresh, "demo-web").unwrap()
+  guard rotated is { "access_token": String(new_access), .. } else {
+    fail("expected a rotated access token")
+  }
+  assert_true(engine.userinfo(new_access) is Ok(_))
+  engine.revoke(new_access, "demo-web")
+  // Every operation the engine relies on was served by this Store.
+  for operation in ["get", "put", "delete", "take", "list"] {
+    assert_true(calls.contains(operation))
+  }
+}
