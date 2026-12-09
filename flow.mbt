@@ -580,6 +580,7 @@ pub fn AuthorizationServer::restore(
       return Err("malformed used-code entry")
     }
     self.used[code] = token
+    (self.store.put)(store_key("used", code), Json::string(token))
   }
   // Version 1 documents predate refresh tokens; both shapes are readable.
   let refresh_items = match json {
@@ -786,6 +787,7 @@ pub fn AuthorizationServer::redeem(
     grant_entry(access_grant, "token", access_token),
   )
   self.used[ticket.code] = access_token
+  (self.store.put)(store_key("used", ticket.code), Json::string(access_token))
   // Offline access: a rotating refresh token that starts a new family.
   let family = (self.random)()
   let refresh_token = (self.random)()
@@ -1086,6 +1088,7 @@ fn AuthorizationServer::cleanup(self : AuthorizationServer) -> Unit {
   for (code, token) in self.used.to_array() {
     if !self.access.contains(token) {
       self.used.remove(code)
+      (self.store.delete)(store_key("used", code))
     }
   }
   for (token, grant) in self.refresh.to_array() {
