@@ -1053,21 +1053,30 @@ pub fn AuthorizationServer::revoke(
   token : String,
   client_id : String,
 ) -> Unit {
-  match self.access.get(token) {
-    Some(grant) => {
-      if grant.request.client_id == client_id {
-        self.access.remove(token)
-        (self.store.delete)(store_key("access", token))
-        self.access_family.remove(token)
+  match (self.store.get)(store_key("access", token)) {
+    Some(record) =>
+      match grant_restore(record) {
+        Some(grant) => {
+          if grant.request.client_id == client_id {
+            self.access.remove(token)
+            (self.store.delete)(store_key("access", token))
+            self.access_family.remove(token)
+            (self.store.delete)(store_key("family", token))
+          }
+          return
+        }
+        None => ()
       }
-      return
-    }
     None => ()
   }
-  match self.refresh.get(token) {
-    Some(grant) =>
-      if grant.client_id == client_id {
-        self.revoke_family(grant.family)
+  match (self.store.get)(store_key("refresh", token)) {
+    Some(record) =>
+      match refresh_restore(record) {
+        Some(grant) =>
+          if grant.client_id == client_id {
+            self.revoke_family(grant.family)
+          }
+        None => ()
       }
     None => ()
   }
@@ -1083,33 +1092,41 @@ pub fn AuthorizationServer::introspect(
   client_id : String,
 ) -> Json {
   let now = (self.clock)()
-  match self.access.get(token) {
-    Some(grant) =>
-      if grant.expires > now && grant.request.client_id == client_id {
-        return {
-          "active": Json::boolean(true),
-          "token_type": Json::string("Bearer"),
-          "client_id": Json::string(client_id),
-          "sub": Json::string(grant.subject),
-          "scope": Json::string(grant.request.scopes.join(" ")),
-          "exp": Json::number(grant.expires.to_double()),
-          "iss": Json::string(self.provider.issuer),
-        }
+  match (self.store.get)(store_key("access", token)) {
+    Some(record) =>
+      match grant_restore(record) {
+        Some(grant) =>
+          if grant.expires > now && grant.request.client_id == client_id {
+            return {
+              "active": Json::boolean(true),
+              "token_type": Json::string("Bearer"),
+              "client_id": Json::string(client_id),
+              "sub": Json::string(grant.subject),
+              "scope": Json::string(grant.request.scopes.join(" ")),
+              "exp": Json::number(grant.expires.to_double()),
+              "iss": Json::string(self.provider.issuer),
+            }
+          }
+        None => ()
       }
     None => ()
   }
-  match self.refresh.get(token) {
-    Some(grant) =>
-      if !grant.used && grant.expires > now && grant.client_id == client_id {
-        return {
-          "active": Json::boolean(true),
-          "token_type": Json::string("refresh_token"),
-          "client_id": Json::string(client_id),
-          "sub": Json::string(grant.subject),
-          "scope": Json::string(grant.scopes.join(" ")),
-          "exp": Json::number(grant.expires.to_double()),
-          "iss": Json::string(self.provider.issuer),
-        }
+  match (self.store.get)(store_key("refresh", token)) {
+    Some(record) =>
+      match refresh_restore(record) {
+        Some(grant) =>
+          if !grant.used && grant.expires > now && grant.client_id == client_id {
+            return {
+              "active": Json::boolean(true),
+              "token_type": Json::string("refresh_token"),
+              "client_id": Json::string(client_id),
+              "sub": Json::string(grant.subject),
+              "scope": Json::string(grant.scopes.join(" ")),
+              "exp": Json::number(grant.expires.to_double()),
+              "iss": Json::string(self.provider.issuer),
+            }
+          }
+        None => ()
       }
     None => ()
   }
