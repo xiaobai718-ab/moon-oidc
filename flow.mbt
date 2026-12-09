@@ -462,6 +462,41 @@ fn grant_restore(json : Json) -> CodeGrant? {
 }
 
 ///|
+/// Decode a refresh record written by `refresh_entry`.
+fn refresh_restore(json : Json) -> RefreshGrant? {
+  guard json
+    is {
+      "family": String(family),
+      "client_id": String(client_id),
+      "subject": String(subject),
+      "auth_time": Number(auth_time, ..),
+      "scopes": Array(scope_items),
+      "expires": Number(expires, ..),
+      ..
+    } else {
+    return None
+  }
+  let scopes : Array[String] = []
+  for item in scope_items {
+    guard item is String(scope) else { return None }
+    scopes.push(scope)
+  }
+  let used = match json {
+    { "used": True, .. } => true
+    _ => false
+  }
+  Some({
+    family,
+    client_id,
+    subject,
+    auth_time: auth_time.to_int64(),
+    scopes,
+    expires: expires.to_int64(),
+    used,
+  })
+}
+
+///|
 /// Encode a browser session as a store record.
 fn session_entry(session : Session) -> Json {
   {
@@ -911,8 +946,12 @@ pub fn AuthorizationServer::refresh(
     Ok(_) => ()
     Err(error) => return Err(error)
   }
-  let grant = match self.refresh.get(refresh_token) {
-    Some(grant) => grant
+  let stored = match (self.store.get)(store_key("refresh", refresh_token)) {
+    Some(record) => refresh_restore(record)
+    None => None
+  }
+  let grant = match stored {
+    Some(value) => value
     None =>
       return Err(
         oauth_error("invalid_grant", "Unknown or expired refresh token"),
