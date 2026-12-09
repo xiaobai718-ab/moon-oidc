@@ -98,6 +98,50 @@ fn optional_string_array(
 }
 
 ///|
+/// Inline public JWKs for `private_key_jwt`. Only RSA keys are in this profile;
+/// malformed entries fail configuration rather than degrading to no auth.
+fn parse_jwks(
+  fields : Map[String, Json],
+  name : String,
+) -> Result[Array[Jwk], ConfigError] {
+  match fields.get(name) {
+    Some(Array(items)) => {
+      let keys : Array[Jwk] = []
+      for item in items {
+        let entry = match config_object(item) {
+          Ok(entry) => entry
+          Err(error) => return Err(error)
+        }
+        let kty = match optional_string(entry, "kty") {
+          Ok(Some(kty)) => kty
+          Ok(None) => "RSA"
+          Err(error) => return Err(error)
+        }
+        guard kty == "RSA" else {
+          return Err(InvalidConfig(name + " only supports RSA keys"))
+        }
+        let kid = match require_string(entry, "kid") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        let n = match require_string(entry, "n") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        let e = match require_string(entry, "e") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        keys.push({ kid, n, e, })
+      }
+      Ok(keys)
+    }
+    Some(_) => Err(InvalidConfig(name + " must be an array"))
+    None => Ok([])
+  }
+}
+
+///|
 fn parse_clients(
   fields : Map[String, Json],
 ) -> Result[Array[Client], ConfigError] {
@@ -131,6 +175,19 @@ fn parse_clients(
           Ok(value) => value
           Err(error) => return Err(error)
         }
+        let jwt_secret = match optional_string(entry, "client_secret_jwt_key") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        let jwks = match parse_jwks(entry, "client_jwks") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        let tls_client_subject = match
+          optional_string(entry, "tls_client_auth_subject") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
         let post_logout_redirect_uris = match
           optional_string_array(entry, "post_logout_redirect_uris") {
           Ok(value) => value
@@ -142,6 +199,9 @@ fn parse_clients(
           scopes,
           auth_method,
           secret_hash,
+          jwt_secret,
+          jwks,
+          tls_client_subject,
           post_logout_redirect_uris,
         })
       }
@@ -231,6 +291,11 @@ pub fn load_config(
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  let trust_proxy_client_cert = match
+    require_bool(fields, "trust_proxy_client_cert", default=false) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
   let clients = match parse_clients(fields) {
     Ok(clients) => clients
     Err(error) => return Err(error)
@@ -239,7 +304,13 @@ pub fn load_config(
     Ok(accounts) => accounts
     Err(error) => return Err(error)
   }
-  let provider = match Provider::new(issuer, clients, allow_loopback_http~) {
+  let provider = match
+    Provider::new(
+      issuer,
+      clients,
+      allow_loopback_http~,
+      trust_proxy_client_cert~,
+    ) {
     Ok(provider) => provider
     Err(error) => return Err(error)
   }

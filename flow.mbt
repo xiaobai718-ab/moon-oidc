@@ -773,8 +773,20 @@ pub fn AuthorizationServer::redeem(
   redirect_uri : String,
   verifier : String,
   client_secret~ : String? = None,
+  client_assertion~ : String? = None,
+  client_assertion_type~ : String? = None,
+  tls_client_subject~ : String? = None,
 ) -> Result[Json, OAuthError] {
-  match self.provider.authenticate_client(client_id, client_secret) {
+  match
+    self.provider.authenticate_client(
+      client_id,
+      secret=client_secret,
+      assertion=client_assertion,
+      assertion_type=client_assertion_type,
+      tls_subject=tls_client_subject,
+      audience=self.provider.issuer() + "/token",
+      now=(self.clock)(),
+    ) {
     Ok(_) => ()
     Err(error) => return Err(error)
   }
@@ -852,10 +864,22 @@ pub fn AuthorizationServer::exchange(
   redirect_uri : String,
   verifier : String,
   client_secret~ : String? = None,
+  client_assertion~ : String? = None,
+  client_assertion_type~ : String? = None,
+  tls_client_subject~ : String? = None,
 ) -> Result[Json, OAuthError] {
   match self.consume(code) {
     Some(ticket) =>
-      self.redeem(ticket, client_id, redirect_uri, verifier, client_secret~)
+      self.redeem(
+        ticket,
+        client_id,
+        redirect_uri,
+        verifier,
+        client_secret~,
+        client_assertion~,
+        client_assertion_type~,
+        tls_client_subject~,
+      )
     None =>
       Err(
         oauth_error(
@@ -903,9 +927,21 @@ pub fn AuthorizationServer::refresh(
   refresh_token : String,
   client_id : String,
   client_secret~ : String? = None,
+  client_assertion~ : String? = None,
+  client_assertion_type~ : String? = None,
+  tls_client_subject~ : String? = None,
   scope~ : String? = None,
 ) -> Result[Json, OAuthError] {
-  match self.provider.authenticate_client(client_id, client_secret) {
+  match
+    self.provider.authenticate_client(
+      client_id,
+      secret=client_secret,
+      assertion=client_assertion,
+      assertion_type=client_assertion_type,
+      tls_subject=tls_client_subject,
+      audience=self.provider.issuer() + "/token",
+      now=(self.clock)(),
+    ) {
     Ok(_) => ()
     Err(error) => return Err(error)
   }

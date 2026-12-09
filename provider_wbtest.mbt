@@ -6,6 +6,9 @@ fn demo_client() -> Client {
     scopes: ["openid", "profile", "email"],
     auth_method: client_auth_none,
     secret_hash: None,
+    jwt_secret: None,
+    jwks: [],
+    tls_client_subject: None,
     post_logout_redirect_uris: ["http://127.0.0.1:8080/after-logout"],
   }
 }

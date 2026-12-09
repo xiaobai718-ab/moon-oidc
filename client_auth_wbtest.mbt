@@ -11,6 +11,9 @@ fn confidential_client() -> Client {
     secret_hash: Some(
       hash_password("client-secret", b"0123456789abcdef", iterations=10_000),
     ),
+    jwt_secret: None,
+    jwks: [],
+    tls_client_subject: None,
     post_logout_redirect_uris: [],
   }
 }
@@ -64,28 +67,34 @@ test "token endpoint client authentication" {
   ]).unwrap()
   // Public clients authenticate by client_id alone.
   assert_true(
-    provider.authenticate_client("demo-web", None) is Ok(client) &&
+    provider.authenticate_client("demo-web") is Ok(client) &&
     client.client_id == "demo-web",
   )
   assert_true(
-    provider.authenticate_client("demo-web", Some("anything"))
+    provider.authenticate_client("demo-web", secret=Some("anything"))
     is Err({ error: "invalid_client", .. }),
   )
   // Confidential clients must present the matching secret.
   assert_true(
-    provider.authenticate_client("confidential-app", Some("client-secret"))
+    provider.authenticate_client(
+      "confidential-app",
+      secret=Some("client-secret"),
+    )
     is Ok(_),
   )
   assert_true(
-    provider.authenticate_client("confidential-app", Some("client-secret "))
+    provider.authenticate_client(
+      "confidential-app",
+      secret=Some("client-secret "),
+    )
     is Err({ error: "invalid_client", .. }),
   )
   assert_true(
-    provider.authenticate_client("confidential-app", None)
+    provider.authenticate_client("confidential-app")
     is Err({ error: "invalid_client", .. }),
   )
   assert_true(
-    provider.authenticate_client("unknown", None)
+    provider.authenticate_client("unknown")
     is Err({ error: "invalid_client", .. }),
   )
   assert_eq(provider.client_auth_methods(), ["none", "client_secret_basic"])
@@ -206,4 +215,438 @@ test "metadata advertises only the client authentication methods in use" {
   assert_eq(fields["token_endpoint_auth_methods_supported"], [
     "none", "client_secret_basic",
   ])
+}
+
+///|
+fn client_secret_jwt_client() -> Client {
+  {
+    client_id: "secret-jwt-app",
+    redirect_uris: ["http://127.0.0.1:8083/callback"],
+    scopes: ["openid"],
+    auth_method: client_auth_secret_jwt,
+    secret_hash: None,
+    jwt_secret: Some("shared-jwt-key"),
+    jwks: [],
+    tls_client_subject: None,
+    post_logout_redirect_uris: [],
+  }
+}
+
+///|
+fn private_key_jwt_client(jwk : Jwk) -> Client {
+  {
+    client_id: "key-jwt-app",
+    redirect_uris: ["http://127.0.0.1:8084/callback"],
+    scopes: ["openid"],
+    auth_method: client_auth_private_key_jwt,
+    secret_hash: None,
+    jwt_secret: None,
+    jwks: [jwk],
+    tls_client_subject: None,
+    post_logout_redirect_uris: [],
+  }
+}
+
+///|
+fn tls_client_auth_client() -> Client {
+  {
+    client_id: "mtls-app",
+    redirect_uris: ["http://127.0.0.1:8085/callback"],
+    scopes: ["openid"],
+    auth_method: client_auth_tls,
+    secret_hash: None,
+    jwt_secret: None,
+    jwks: [],
+    tls_client_subject: Some("CN=mtls-app"),
+    post_logout_redirect_uris: [],
+  }
+}
+
+///|
+fn jwt_b64(bytes : BytesView) -> String {
+  @base64.encode(bytes, padding=false, url_safe=true)
+}
+
+///|
+fn assertion_claims(
+  client_id : String,
+  audience : String,
+  now : Int64,
+  jti : String,
+  expires : Int64,
+) -> Json {
+  {
+    "iss": client_id,
+    "sub": client_id,
+    "aud": audience,
+    "jti": jti,
+    "iat": Json::number(now.to_double()),
+    "exp": Json::number(expires.to_double()),
+  }
+}
+
+///|
+fn hs256_assertion(
+  claims : Json,
+  key : String,
+  alg~ : String = "HS256",
+) -> String {
+  let header : Json = { "alg": alg, "typ": "JWT" }
+  let input = jwt_b64(@utf8.encode(header.stringify())) +
+    "." +
+    jwt_b64(@utf8.encode(claims.stringify()))
+  let signature = hmac_sha256(@utf8.encode(key), @utf8.encode(input))
+  input + "." + jwt_b64(signature)
+}
+
+///|
+fn rs256_assertion(
+  claims : Json,
+  key : @rsa.PrivateKey,
+  kid : String,
+  alg~ : String = "RS256",
+) -> String {
+  let header : Json = { "alg": alg, "typ": "JWT", "kid": kid }
+  let input = jwt_b64(@utf8.encode(header.stringify())) +
+    "." +
+    jwt_b64(@utf8.encode(claims.stringify()))
+  input + "." + jwt_b64(key.sign(@utf8.encode(input)))
+}
+
+///|
+fn accepts_assertion(
+  provider : Provider,
+  client_id : String,
+  assertion : String,
+  audience : String,
+  now : Int64,
+) -> Bool {
+  provider.authenticate_client(
+    client_id,
+    assertion=Some(assertion),
+    assertion_type=Some(client_assertion_type_jwt),
+    audience~,
+    now~,
+  )
+  is Ok(_)
+}
+
+///|
+fn test_rsa() -> (@rsa.PrivateKey, Jwk) raise {
+  let record = generate_key("k-client-test", 1000L)
+  let key = record.private_key()
+  (key, { kid: record.kid, n: record.n, e: record.e, })
+}
+
+///|
+test "client_secret_jwt accepts HS256 and rejects invalid assertions" {
+  let provider = Provider::new("https://id.example.com", [
+    client_secret_jwt_client(),
+  ]).unwrap()
+  let audience = "https://id.example.com/token"
+  let now = 1000L
+  let client_id = "secret-jwt-app"
+  let good = hs256_assertion(
+    assertion_claims(client_id, audience, now, "jti-good", now + 300),
+    "shared-jwt-key",
+  )
+  assert_true(accepts_assertion(provider, client_id, good, audience, now))
+  // A verified assertion is one-time; the replay cache refuses a second use.
+  assert_false(accepts_assertion(provider, client_id, good, audience, now))
+  // The issuer identifier is an accepted audience alternative, as upstream.
+  assert_true(
+    accepts_assertion(
+      provider,
+      client_id,
+      hs256_assertion(
+        assertion_claims(
+          client_id,
+          "https://id.example.com",
+          now,
+          "jti-issuer-aud",
+          now + 300,
+        ),
+        "shared-jwt-key",
+      ),
+      audience,
+      now,
+    ),
+  )
+  assert_false(
+    accepts_assertion(
+      provider,
+      client_id,
+      hs256_assertion(
+        assertion_claims(client_id, audience, now, "jti-wrong-key", now + 300),
+        "other-key",
+      ),
+      audience,
+      now,
+    ),
+  )
+  assert_false(
+    accepts_assertion(
+      provider,
+      client_id,
+      hs256_assertion(
+        assertion_claims(client_id, audience, now, "jti-expired", now - 1),
+        "shared-jwt-key",
+      ),
+      audience,
+      now,
+    ),
+  )
+  assert_false(
+    accepts_assertion(
+      provider,
+      client_id,
+      hs256_assertion(
+        assertion_claims(
+          client_id,
+          "https://id.example.com/other",
+          now,
+          "jti-wrong-aud",
+          now + 300,
+        ),
+        "shared-jwt-key",
+      ),
+      audience,
+      now,
+    ),
+  )
+  // The wrong JOSE algorithm is refused even when the HMAC itself is valid.
+  assert_false(
+    accepts_assertion(
+      provider,
+      client_id,
+      hs256_assertion(
+        assertion_claims(client_id, audience, now, "jti-wrong-alg", now + 300),
+        "shared-jwt-key",
+        alg="RS256",
+      ),
+      audience,
+      now,
+    ),
+  )
+  let no_jti : Json = {
+    "iss": client_id,
+    "sub": client_id,
+    "aud": audience,
+    "exp": Json::number((now + 300).to_double()),
+  }
+  assert_false(
+    accepts_assertion(
+      provider,
+      client_id,
+      hs256_assertion(no_jti, "shared-jwt-key"),
+      audience,
+      now,
+    ),
+  )
+  // The assertion type is part of the authentication method.
+  assert_true(
+    provider.authenticate_client(
+      client_id,
+      assertion=Some(
+        hs256_assertion(
+          assertion_claims(client_id, audience, now, "jti-type", now + 300),
+          "shared-jwt-key",
+        ),
+      ),
+      assertion_type=Some("wrong-type"),
+      audience~,
+      now~,
+    )
+    is Err({ error: "invalid_client", .. }),
+  )
+  let metadata = provider.metadata()
+  guard metadata is Object(fields) else { fail("expected metadata") }
+  assert_eq(
+    fields["token_endpoint_auth_methods_supported"],
+    Json::array([Json::string(client_auth_secret_jwt)]),
+  )
+  assert_eq(
+    fields["token_endpoint_auth_signing_alg_values_supported"],
+    Json::array([Json::string("HS256"), Json::string("RS256")]),
+  )
+}
+
+///|
+test "private_key_jwt verifies RS256 against registered JWKS" {
+  let (key, jwk) = test_rsa()
+  let (other_key, _) = test_rsa()
+  let provider = Provider::new("https://id.example.com", [
+    private_key_jwt_client(jwk),
+  ]).unwrap()
+  let audience = "https://id.example.com/token"
+  let now = 1000L
+  let client_id = "key-jwt-app"
+  let good = rs256_assertion(
+    assertion_claims(client_id, audience, now, "jti-rsa-good", now + 300),
+    key,
+    jwk.kid,
+  )
+  assert_true(accepts_assertion(provider, client_id, good, audience, now))
+  assert_false(accepts_assertion(provider, client_id, good, audience, now))
+  // An unknown kid cannot select a key.
+  assert_false(
+    accepts_assertion(
+      provider,
+      client_id,
+      rs256_assertion(
+        assertion_claims(client_id, audience, now, "jti-rsa-kid", now + 300),
+        key,
+        "unknown-kid",
+      ),
+      audience,
+      now,
+    ),
+  )
+  // A signature from another key with the registered kid is refused.
+  assert_false(
+    accepts_assertion(
+      provider,
+      client_id,
+      rs256_assertion(
+        assertion_claims(client_id, audience, now, "jti-rsa-key", now + 300),
+        other_key,
+        jwk.kid,
+      ),
+      audience,
+      now,
+    ),
+  )
+  assert_false(
+    accepts_assertion(
+      provider,
+      client_id,
+      rs256_assertion(
+        assertion_claims(
+          client_id,
+          "https://id.example.com/other",
+          now,
+          "jti-rsa-aud",
+          now + 300,
+        ),
+        key,
+        jwk.kid,
+      ),
+      audience,
+      now,
+    ),
+  )
+  assert_false(
+    accepts_assertion(
+      provider,
+      client_id,
+      rs256_assertion(
+        assertion_claims(client_id, audience, now, "jti-rsa-exp", now - 1),
+        key,
+        jwk.kid,
+      ),
+      audience,
+      now,
+    ),
+  )
+  // The engine carries assertion credentials through the same path.
+  let clock = Ref(1000L)
+  let count = Ref(0)
+  let engine = AuthorizationServer::new(
+    provider,
+    accounts=test_accounts(),
+    clock=() => clock.val,
+    random=() => {
+      count.val += 1
+      "key-jwt-id-" + count.val.to_string()
+    },
+    sign=_ => "test-only-signature",
+  )
+  let request : AuthorizationRequest = {
+    ..valid_request(),
+    client_id,
+    redirect_uri: "http://127.0.0.1:8084/callback",
+    scope: "openid",
+  }
+  let id = engine.begin(request, "browser").unwrap()
+  let (_, query) = engine
+    .login(id, "browser", Some("demo-user"), consent=true)
+    .unwrap()
+  let code = query.unwrap().split("&").collect()[0].split("=").collect()[1].to_owned()
+  let assertion = rs256_assertion(
+    assertion_claims(client_id, audience, 1000L, "jti-engine", 1300L),
+    key,
+    jwk.kid,
+  )
+  assert_true(
+    engine.exchange(
+      code,
+      client_id,
+      "http://127.0.0.1:8084/callback",
+      verifier,
+      client_assertion=Some(assertion),
+      client_assertion_type=Some(client_assertion_type_jwt),
+    )
+    is Ok(_),
+  )
+}
+
+///|
+test "tls_client_auth requires the trusted proxy and a matching subject" {
+  let trusted = Provider::new(
+    "https://id.example.com",
+    [tls_client_auth_client()],
+    trust_proxy_client_cert=true,
+  ).unwrap()
+  // A certificate client without the explicit trust flag is a configuration
+  // error, not an unusable client that silently advertises the method.
+  assert_true(
+    Provider::new("https://id.example.com", [tls_client_auth_client()])
+    is Err(InvalidClient("mtls-app")),
+  )
+  assert_true(
+    trusted.authenticate_client("mtls-app", tls_subject=Some("CN=mtls-app"))
+    is Ok(_),
+  )
+  assert_true(
+    trusted.authenticate_client("mtls-app", tls_subject=Some("CN=other"))
+    is Err({ error: "invalid_client", .. }),
+  )
+  assert_true(
+    trusted.authenticate_client("mtls-app")
+    is Err({ error: "invalid_client", .. }),
+  )
+}
+
+///|
+test "client authentication configuration requires matching credentials" {
+  let base = demo_client()
+  assert_true(
+    Provider::new("https://id.example.com", [
+      { ..base, auth_method: client_auth_secret_jwt, },
+    ])
+    is Err(InvalidClient("demo-web")),
+  )
+  assert_true(
+    Provider::new("https://id.example.com", [
+      { ..base, auth_method: client_auth_private_key_jwt, },
+    ])
+    is Err(InvalidClient("demo-web")),
+  )
+  assert_true(
+    Provider::new("https://id.example.com", [
+      { ..base, auth_method: client_auth_tls, },
+    ])
+    is Err(InvalidClient("demo-web")),
+  )
+  assert_true(
+    Provider::new("https://id.example.com", [
+      {
+        ..base,
+        auth_method: client_auth_secret_jwt,
+        jwt_secret: Some("key"),
+        secret_hash: Some("pbkdf2-sha256$10000$AA$AA"),
+      },
+    ])
+    is Err(InvalidClient("demo-web")),
+  )
 }

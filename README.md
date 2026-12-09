@@ -52,7 +52,8 @@ python scripts/client_demo.py --report docs/mvp-example.json
 - `users[].sub` 是该用户的稳定 OIDC subject；`users[].password_hash` 只接受 `pbkdf2-sha256$迭代次数$salt$派生密钥` 记录，不接受明文或普通 SHA-256。
 - 文件里的 `issuer` 可省略：省略时宿主按监听端口生成 `http://127.0.0.1:<port>`（仅当 `allow_loopback_http` 为 true 时合法）；`MOON_OIDC_ISSUER` 可覆盖两者，便于放到 TLS 终止代理之后。
 - 每个客户端有独立回调和 scope；请求未注册的 scope 会在 `/authorize` 直接返回 `invalid_scope`，不同客户端的授权码不能互用。
-- `token_endpoint_auth_method` 可为 `none`（默认，public client）、`client_secret_basic` 或 `client_secret_post`。后两者必须同时提供 `client_secret_hash`（PBKDF2 记录）；缺失、明文或不匹配都视为配置/认证错误，不会退化成无认证。客户端认证失败返回 401 与 `WWW-Authenticate`，和授权码绑定错误（400）区分。
+- `token_endpoint_auth_method` 可为 `none`（默认，public client）、`client_secret_basic`、`client_secret_post`、`client_secret_jwt`、`private_key_jwt` 或 `tls_client_auth`。凭据必须与方法匹配：basic/post 用 `client_secret_hash`（PBKDF2）；`client_secret_jwt` 用 `client_secret_jwt_key`（HS256 共享密钥，配置里是明文，必须像任何客户端密钥一样保护）；`private_key_jwt` 用 `client_jwks`（内联 RSA `{kid,n,e}` 公钥，不含私钥）；`tls_client_auth` 用 `tls_client_auth_subject`，并且顶层必须显式设置 `"trust_proxy_client_cert": true`，服务只信任可信代理写入的 `X-Client-Cert-Subject`。凭据缺失、多套并用或不匹配都会返回 401，不会退化成无认证。
+- JWT 客户端断言的 `aud` 接受当前端点 URL、issuer 或 `/token`；断言必须带非空 `jti`，验证成功后同一条断言不能再次使用。客户端认证失败返回 401，和授权码绑定错误（400）区分；只有请求带 `Authorization` 头时才附带 `Basic` challenge。
 
 演示文件内置两个账号：`alice` / `demo-password`（sub `demo-user`）与 `bob` / `bob-password`（sub `demo-user-bob`）；机密客户端 `demo-confidential` 的密钥为 `demo-secret`。它们只是本地演示凭据，明文只写在本文档里，仓库只保存 PBKDF2 记录。
 

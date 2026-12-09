@@ -410,12 +410,19 @@ async fn main {
           let fields = parse_form(read_body(conn))
           let grant_type = fields.get("grant_type").unwrap_or("")
           if grant_type == "authorization_code" {
-            // RFC 6749 §2.3.1: the client authenticates with HTTP Basic or a
-            // form field, never both. The library decides whether the
-            // registered method accepts the presented secret.
-            let (client_id, client_secret) = resolve_client(
+            // RFC 6749 §2.3.1 and RFC 7523: exactly one credential kind is
+            // accepted. The library checks it against the registered method.
+            let header_subject = req.headers.get("X-Client-Cert-Subject")
+            let (
+              client_id,
+              client_secret,
+              client_assertion,
+              client_assertion_type,
+              tls_client_subject,
+            ) = resolve_client(
               req.headers.get("Authorization").unwrap_or(""),
               fields,
+              header_subject,
             )
             let ticket = engine.consume(required(fields, "code"))
             // The code must be durably gone before any token is issued, so a
@@ -439,23 +446,42 @@ async fn main {
                     redirect_uri,
                     verifier,
                     client_secret~,
+                    client_assertion~,
+                    client_assertion_type~,
+                    tls_client_subject~,
                   ) {
                   Ok(tokens) => {
                     persist_state(engine, state_path)
                     respond(conn, 200, tokens)
                   }
-                  Err(e) => respond_error(conn, e)
+                  Err(e) =>
+                    respond_error(
+                      conn,
+                      e,
+                      basic=req.headers.get("Authorization") is Some(_),
+                    )
                 }
             }
           } else if grant_type == "refresh_token" {
-            let (client_id, client_secret) = resolve_client(
+            let header_subject = req.headers.get("X-Client-Cert-Subject")
+            let (
+              client_id,
+              client_secret,
+              client_assertion,
+              client_assertion_type,
+              tls_subject,
+            ) = resolve_client(
               req.headers.get("Authorization").unwrap_or(""),
               fields,
+              header_subject,
             )
             let result = engine.refresh(
               required(fields, "refresh_token"),
               client_id,
               client_secret~,
+              client_assertion~,
+              client_assertion_type~,
+              tls_client_subject=tls_subject,
               scope=fields.get("scope"),
             )
             // Rotation changed durable state whether or not it succeeded (a
@@ -463,7 +489,12 @@ async fn main {
             persist_state(engine, state_path)
             match result {
               Ok(tokens) => respond(conn, 200, tokens)
-              Err(e) => respond_error(conn, e)
+              Err(e) =>
+                respond_error(
+                  conn,
+                  e,
+                  basic=req.headers.get("Authorization") is Some(_),
+                )
             }
           } else {
             respond(conn, 400, { "error": "unsupported_grant_type" })
@@ -496,11 +527,22 @@ async fn main {
             raise BadInput("Expected form-encoded revocation request")
           }
           let fields = parse_form(read_body(conn))
-          let (client_id, secret) = resolve_client(
+          let header_subject = req.headers.get("X-Client-Cert-Subject")
+          let (client_id, secret, assertion, assertion_type, tls_subject) = resolve_client(
             req.headers.get("Authorization").unwrap_or(""),
             fields,
+            header_subject,
           )
-          match provider.authenticate_client(client_id, secret) {
+          match
+            provider.authenticate_client(
+              client_id,
+              secret~,
+              assertion~,
+              assertion_type~,
+              tls_subject~,
+              audience=provider.issuer() + "/revoke",
+              now=now(),
+            ) {
             Ok(_) => {
               engine.revoke(fields.get("token").unwrap_or(""), client_id)
               persist_state(engine, state_path)
@@ -511,7 +553,12 @@ async fn main {
               })
               conn.end_response()
             }
-            Err(e) => respond_error(conn, e)
+            Err(e) =>
+              respond_error(
+                conn,
+                e,
+                basic=req.headers.get("Authorization") is Some(_),
+              )
           }
         } else if req.meth == Post && path == "/introspect" {
           guard req.headers
@@ -521,11 +568,22 @@ async fn main {
             raise BadInput("Expected form-encoded introspection request")
           }
           let fields = parse_form(read_body(conn))
-          let (client_id, secret) = resolve_client(
+          let header_subject = req.headers.get("X-Client-Cert-Subject")
+          let (client_id, secret, assertion, assertion_type, tls_subject) = resolve_client(
             req.headers.get("Authorization").unwrap_or(""),
             fields,
+            header_subject,
           )
-          match provider.authenticate_client(client_id, secret) {
+          match
+            provider.authenticate_client(
+              client_id,
+              secret~,
+              assertion~,
+              assertion_type~,
+              tls_subject~,
+              audience=provider.issuer() + "/introspect",
+              now=now(),
+            ) {
             Ok(client) =>
               // Introspection reveals token metadata, so it requires a
               // confidential client rather than a bare public client_id.
@@ -544,7 +602,12 @@ async fn main {
                   ),
                 )
               }
-            Err(e) => respond_error(conn, e)
+            Err(e) =>
+              respond_error(
+                conn,
+                e,
+                basic=req.headers.get("Authorization") is Some(_),
+              )
           }
         } else {
           respond(conn, 404, { "error": "not_found" })
@@ -578,19 +641,27 @@ async fn persist_state(
 }
 
 ///|
-/// Resolve the authenticated client from HTTP Basic or a form field. Supplying
-/// both is a request error, and a mismatched body client_id is refused.
+/// Resolve the client identity and the presented credential from HTTP Basic, a
+/// form field, a JWT assertion, or a trusted-proxy certificate subject. Two
+/// credential kinds at once are a request error, and a missing client_id is
+/// taken from the assertion subject (which the Provider verifies afterwards).
 fn resolve_client(
   authorization : String,
   fields : Map[String, String],
-) -> (String, String?) raise BadInput {
+  tls_subject : String?,
+) -> (String, String?, String?, String?, String?) raise BadInput {
   let basic = if authorization.has_prefix("Basic ") {
     parse_basic_credentials(authorization[6:].to_owned())
   } else {
     None
   }
   let body_secret = fields.get("client_secret")
-  guard !(basic is Some(_) && body_secret is Some(_)) else {
+  let assertion = fields.get("client_assertion")
+  let assertion_type = fields.get("client_assertion_type")
+  guard !(basic is Some(_) && (body_secret is Some(_) || assertion is Some(_))) else {
+    raise BadInput("Multiple client authentication methods")
+  }
+  guard !(body_secret is Some(_) && assertion is Some(_)) else {
     raise BadInput("Multiple client authentication methods")
   }
   let client_id = match basic {
@@ -600,29 +671,55 @@ fn resolve_client(
       }
       id
     }
-    None => required(fields, "client_id")
+    None =>
+      match fields.get("client_id") {
+        Some(id) => id
+        None =>
+          match assertion {
+            Some(assertion) =>
+              match @oidc.client_assertion_subject(assertion) {
+                Some(subject) => subject
+                None =>
+                  raise BadInput(
+                    "Cannot determine client_id from client_assertion",
+                  )
+              }
+            None => raise BadInput("Missing client_id")
+          }
+      }
   }
   let client_secret = match basic {
     Some((_, secret)) => Some(secret)
     None => body_secret
   }
-  (client_id, client_secret)
+  (client_id, client_secret, assertion, assertion_type, tls_subject)
 }
 
 ///|
 /// Answer an OAuth library error: client authentication failures are 401 with a
-/// challenge, everything else is a 400 with the error document.
+/// challenge, everything else is a 400 with the error document. A Basic challenge
+/// is only sent when the request carried an Authorization header, matching the
+/// upstream client-auth middleware; form and JWT credentials get a plain 401.
 async fn respond_error(
   conn : @http.ServerConnection,
   error : @oidc.OAuthError,
+  basic~ : Bool = false,
 ) -> Unit {
   if error.error == "invalid_client" {
-    conn.send_response(401, "Unauthorized", extra_headers={
-      "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "no-store",
-      "Connection": "close",
-      "WWW-Authenticate": "Basic realm=\"token\"",
-    })
+    if basic {
+      conn.send_response(401, "Unauthorized", extra_headers={
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Connection": "close",
+        "WWW-Authenticate": "Basic realm=\"token\"",
+      })
+    } else {
+      conn.send_response(401, "Unauthorized", extra_headers={
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Connection": "close",
+      })
+    }
     conn.write(@utf8.encode(@json.ToJson::to_json(error).stringify()))
     conn.end_response()
   } else {

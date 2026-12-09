@@ -38,7 +38,7 @@
 | 能力 | 上游 | 当前 MoonOIDC | 优先级 |
 | --- | --- | --- | --- |
 | grant | 6 种 | 2 种（code、refresh） | P1 |
-| 客户端认证 | none / secret_basic / secret_post / secret_jwt / private_key_jwt / tls_* | 3 种 | P1 |
+| 客户端认证 | none / secret_basic / secret_post / secret_jwt / private_key_jwt / tls_* | 6 种（`tls_client_auth` 需显式信任代理头） | P1（S1 完成） |
 | 响应类型 | code、hybrid 三种 | 仅 code | P2 |
 | 响应模式 | query、fragment、form_post、JARM | query | P2 |
 | 端点 | 13 类（含 registration、PAR、device、CIBA、credential） | 9 条路由 | P1 |
@@ -59,8 +59,9 @@
 
 ### S1 客户端认证补齐
 
-- `client_secret_jwt`（HS256/RS256 断言）、`private_key_jwt`（客户端 JWKS）、`tls_client_auth`（仅在明确信任代理头时）；
+- `client_secret_jwt`（HS256）、`private_key_jwt`（RS256 客户端 JWKS）、`tls_client_auth`（仅在明确信任代理头时）；
 - 验收：每种方法的成功/错误密钥/受众不符/过期断言；`/token` 401 与 `WWW-Authenticate` 语义与上游一致。
+- 已完成（2026-12-09）：`client_secret_jwt`（HS256 共享密钥）、`private_key_jwt`（RS256 + 内联 JWKS）、`tls_client_auth`（`trust_proxy_client_cert` + `X-Client-Cert-Subject`）；断言校验 `iss`/`sub`/`aud`/`exp`/`jti` 并在内存中拒绝重放；配置与测试覆盖成功、错密钥、错 `kid`、错算法、错受众、过期和重放。
 
 ### S2 响应类型与响应模式
 

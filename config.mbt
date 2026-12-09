@@ -1,7 +1,19 @@
 ///|
-/// Client registration. `auth_method` is one of `none`, `client_secret_basic` or
-/// `client_secret_post`; confidential clients carry a PBKDF2 record for their
-/// secret, never the secret itself.
+/// A public RSA key registered for `private_key_jwt`. Only the public numbers are
+/// stored; the client keeps the private key.
+#derive(Eq, Debug)
+pub(all) struct Jwk {
+  kid : String
+  n : String
+  e : String
+}
+
+///|
+/// Client registration. `auth_method` is `none`, `client_secret_basic`,
+/// `client_secret_post`, `client_secret_jwt`, `private_key_jwt` or
+/// `tls_client_auth`; the credential fields must match that choice. `jwt_secret`
+/// is a shared HS256 key, not the PBKDF2 client secret, and the configuration
+/// file carrying it must be protected like any other client secret.
 #derive(Eq, Debug)
 pub(all) struct Client {
   client_id : String
@@ -9,6 +21,9 @@ pub(all) struct Client {
   scopes : Array[String]
   auth_method : String
   secret_hash : String?
+  jwt_secret : String?
+  jwks : Array[Jwk]
+  tls_client_subject : String?
   post_logout_redirect_uris : Array[String]
 }
 
@@ -17,6 +32,8 @@ pub(all) struct Client {
 pub struct Provider {
   priv issuer : String
   priv clients : Map[String, Client]
+  priv trust_proxy_client_cert : Bool
+  priv assertion_replays : Map[String, Int64]
 }
 
 ///|
@@ -49,6 +66,7 @@ pub fn Provider::new(
   issuer : String,
   clients : Array[Client],
   allow_loopback_http~ : Bool = false,
+  trust_proxy_client_cert~ : Bool = false,
 ) -> Result[Provider, ConfigError] {
   guard valid_origin(issuer, allow_loopback_http~) else {
     return Err(InvalidIssuer)
@@ -68,6 +86,11 @@ pub fn Provider::new(
     guard valid_client_auth(client) else {
       return Err(InvalidClient(client.client_id))
     }
+    // A certificate method without an explicitly trusted proxy header can never
+    // authenticate, so refuse it at configuration time instead of at runtime.
+    guard client.auth_method != client_auth_tls || trust_proxy_client_cert else {
+      return Err(InvalidClient(client.client_id))
+    }
     guard client.post_logout_redirect_uris.all(uri => valid_redirect_uri(uri)) else {
       return Err(InvalidClient(client.client_id))
     }
@@ -77,10 +100,18 @@ pub fn Provider::new(
       scopes: client.scopes.copy(),
       auth_method: client.auth_method,
       secret_hash: client.secret_hash,
+      jwt_secret: client.jwt_secret,
+      jwks: client.jwks.copy(),
+      tls_client_subject: client.tls_client_subject,
       post_logout_redirect_uris: client.post_logout_redirect_uris.copy(),
     }
   }
-  Ok({ issuer, clients: registry, })
+  Ok({
+    issuer,
+    clients: registry,
+    trust_proxy_client_cert,
+    assertion_replays: Map([]),
+  })
 }
 
 ///|
@@ -102,7 +133,8 @@ pub fn Provider::metadata(self : Provider) -> Json {
     }
   }
   scopes.sort()
-  {
+  let methods = self.client_auth_methods()
+  let fields : Map[String, Json] = {
     "issuer": self.issuer,
     "authorization_endpoint": self.issuer + "/authorize",
     "token_endpoint": self.issuer + "/token",
@@ -112,18 +144,26 @@ pub fn Provider::metadata(self : Provider) -> Json {
     "grant_types_supported": ["authorization_code", "refresh_token"],
     "subject_types_supported": ["public"],
     "id_token_signing_alg_values_supported": ["RS256"],
-    "token_endpoint_auth_methods_supported": self.client_auth_methods(),
+    "token_endpoint_auth_methods_supported": methods,
     "code_challenge_methods_supported": ["S256"],
     "revocation_endpoint": self.issuer + "/revoke",
-    "revocation_endpoint_auth_methods_supported": self.client_auth_methods(),
+    "revocation_endpoint_auth_methods_supported": methods,
     "introspection_endpoint": self.issuer + "/introspect",
-    "introspection_endpoint_auth_methods_supported": self.client_auth_methods(),
+    "introspection_endpoint_auth_methods_supported": methods,
     "end_session_endpoint": self.issuer + "/end_session",
     "scopes_supported": scopes,
     "claims_supported": [
       "sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "name", "email", "email_verified",
     ],
   }
+  if methods.contains(client_auth_secret_jwt) ||
+    methods.contains(client_auth_private_key_jwt) {
+    fields["token_endpoint_auth_signing_alg_values_supported"] = Json::array([
+      Json::string("HS256"),
+      Json::string("RS256"),
+    ])
+  }
+  Json::object(fields)
 }
 
 ///|
@@ -147,7 +187,9 @@ pub fn Provider::client(self : Provider, client_id : String) -> Client? {
 
 ///|
 /// Supported client authentication methods. Public clients use `none`;
-/// confidential clients use HTTP Basic or a form field (RFC 6749 §2.3.1).
+/// confidential clients use a shared secret (HTTP Basic, form field or HS256
+/// assertion), a registered private key (RS256 assertion), or a trusted-proxy
+/// client certificate.
 pub let client_auth_none : String = "none"
 
 ///|
@@ -157,52 +199,180 @@ pub let client_auth_basic : String = "client_secret_basic"
 pub let client_auth_post : String = "client_secret_post"
 
 ///|
-/// A confidential client must carry a PBKDF2 record for its secret; a public
-/// client must not carry one. Anything else is a configuration error rather than
-/// a client that silently falls back to no authentication.
+/// A client proves its identity with a JWT signed by a shared key (HS256) or by
+/// its registered private key (RS256).
+pub let client_auth_secret_jwt : String = "client_secret_jwt"
+
+///|
+pub let client_auth_private_key_jwt : String = "private_key_jwt"
+
+///|
+/// A client authenticates by a client certificate whose subject the deployment's
+/// trusted proxy forwards. This method is refused unless the host explicitly
+/// enables `trust_proxy_client_cert`.
+pub let client_auth_tls : String = "tls_client_auth"
+
+///|
+/// The only assertion type this server accepts for client authentication.
+pub let client_assertion_type_jwt : String = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+
+///|
+/// A confidential client must carry exactly the credential record its method
+/// uses; a public client must carry none. Anything else is a configuration error
+/// rather than a client that silently falls back to no authentication.
 fn valid_client_auth(client : Client) -> Bool {
+  let has_password_hash = match client.secret_hash {
+    Some(hash) => hash.has_prefix("pbkdf2-sha256$")
+    None => false
+  }
+  let has_jwt_secret = match client.jwt_secret {
+    Some(key) => !key.is_empty()
+    None => false
+  }
+  let has_tls_subject = match client.tls_client_subject {
+    Some(subject) => !subject.is_empty()
+    None => false
+  }
   match client.auth_method {
-    "none" => client.secret_hash is None
+    "none" =>
+      client.secret_hash is None &&
+      client.jwt_secret is None &&
+      client.jwks.is_empty() &&
+      client.tls_client_subject is None
     "client_secret_basic" | "client_secret_post" =>
-      match client.secret_hash {
-        Some(hash) => hash.has_prefix("pbkdf2-sha256$")
-        None => false
-      }
+      has_password_hash &&
+      client.jwt_secret is None &&
+      client.jwks.is_empty() &&
+      client.tls_client_subject is None
+    "client_secret_jwt" =>
+      client.secret_hash is None &&
+      has_jwt_secret &&
+      client.jwks.is_empty() &&
+      client.tls_client_subject is None
+    "private_key_jwt" =>
+      client.secret_hash is None &&
+      client.jwt_secret is None &&
+      !client.jwks.is_empty() &&
+      client.jwks.all(valid_jwk) &&
+      client.tls_client_subject is None
+    "tls_client_auth" =>
+      client.secret_hash is None &&
+      client.jwt_secret is None &&
+      client.jwks.is_empty() &&
+      has_tls_subject
     _ => false
   }
 }
 
 ///|
-/// Authenticate a client at the token endpoint. Public clients must not send a
-/// secret; confidential clients must send the one matching their record.
-/// Failures are `invalid_client` so the host can answer 401 per RFC 6749.
+/// Authenticate a client at a token, revocation or introspection endpoint. The
+/// credential must match the registered method: no credential for `none`, the
+/// password (or HS256 key) for secret methods, a verified assertion for JWT
+/// methods, and a trusted-proxy subject for `tls_client_auth`. Failures are
+/// `invalid_client` so the host can answer 401 per RFC 6749.
 pub fn Provider::authenticate_client(
   self : Provider,
   client_id : String,
-  secret : String?,
+  secret~ : String? = None,
+  assertion~ : String? = None,
+  assertion_type~ : String? = None,
+  tls_subject~ : String? = None,
+  audience~ : String = "",
+  now~ : Int64 = 0,
 ) -> Result[Client, OAuthError] {
   let client = match self.clients.get(client_id) {
     Some(client) => client
     None => return Err(oauth_error("invalid_client", "Unknown client"))
   }
+  let failed = Err(
+    oauth_error("invalid_client", "Client authentication failed"),
+  )
   match client.auth_method {
     "none" =>
-      match secret {
-        None => Ok(client)
-        Some(_) =>
+      match (secret, assertion) {
+        (None, None) => Ok(client)
+        _ =>
           Err(
             oauth_error(
-              "invalid_client", "Public clients must not send a secret",
+              "invalid_client", "Public clients must not send a credential",
             ),
           )
       }
-    _ =>
-      match (secret, client.secret_hash) {
-        (Some(secret), Some(hash)) if verify_password(secret, hash) =>
+    "client_secret_basic" | "client_secret_post" =>
+      match (secret, client.secret_hash, assertion) {
+        (Some(secret), Some(hash), None) if verify_password(secret, hash) =>
           Ok(client)
-        _ => Err(oauth_error("invalid_client", "Client authentication failed"))
+        _ => failed
       }
+    "client_secret_jwt" | "private_key_jwt" =>
+      match (secret, assertion, assertion_type) {
+        (None, Some(assertion), Some(assertion_type)) if assertion_type ==
+          client_assertion_type_jwt =>
+          match
+            verify_client_assertion(
+              client,
+              assertion,
+              audience,
+              self.issuer,
+              now,
+            ) {
+            Some(claims) =>
+              if self.remember_assertion(client_id, claims, now) {
+                Ok(client)
+              } else {
+                failed
+              }
+            None => failed
+          }
+        _ => failed
+      }
+    "tls_client_auth" =>
+      match (secret, assertion, tls_subject, client.tls_client_subject) {
+        (None, None, Some(presented), Some(expected)) if self.trust_proxy_client_cert &&
+          presented == expected => Ok(client)
+        _ => failed
+      }
+    _ => failed
   }
+}
+
+///|
+/// Record a verified assertion id so it cannot be presented twice. The cache is
+/// bounded; an expired replay entry is dropped before the new one is stored.
+fn Provider::remember_assertion(
+  self : Provider,
+  client_id : String,
+  claims : AssertionClaims,
+  now : Int64,
+) -> Bool {
+  let key = client_id + "|" + claims.jti
+  match self.assertion_replays.get(key) {
+    Some(expires) if expires > now => return false
+    _ => ()
+  }
+  if self.assertion_replays.length() >= 1024 {
+    for (stored, expires) in self.assertion_replays.to_array() {
+      if expires <= now {
+        self.assertion_replays.remove(stored)
+      }
+    }
+    guard self.assertion_replays.length() < 1024 else { return false }
+  }
+  self.assertion_replays[key] = claims.expires
+  true
+}
+
+///|
+/// Whether a registered public key has usable RSA public numbers.
+fn valid_jwk(jwk : Jwk) -> Bool {
+  guard !jwk.kid.is_empty() && !jwk.n.is_empty() && !jwk.e.is_empty() else {
+    return false
+  }
+  let modulus = decode_b64url(jwk.n) catch { _ => return false }
+  let exponent = decode_b64url(jwk.e) catch { _ => return false }
+  let key = @rsa.PublicKey::new(modulus, exponent) catch { _ => return false }
+  ignore(key)
+  true
 }
 
 ///|

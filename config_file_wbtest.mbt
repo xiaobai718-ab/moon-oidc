@@ -104,3 +104,43 @@ test "registration and account conflicts come from the shared validators" {
     is Err(InvalidIssuer),
   )
 }
+
+///|
+test "configuration accepts JWT and TLS client authentication" {
+  let json =
+    #|{"issuer": "https://id.example.com",
+    #| "trust_proxy_client_cert": true,
+    #| "clients": [
+    #|   {"client_id": "jwt-app", "redirect_uris": ["http://127.0.0.1:8083/callback"], "scopes": ["openid"], "token_endpoint_auth_method": "client_secret_jwt", "client_secret_jwt_key": "shared-jwt-key"},
+    #|   {"client_id": "mtls-app", "redirect_uris": ["http://127.0.0.1:8085/callback"], "scopes": ["openid"], "token_endpoint_auth_method": "tls_client_auth", "tls_client_auth_subject": "CN=mtls-app"}],
+    #| "users": []}
+  let config = load_config(json, None).unwrap()
+  let jwt = config.provider().client("jwt-app").unwrap()
+  assert_eq(jwt.auth_method, client_auth_secret_jwt)
+  assert_eq(jwt.jwt_secret, Some("shared-jwt-key"))
+  assert_true(jwt.jwks.is_empty())
+  let tls = config.provider().client("mtls-app").unwrap()
+  assert_eq(tls.auth_method, client_auth_tls)
+  assert_eq(tls.tls_client_subject, Some("CN=mtls-app"))
+  // The top-level flag is what lets the proxy-forwarded subject authenticate.
+  assert_true(
+    config
+    .provider()
+    .authenticate_client("mtls-app", tls_subject=Some("CN=mtls-app"))
+    is Ok(_),
+  )
+}
+
+///|
+test "configuration parses inline RSA JWKS and refuses other key types" {
+  let fields : Map[String, Json] = {
+    "client_jwks": [{ "kty": "RSA", "kid": "k1", "n": "AQ", "e": "AQ" }],
+  }
+  let keys = parse_jwks(fields, "client_jwks").unwrap()
+  assert_eq(keys.length(), 1)
+  assert_eq(keys[0].kid, "k1")
+  let non_rsa : Map[String, Json] = {
+    "client_jwks": [{ "kty": "EC", "kid": "k1", "n": "AQ", "e": "AQ" }],
+  }
+  assert_true(parse_jwks(non_rsa, "client_jwks") is Err(InvalidConfig(_)))
+}
