@@ -914,18 +914,32 @@ fn AuthorizationServer::revoke_family(
   self : AuthorizationServer,
   family : String,
 ) -> Unit {
-  for (token, grant) in self.refresh.to_array() {
-    if grant.family == family {
-      self.refresh.remove(token)
-      (self.store.delete)(store_key("refresh", token))
+  for key in (self.store.list)("refresh") {
+    match (self.store.get)(key) {
+      Some(record) =>
+        match refresh_restore(record) {
+          Some(grant) =>
+            if grant.family == family {
+              let token = key.split(":").collect()[1:].join(":")
+              self.refresh.remove(token)
+              (self.store.delete)(key)
+            }
+          None => ()
+        }
+      None => ()
     }
   }
-  for (token, value) in self.access_family.to_array() {
-    if value == family {
-      self.access_family.remove(token)
-      (self.store.delete)(store_key("family", token))
-      self.access.remove(token)
-      (self.store.delete)(store_key("access", token))
+  for key in (self.store.list)("family") {
+    match (self.store.get)(key) {
+      Some(String(value)) =>
+        if value == family {
+          let token = key.split(":").collect()[1:].join(":")
+          self.access_family.remove(token)
+          (self.store.delete)(key)
+          self.access.remove(token)
+          (self.store.delete)(store_key("access", token))
+        }
+      _ => ()
     }
   }
 }
