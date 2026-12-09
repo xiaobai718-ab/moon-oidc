@@ -9,19 +9,16 @@
 ///
 /// The port is synchronous by design: on MoonBit's cooperative runtime a call
 /// never suspends, so an implementation can be the in-process memory store, a
-/// journal the host flushes, or a cache in front of an external database whose
-/// failures are reported by raising from `put`.
+/// journal the host flushes, or a cache in front of an external database.
 pub struct Store {
-  get : (String) -> String?
-  put : (String, String) -> Unit
+  get : (String) -> Json?
+  put : (String, Json) -> Unit
   delete : (String) -> Unit
-  take : (String) -> String?
+  take : (String) -> Json?
   list : (String) -> Array[String]
 }
 
 ///|
-/// A storage failure the host must not ignore: a state change that could not be
-/// recorded has to fail the request rather than silently diverge from memory.
 pub fn Store::has(self : Store, key : String) -> Bool {
   let value = (self.get)(key)
   value is Some(_)
@@ -44,7 +41,7 @@ pub fn store_prefix(kind : String) -> String {
 /// A process-local store. It is the backend for tests and for the default
 /// single-instance server, whose host persists the snapshot separately.
 pub fn memory_store() -> Store {
-  let records : Map[String, String] = Map([])
+  let records : Map[String, Json] = Map([])
   {
     get: key => records.get(key),
     put: (key, value) => records[key] = value,
@@ -69,7 +66,7 @@ pub fn memory_store() -> Store {
 }
 
 ///|
-/// Remove every record of one kind. Used by maintenance paths and tests.
+/// Remove every record of one kind. Used by restoration and tests.
 pub fn Store::clear(self : Store, kind : String) -> Unit {
   for key in (self.list)(kind) {
     (self.delete)(key)

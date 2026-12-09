@@ -212,10 +212,10 @@ pub(all) struct Session {
 }
 
 pub struct Store {
-  get : (String) -> String?
-  put : (String, String) -> Unit
+  get : (String) -> @json.Json?
+  put : (String, @json.Json) -> Unit
   delete : (String) -> Unit
-  take : (String) -> String?
+  take : (String) -> @json.Json?
   list : (String) -> Array[String]
 }
 pub fn Store::clear(Self, String) -> Unit
