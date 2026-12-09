@@ -556,58 +556,68 @@ fn grant_entry(grant : CodeGrant, name : String, value : String) -> Json {
 ///|
 pub fn AuthorizationServer::snapshot(self : AuthorizationServer) -> Json {
   let codes : Array[Json] = []
-  for code, grant in self.codes {
-    let entry = grant_snapshot(grant)
-    guard entry is Object(fields) else { continue }
-    fields["code"] = Json::string(code)
-    codes.push(Json::object(fields))
+  for key in (self.store.list)("codes") {
+    match (self.store.get)(key) {
+      Some(entry) => codes.push(entry)
+      None => ()
+    }
   }
   let access : Array[Json] = []
-  for token, grant in self.access {
-    let entry = grant_snapshot(grant)
-    guard entry is Object(fields) else { continue }
-    fields["token"] = Json::string(token)
-    access.push(Json::object(fields))
+  for key in (self.store.list)("access") {
+    match (self.store.get)(key) {
+      Some(entry) => access.push(entry)
+      None => ()
+    }
   }
   let used : Array[Json] = []
-  for code, token in self.used {
-    used.push({ "code": Json::string(code), "token": Json::string(token) })
+  for key in (self.store.list)("used") {
+    match (self.store.get)(key) {
+      Some(String(token)) => {
+        let code = key.split(":").collect()[1:].join(":")
+        used.push({ "code": Json::string(code), "token": Json::string(token) })
+      }
+      _ => ()
+    }
   }
   let refresh : Array[Json] = []
-  for token, grant in self.refresh {
-    refresh.push({
-      "token": Json::string(token),
-      "family": Json::string(grant.family),
-      "client_id": Json::string(grant.client_id),
-      "subject": Json::string(grant.subject),
-      "auth_time": Json::number(grant.auth_time.to_double()),
-      "scopes": Json::array(grant.scopes.map(Json::string)),
-      "expires": Json::number(grant.expires.to_double()),
-      "used": Json::boolean(grant.used),
-    })
+  for key in (self.store.list)("refresh") {
+    match (self.store.get)(key) {
+      Some(record) => refresh.push(record)
+      None => ()
+    }
   }
   let access_family : Array[Json] = []
-  for token, family in self.access_family {
-    access_family.push({
-      "token": Json::string(token),
-      "family": Json::string(family),
-    })
+  for key in (self.store.list)("family") {
+    match (self.store.get)(key) {
+      Some(String(value)) => {
+        let token = key.split(":").collect()[1:].join(":")
+        access_family.push({
+          "token": Json::string(token),
+          "family": Json::string(value),
+        })
+      }
+      _ => ()
+    }
   }
   let sessions : Array[Json] = []
-  for _, session in self.sessions {
-    sessions.push({
-      "sid": Json::string(session.sid),
-      "subject": Json::string(session.subject),
-      "auth_time": Json::number(session.auth_time.to_double()),
-      "expires": Json::number(session.expires.to_double()),
-    })
+  for key in (self.store.list)("session") {
+    match (self.store.get)(key) {
+      Some(record) => sessions.push(record)
+      None => ()
+    }
   }
   let consents : Array[Json] = []
-  for key, scopes in self.consents {
-    consents.push({
-      "key": Json::string(key),
-      "scopes": Json::array(scopes.map(Json::string)),
-    })
+  for key in (self.store.list)("consent") {
+    match (self.store.get)(key) {
+      Some(Array(scopes)) => {
+        let consent_key = key.split(":").collect()[1:].join(":")
+        consents.push({
+          "key": Json::string(consent_key),
+          "scopes": Json::array(scopes),
+        })
+      }
+      _ => ()
+    }
   }
   {
     "version": Json::number(3),
