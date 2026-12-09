@@ -118,9 +118,12 @@ fn confidential_code(engine : AuthorizationServer) -> String {
     scope: "openid profile",
   }
   let id = engine.begin(request, "browser").unwrap()
-  engine.login(id, "browser", Some("demo-user"), consent=true).unwrap()
-  |> ignore
-  engine.codes.keys().next().unwrap()
+  let (_, query) = engine
+    .login(id, "browser", Some("demo-user"), consent=true)
+    .unwrap()
+  // The redirect query is the public result: "code=<code>&state=<state>".
+  // Drop the state pair before reading the code value.
+  query.unwrap().split("&").collect()[0].split("=").collect()[1].to_owned()
 }
 
 ///|

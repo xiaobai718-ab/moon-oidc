@@ -43,9 +43,12 @@ fn test_engine(now : Ref[Int64]) -> AuthorizationServer {
 ///|
 fn issue_code(engine : AuthorizationServer) -> String {
   let id = engine.begin(valid_request(), "browser").unwrap()
-  engine.login(id, "browser", Some("demo-user"), consent=true).unwrap()
-  |> ignore
-  engine.codes.keys().next().unwrap()
+  let (_, query) = engine
+    .login(id, "browser", Some("demo-user"), consent=true)
+    .unwrap()
+  // The redirect query is the public result: "code=<code>&state=<state>".
+  // Drop the state pair before reading the code value.
+  query.unwrap().split("&").collect()[0].split("=").collect()[1].to_owned()
 }
 
 ///|
@@ -98,11 +101,12 @@ test "valid token grants access until expiry" {
   let now = Ref(1000L)
   let engine = test_engine(now)
   let code = issue_code(engine)
-  assert_true(
-    engine.exchange(code, "demo-web", valid_request().redirect_uri, verifier)
-    is Ok(_),
-  )
-  let token = engine.access.keys().next().unwrap()
+  let tokens = engine
+    .exchange(code, "demo-web", valid_request().redirect_uri, verifier)
+    .unwrap()
+  guard tokens is { "access_token": String(token), .. } else {
+    fail("expected an access token")
+  }
   assert_true(engine.userinfo(token) is Ok(_))
   now.val = 1600L
   assert_true(engine.userinfo(token) is Err({ error: "invalid_token", .. }))
@@ -112,11 +116,12 @@ test "valid token grants access until expiry" {
 test "authorization code replay revokes its access token" {
   let engine = test_engine(Ref(1000L))
   let code = issue_code(engine)
-  engine
-  .exchange(code, "demo-web", valid_request().redirect_uri, verifier)
-  .unwrap()
-  |> ignore
-  let token = engine.access.keys().next().unwrap()
+  let tokens = engine
+    .exchange(code, "demo-web", valid_request().redirect_uri, verifier)
+    .unwrap()
+  guard tokens is { "access_token": String(token), .. } else {
+    fail("expected an access token")
+  }
   assert_true(
     engine.exchange(code, "demo-web", valid_request().redirect_uri, verifier)
     is Err(_),
@@ -146,7 +151,9 @@ test "denying consent creates no code" {
   assert_true(
     engine.login(id, "browser", Some("demo-user"), consent=false) is Ok(_),
   )
-  assert_eq(engine.codes.length(), 0)
+  assert_true(
+    engine.snapshot() is { "codes": Array(codes), .. } && codes.is_empty(),
+  )
 }
 
 ///|
@@ -155,14 +162,23 @@ test "userinfo releases only authorized scope claims" {
   let id = engine
     .begin({ ..valid_request(), scope: "openid", }, "browser")
     .unwrap()
-  engine.login(id, "browser", Some("demo-user"), consent=true).unwrap()
-  |> ignore
-  let code = engine.codes.keys().next().unwrap()
-  engine
-  .exchange(code, "demo-web", valid_request().redirect_uri, verifier)
-  .unwrap()
-  |> ignore
-  let info = engine.userinfo(engine.access.keys().next().unwrap()).unwrap()
+  let (_, query) = engine
+    .login(id, "browser", Some("demo-user"), consent=true)
+    .unwrap()
+  let code = query
+    .unwrap()
+    .split("&")
+    .collect()[0]
+    .split("=")
+    .collect()[1]
+    .to_owned()
+  let tokens = engine
+    .exchange(code, "demo-web", valid_request().redirect_uri, verifier)
+    .unwrap()
+  guard tokens is { "access_token": String(access), .. } else {
+    fail("expected an access token")
+  }
+  let info = engine.userinfo(access).unwrap()
   assert_true(
     info is Object(fields) &&
     fields.length() == 1 &&
