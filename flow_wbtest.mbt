@@ -165,13 +165,7 @@ test "userinfo releases only authorized scope claims" {
   let (_, query) = engine
     .login(id, "browser", Some("demo-user"), consent=true)
     .unwrap()
-  let code = query
-    .unwrap()
-    .split("&")
-    .collect()[0]
-    .split("=")
-    .collect()[1]
-    .to_owned()
+  let code = query.unwrap().split("&").collect()[0].split("=").collect()[1].to_owned()
   let tokens = engine
     .exchange(code, "demo-web", valid_request().redirect_uri, verifier)
     .unwrap()

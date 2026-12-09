@@ -118,3 +118,48 @@ test "snapshot keeps per-client and per-user bindings" {
     is Err(_),
   )
 }
+
+///|
+/// An engine whose ids carry a prefix, so two engines can share a store without
+/// their random identifiers colliding.
+fn shared_store_engine(
+  now : Ref[Int64],
+  store : Store,
+  prefix : String,
+) -> AuthorizationServer {
+  let count = Ref(0)
+  AuthorizationServer::new(
+    provider(),
+    accounts=test_accounts(),
+    clock=() => now.val,
+    random=() => {
+      count.val += 1
+      prefix + count.val.to_string()
+    },
+    sign=_ => "test-only-signature",
+    store~,
+  )
+}
+
+///|
+/// The store, not a process-local map, holds every grant: a code issued by one
+/// engine is consumed and redeemed by another, and the replay tombstone is
+/// visible to the issuer too.
+test "two engines sharing one store see the same grants" {
+  let store = memory_store()
+  let now = Ref(1000L)
+  let engine_a = shared_store_engine(now, store, "shared-a-")
+  let engine_b = shared_store_engine(now, store, "shared-b-")
+  let code = issue_code(engine_a)
+  let tokens = engine_b
+    .exchange(code, "demo-web", valid_request().redirect_uri, verifier)
+    .unwrap()
+  guard tokens is { "access_token": String(access), .. } else {
+    fail("expected an access token")
+  }
+  // Both engines resolve the token from the shared store.
+  assert_true(engine_a.userinfo(access) is Ok(_))
+  assert_true(engine_b.userinfo(access) is Ok(_))
+  // A cannot consume the code B already used: the tombstone lives in the store.
+  assert_true(engine_a.consume(code) is None)
+}

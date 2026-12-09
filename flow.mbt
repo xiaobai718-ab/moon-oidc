@@ -9,13 +9,6 @@ pub struct AuthorizationServer {
   sign : (Json) -> String
   pending : Map[String, Interaction]
   store : Store
-  codes : Map[String, CodeGrant]
-  access : Map[String, CodeGrant]
-  used : Map[String, String]
-  refresh : Map[String, RefreshGrant]
-  access_family : Map[String, String]
-  sessions : Map[String, Session]
-  consents : Map[String, Array[String]]
 }
 
 ///|
@@ -28,7 +21,7 @@ struct Interaction {
 }
 
 ///|
-struct CodeGrant {
+priv struct CodeGrant {
   request : ValidatedAuthorization
   subject : String
   auth_time : Int64
@@ -43,7 +36,7 @@ pub let refresh_lifetime : Int64 = 30L * 24L * 60L * 60L
 ///|
 /// One refresh token in a rotation family. Reuse of an already rotated token
 /// revokes the whole family, which is this server's replay policy.
-struct RefreshGrant {
+priv struct RefreshGrant {
   family : String
   client_id : String
   subject : String
@@ -62,22 +55,7 @@ pub fn AuthorizationServer::new(
   sign~ : (Json) -> String,
   store~ : Store = memory_store(),
 ) -> AuthorizationServer {
-  {
-    provider,
-    accounts,
-    clock,
-    random,
-    sign,
-    pending: Map([]),
-    store,
-    codes: Map([]),
-    access: Map([]),
-    used: Map([]),
-    refresh: Map([]),
-    access_family: Map([]),
-    sessions: Map([]),
-    consents: Map([]),
-  }
+  { provider, accounts, clock, random, sign, pending: Map([]), store, }
 }
 
 ///|
@@ -196,9 +174,7 @@ fn AuthorizationServer::insert_code(
   let code = (self.random)()
   let expires = (self.clock)() + 60
   let grant = { request, subject, auth_time, expires, }
-  self.codes[code] = grant
-  // Write-through: the store is the port a replaceable backend implements, the
-  // map stays as the in-process cache while the migration is in progress.
+  // The store is the single source of truth for issued codes.
   (self.store.put)(store_key("codes", code), grant_entry(grant, "code", code))
   code
 }
@@ -229,16 +205,21 @@ fn AuthorizationServer::remember_consent(
   request : ValidatedAuthorization,
 ) -> Unit {
   let key = subject + "|" + request.client_id
-  let approved = match self.consents.get(key) {
-    Some(approved) => approved
-    None => []
+  let approved : Array[String] = []
+  match (self.store.get)(store_key("consent", key)) {
+    Some(Array(items)) =>
+      for item in items {
+        if item is String(scope) {
+          approved.push(scope)
+        }
+      }
+    _ => ()
   }
   for scope in request.scopes {
     if !approved.contains(scope) {
       approved.push(scope)
     }
   }
-  self.consents[key] = approved
   (self.store.put)(
     store_key("consent", key),
     Json::array(approved.map(Json::string)),
@@ -299,7 +280,6 @@ pub fn AuthorizationServer::open_session(
     auth_time: now,
     expires: now + session_lifetime,
   }
-  self.sessions[sid] = session
   (self.store.put)(store_key("session", sid), session_entry(session))
   session
 }
@@ -344,7 +324,6 @@ pub fn AuthorizationServer::close_session(
   self : AuthorizationServer,
   sid : String,
 ) -> Unit {
-  self.sessions.remove(sid)
   (self.store.delete)(store_key("session", sid))
 }
 
@@ -651,26 +630,22 @@ pub fn AuthorizationServer::restore(
     return Err("unsupported state document version or shape")
   }
   for item in code_items {
-    guard item is { "code": String(code), .. } &&
-      grant_restore(item) is Some(grant) else {
+    guard item is { "code": String(code), .. } && grant_restore(item) is Some(_) else {
       return Err("malformed code entry")
     }
-    self.codes[code] = grant
     (self.store.put)(store_key("codes", code), item)
   }
   for item in access_items {
     guard item is { "token": String(token), .. } &&
-      grant_restore(item) is Some(grant) else {
+      grant_restore(item) is Some(_) else {
       return Err("malformed access entry")
     }
-    self.access[token] = grant
     (self.store.put)(store_key("access", token), item)
   }
   for item in used_items {
     guard item is { "code": String(code), "token": String(token), .. } else {
       return Err("malformed used-code entry")
     }
-    self.used[code] = token
     (self.store.put)(store_key("used", code), Json::string(token))
   }
   // Version 1 documents predate refresh tokens; both shapes are readable.
@@ -679,38 +654,9 @@ pub fn AuthorizationServer::restore(
     _ => []
   }
   for item in refresh_items {
-    guard item
-      is {
-        "token": String(token),
-        "family": String(family),
-        "client_id": String(client_id),
-        "subject": String(subject),
-        "auth_time": Number(auth_time, ..),
-        "scopes": Array(scope_items),
-        "expires": Number(expires, ..),
-        ..
-      } else {
+    guard item is { "token": String(token), .. } &&
+      refresh_restore(item) is Some(_) else {
       return Err("malformed refresh entry")
-    }
-    let scopes : Array[String] = []
-    for scope_item in scope_items {
-      guard scope_item is String(scope) else {
-        return Err("malformed refresh scopes")
-      }
-      scopes.push(scope)
-    }
-    let used = match item {
-      { "used": True, .. } => true
-      _ => false
-    }
-    self.refresh[token] = {
-      family,
-      client_id,
-      subject,
-      auth_time: auth_time.to_int64(),
-      scopes,
-      expires: expires.to_int64(),
-      used,
     }
     (self.store.put)(store_key("refresh", token), item)
   }
@@ -722,7 +668,6 @@ pub fn AuthorizationServer::restore(
     guard item is { "token": String(token), "family": String(family), .. } else {
       return Err("malformed access family entry")
     }
-    self.access_family[token] = family
     (self.store.put)(store_key("family", token), Json::string(family))
   }
   let session_items = match json {
@@ -730,23 +675,10 @@ pub fn AuthorizationServer::restore(
     _ => []
   }
   for item in session_items {
-    guard item
-      is {
-        "sid": String(sid),
-        "subject": String(subject),
-        "auth_time": Number(auth_time, ..),
-        "expires": Number(expires, ..),
-        ..
-      } else {
+    guard session_restore(item) is Some(session) else {
       return Err("malformed session entry")
     }
-    self.sessions[sid] = {
-      sid,
-      subject,
-      auth_time: auth_time.to_int64(),
-      expires: expires.to_int64(),
-    }
-    (self.store.put)(store_key("session", sid), item)
+    (self.store.put)(store_key("session", session.sid), item)
   }
   let consent_items = match json {
     { "consents": Array(items), .. } => items
@@ -763,7 +695,6 @@ pub fn AuthorizationServer::restore(
       }
       scopes.push(scope)
     }
-    self.consents[key] = scopes
     (self.store.put)(
       store_key("consent", key),
       Json::array(scopes.map(Json::string)),
@@ -815,7 +746,6 @@ pub fn AuthorizationServer::consume(
 ) -> CodeTicket? {
   match (self.store.get)(store_key("used", code)) {
     Some(String(token)) => {
-      self.access.remove(token)
       (self.store.delete)(store_key("access", token))
       (self.store.delete)(store_key("used", code))
       return None
@@ -823,13 +753,11 @@ pub fn AuthorizationServer::consume(
     _ => ()
   }
   match (self.store.take)(store_key("codes", code)) {
-    Some(record) => {
-      self.codes.remove(code)
+    Some(record) =>
       match grant_restore(record) {
         Some(grant) => Some(grant.ticket(code))
         None => None
       }
-    }
     None => None
   }
 }
@@ -862,7 +790,7 @@ pub fn AuthorizationServer::redeem(
     )
   }
   self.cleanup()
-  guard self.access.length() < 4096 else {
+  guard self.store.count("access") < 4096 else {
     return Err(oauth_error("temporarily_unavailable", "Too many active grants"))
   }
   let now = (self.clock)()
@@ -881,18 +809,15 @@ pub fn AuthorizationServer::redeem(
   let access_token = (self.random)()
   let grant = ticket.grant()
   let access_grant = { ..grant, expires: now + 600, }
-  self.access[access_token] = access_grant
   (self.store.put)(
     store_key("access", access_token),
     grant_entry(access_grant, "token", access_token),
   )
-  self.used[ticket.code] = access_token
   (self.store.put)(store_key("used", ticket.code), Json::string(access_token))
   // Offline access: a rotating refresh token that starts a new family.
   let family = (self.random)()
   let refresh_token = (self.random)()
-  self.access_family[access_token] = family
-  self.refresh[refresh_token] = {
+  let refresh_grant = {
     family,
     client_id,
     subject: ticket.subject,
@@ -904,7 +829,7 @@ pub fn AuthorizationServer::redeem(
   (self.store.put)(store_key("family", access_token), Json::string(family))
   (self.store.put)(
     store_key("refresh", refresh_token),
-    refresh_entry(refresh_token, self.refresh[refresh_token]),
+    refresh_entry(refresh_token, refresh_grant),
   )
   Ok({
     "access_token": access_token,
@@ -949,12 +874,7 @@ fn AuthorizationServer::revoke_family(
     match (self.store.get)(key) {
       Some(record) =>
         match refresh_restore(record) {
-          Some(grant) =>
-            if grant.family == family {
-              let token = key.split(":").collect()[1:].join(":")
-              self.refresh.remove(token)
-              (self.store.delete)(key)
-            }
+          Some(grant) => if grant.family == family { (self.store.delete)(key) }
           None => ()
         }
       None => ()
@@ -965,9 +885,7 @@ fn AuthorizationServer::revoke_family(
       Some(String(value)) =>
         if value == family {
           let token = key.split(":").collect()[1:].join(":")
-          self.access_family.remove(token)
           (self.store.delete)(key)
-          self.access.remove(token)
           (self.store.delete)(store_key("access", token))
         }
       _ => ()
@@ -1055,18 +973,16 @@ pub fn AuthorizationServer::refresh(
     auth_time: grant.auth_time,
     expires: now + 600,
   }
-  self.access[access_token] = access_grant
   (self.store.put)(
     store_key("access", access_token),
     grant_entry(access_grant, "token", access_token),
   )
-  self.access_family[access_token] = grant.family
   (self.store.put)(
     store_key("family", access_token),
     Json::string(grant.family),
   )
   let rotated = (self.random)()
-  self.refresh[rotated] = {
+  let rotated_grant = {
     family: grant.family,
     client_id,
     subject: grant.subject,
@@ -1077,7 +993,7 @@ pub fn AuthorizationServer::refresh(
   }
   (self.store.put)(
     store_key("refresh", rotated),
-    refresh_entry(rotated, self.refresh[rotated]),
+    refresh_entry(rotated, rotated_grant),
   )
   Ok({
     "access_token": access_token,
@@ -1103,9 +1019,7 @@ pub fn AuthorizationServer::revoke(
       match grant_restore(record) {
         Some(grant) => {
           if grant.request.client_id == client_id {
-            self.access.remove(token)
             (self.store.delete)(store_key("access", token))
-            self.access_family.remove(token)
             (self.store.delete)(store_key("family", token))
           }
           return
