@@ -111,6 +111,7 @@ pub struct AuthorizationServer {
   random : () -> String
   sign : (@json.Json) -> String
   pending : Map[String, Interaction]
+  store : Store
   codes : Map[String, CodeGrant]
   access : Map[String, CodeGrant]
   used : Map[String, String]
@@ -127,7 +128,7 @@ pub fn AuthorizationServer::consume(Self, String) -> CodeTicket?
 pub fn AuthorizationServer::exchange(Self, String, String, String, String, client_secret? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::introspect(Self, String, String) -> @json.Json
 pub fn AuthorizationServer::login(Self, String, String, String?, consent~ : Bool) -> Result[(String, String?), OAuthError]
-pub fn AuthorizationServer::new(Provider, accounts~ : AccountStore, clock~ : () -> Int64, random~ : () -> String, sign~ : (@json.Json) -> String) -> Self
+pub fn AuthorizationServer::new(Provider, accounts~ : AccountStore, clock~ : () -> Int64, random~ : () -> String, sign~ : (@json.Json) -> String, store? : Store) -> Self
 pub fn AuthorizationServer::open_session(Self, String) -> Session
 pub fn AuthorizationServer::redeem(Self, CodeTicket, String, String, String, client_secret? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::refresh(Self, String, String, client_secret? : String?, scope? : String?) -> Result[@json.Json, OAuthError]

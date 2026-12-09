@@ -8,6 +8,7 @@ pub struct AuthorizationServer {
   random : () -> String
   sign : (Json) -> String
   pending : Map[String, Interaction]
+  store : Store
   codes : Map[String, CodeGrant]
   access : Map[String, CodeGrant]
   used : Map[String, String]
@@ -59,6 +60,7 @@ pub fn AuthorizationServer::new(
   clock~ : () -> Int64,
   random~ : () -> String,
   sign~ : (Json) -> String,
+  store~ : Store = memory_store(),
 ) -> AuthorizationServer {
   {
     provider,
@@ -67,6 +69,7 @@ pub fn AuthorizationServer::new(
     random,
     sign,
     pending: Map([]),
+    store,
     codes: Map([]),
     access: Map([]),
     used: Map([]),
@@ -191,12 +194,12 @@ fn AuthorizationServer::insert_code(
   auth_time : Int64,
 ) -> String {
   let code = (self.random)()
-  self.codes[code] = {
-    request,
-    subject,
-    auth_time,
-    expires: (self.clock)() + 60,
-  }
+  let expires = (self.clock)() + 60
+  let grant = { request, subject, auth_time, expires, }
+  self.codes[code] = grant
+  // Write-through: the store is the port a replaceable backend implements, the
+  // map stays as the in-process cache while the migration is in progress.
+  (self.store.put)(store_key("codes", code), grant_entry(grant, "code", code))
   code
 }
 
@@ -428,6 +431,16 @@ fn grant_restore(json : Json) -> CodeGrant? {
 }
 
 ///|
+/// Encode a grant as a store record, embedding its key so a snapshot can be
+/// rebuilt from the store alone.
+fn grant_entry(grant : CodeGrant, name : String, value : String) -> Json {
+  let entry = grant_snapshot(grant)
+  guard entry is Object(fields) else { return entry }
+  fields[name] = Json::string(value)
+  Json::object(fields)
+}
+
+///|
 pub fn AuthorizationServer::snapshot(self : AuthorizationServer) -> Json {
   let codes : Array[Json] = []
   for code, grant in self.codes {
@@ -520,6 +533,7 @@ pub fn AuthorizationServer::restore(
       return Err("malformed code entry")
     }
     self.codes[code] = grant
+    (self.store.put)(store_key("codes", code), item)
   }
   for item in access_items {
     guard item is { "token": String(token), .. } &&
@@ -669,11 +683,13 @@ pub fn AuthorizationServer::consume(
 ) -> CodeTicket? {
   if self.used.get(code) is Some(token) {
     self.access.remove(token)
+    (self.store.delete)(store_key("access", token))
     return None
   }
   match self.codes.get(code) {
     Some(grant) => {
       self.codes.remove(code)
+      (self.store.delete)(store_key("codes", code))
       Some(grant.ticket(code))
     }
     None => None
@@ -990,6 +1006,7 @@ fn AuthorizationServer::cleanup(self : AuthorizationServer) -> Unit {
   for (code, item) in self.codes.to_array() {
     if item.expires <= now {
       self.codes.remove(code)
+      (self.store.delete)(store_key("codes", code))
     }
   }
   for (token, item) in self.access.to_array() {
