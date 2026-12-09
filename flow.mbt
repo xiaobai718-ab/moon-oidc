@@ -462,6 +462,27 @@ fn grant_restore(json : Json) -> CodeGrant? {
 }
 
 ///|
+/// Decode a session record written by `session_entry`.
+fn session_restore(json : Json) -> Session? {
+  guard json
+    is {
+      "sid": String(sid),
+      "subject": String(subject),
+      "auth_time": Number(auth_time, ..),
+      "expires": Number(expires, ..),
+      ..
+    } else {
+    return None
+  }
+  Some({
+    sid,
+    subject,
+    auth_time: auth_time.to_int64(),
+    expires: expires.to_int64(),
+  })
+}
+
+///|
 /// Decode a refresh record written by `refresh_entry`.
 fn refresh_restore(json : Json) -> RefreshGrant? {
   guard json
@@ -1181,34 +1202,59 @@ fn AuthorizationServer::cleanup(self : AuthorizationServer) -> Unit {
       self.pending.remove(id)
     }
   }
-  for (code, item) in self.codes.to_array() {
-    if item.expires <= now {
-      self.codes.remove(code)
-      (self.store.delete)(store_key("codes", code))
+  for key in (self.store.list)("codes") {
+    match (self.store.get)(key) {
+      Some(record) =>
+        match grant_restore(record) {
+          Some(grant) => if grant.expires <= now { (self.store.delete)(key) }
+          None => (self.store.delete)(key)
+        }
+      None => ()
     }
   }
-  for (token, item) in self.access.to_array() {
-    if item.expires <= now {
-      self.access.remove(token)
-      (self.store.delete)(store_key("access", token))
+  for key in (self.store.list)("access") {
+    match (self.store.get)(key) {
+      Some(record) =>
+        match grant_restore(record) {
+          Some(grant) => if grant.expires <= now { (self.store.delete)(key) }
+          None => (self.store.delete)(key)
+        }
+      None => ()
     }
   }
-  for (code, token) in self.used.to_array() {
-    if !self.access.contains(token) {
-      self.used.remove(code)
-      (self.store.delete)(store_key("used", code))
+  for key in (self.store.list)("used") {
+    match (self.store.get)(key) {
+      Some(String(token)) =>
+        if !self.store.has(store_key("access", token)) {
+          (self.store.delete)(key)
+        }
+      _ => ()
     }
   }
-  for (token, grant) in self.refresh.to_array() {
-    if grant.expires <= now && !grant.used {
-      self.refresh.remove(token)
-      (self.store.delete)(store_key("refresh", token))
+  for key in (self.store.list)("refresh") {
+    match (self.store.get)(key) {
+      Some(record) =>
+        match refresh_restore(record) {
+          Some(grant) =>
+            if grant.expires <= now && !grant.used {
+              (self.store.delete)(key)
+            }
+          None => (self.store.delete)(key)
+        }
+      None => ()
     }
   }
-  for (sid, session) in self.sessions.to_array() {
-    if session.expires <= now {
-      self.sessions.remove(sid)
-      (self.store.delete)(store_key("session", sid))
+  for key in (self.store.list)("session") {
+    match (self.store.get)(key) {
+      Some(json) =>
+        match session_restore(json) {
+          Some(session) =>
+            if session.expires <= now {
+              (self.store.delete)(key)
+            }
+          None => (self.store.delete)(key)
+        }
+      None => ()
     }
   }
 }
