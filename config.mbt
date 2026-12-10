@@ -137,6 +137,11 @@ pub fn Provider::metadata(self : Provider) -> Json {
   let fields : Map[String, Json] = {
     "issuer": self.issuer,
     "authorization_endpoint": self.issuer + "/authorize",
+    "pushed_authorization_request_endpoint": self.issuer + "/par",
+    "require_pushed_authorization_requests": false,
+    "request_parameter_supported": true,
+    "request_uri_parameter_supported": true,
+    "request_object_signing_alg_values_supported": ["RS256", "HS256"],
     "token_endpoint": self.issuer + "/token",
     "userinfo_endpoint": self.issuer + "/userinfo",
     "jwks_uri": self.issuer + "/jwks",

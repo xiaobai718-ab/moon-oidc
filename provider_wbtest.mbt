@@ -206,6 +206,15 @@ test "metadata reports configured issuer scopes and only supported grants" {
     "https://id.example.com/authorize",
   )
   assert_eq(fields["jwks_uri"], "https://id.example.com/jwks")
+  assert_eq(
+    fields["pushed_authorization_request_endpoint"],
+    "https://id.example.com/par",
+  )
+  assert_true(fields["request_parameter_supported"] is True)
+  assert_true(fields["request_uri_parameter_supported"] is True)
+  assert_eq(fields["request_object_signing_alg_values_supported"], [
+    "RS256", "HS256",
+  ])
   assert_eq(fields["code_challenge_methods_supported"], ["S256"])
   assert_eq(fields["response_types_supported"], [
     "code", "code id_token", "code token", "code id_token token",

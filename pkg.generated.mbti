@@ -10,6 +10,8 @@ import {
 // Values
 pub fn active_key(Array[KeyRecord]) -> KeyRecord?
 
+pub fn authorization_request_from_request_object(Client, String, String, Int64) -> Result[AuthorizationRequest, OAuthError]
+
 pub fn client_assertion_subject(String) -> String?
 
 pub let client_assertion_type_jwt : String
@@ -54,6 +56,8 @@ pub fn load_config(String, String?) -> Result[AppConfig, ConfigError]
 
 pub fn memory_store() -> Store
 
+pub let par_lifetime : Int64
+
 pub let password_iterations : Int32
 
 pub let password_salt_bytes : Int32
@@ -63,6 +67,8 @@ pub fn pbkdf2_sha256(BytesView, BytesView, Int32, Int32) -> Bytes
 pub fn pkce_challenge(String) -> String
 
 pub let refresh_lifetime : Int64
+
+pub fn request_object_client_id(String) -> String?
 
 pub let response_mode_form_post : String
 
@@ -151,6 +157,7 @@ pub fn AuthorizationServer::begin_session(Self, AuthorizationRequest, String, St
 pub fn AuthorizationServer::client_credentials(Self, String, String?, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::close_session(Self, String) -> Unit
 pub fn AuthorizationServer::consume(Self, String) -> CodeTicket?
+pub fn AuthorizationServer::consume_pushed_authorization(Self, String, String?) -> Result[AuthorizationRequest, OAuthError]
 pub fn AuthorizationServer::device_approve(Self, String, String, Int64, consent~ : Bool) -> Result[Unit, OAuthError]
 pub fn AuthorizationServer::device_authorize(Self, String, String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::device_info(Self, String) -> DeviceAuthorization?
@@ -160,6 +167,7 @@ pub fn AuthorizationServer::introspect(Self, String, String) -> @json.Json
 pub fn AuthorizationServer::login(Self, String, String, String?, consent~ : Bool) -> Result[AuthorizationResponse, OAuthError]
 pub fn AuthorizationServer::new(Provider, accounts~ : AccountStore, clock~ : () -> Int64, random~ : () -> String, sign~ : (@json.Json) -> String, store? : Store) -> Self
 pub fn AuthorizationServer::open_session(Self, String) -> Session
+pub fn AuthorizationServer::push_authorization(Self, AuthorizationRequest, String) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::redeem(Self, CodeTicket, String, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::refresh(Self, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, scope? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::restore(Self, @json.Json) -> Result[Unit, String]

@@ -41,7 +41,7 @@
 | 客户端认证 | none / secret_basic / secret_post / secret_jwt / private_key_jwt / tls_* | 6 种（`tls_client_auth` 需显式信任代理头） | P1（S1 完成） |
 | 响应类型 | code、hybrid 三种 | code + 三种 hybrid | P2（S2 完成） |
 | 响应模式 | query、fragment、form_post、JARM | query / fragment / form_post（无 JARM） | P2（S2 完成） |
-| 端点 | 13 类（含 registration、PAR、device、CIBA、credential） | 11 条路由（含 device 授权与验证页） | P1 |
+| 端点 | 13 类（含 registration、PAR、device、CIBA、credential） | 12 条路由（含 PAR、device 授权与验证页） | P1（S4 完成） |
 | 模型/存储 | 全模型可替换 adapter | 引擎内 Map + 文件快照 | **P0（前置）** |
 | 会话 | session 模型、backchannel logout、session_bound_tokens | 浏览器会话 + RP 退出 | P2 |
 | 令牌格式 | JWT AT、JWE IDT、JWT introspection、DPoP、mTLS | 不透明 AT、明文 RS256 | P3 |
@@ -81,6 +81,7 @@
 - `/par`（`request_uri` 引用、一次性消费、过期）；
 - JAR：`request` 参数验签（客户端密钥），与 `request_uri` 组合规则；
 - 验收：重复使用 `request_uri` 拒绝；签名错误拒绝；PAR 后参数不可篡改。
+- 已完成（2026-12-09）：`POST /par` 认证客户端后推送并校验授权请求，返回 90 秒一次性 `request_uri`；`/authorize?request_uri=` 只使用存储参数，重复消费或换客户端均拒绝；JAR `request` 用客户端 HS256 共享密钥或 RS256 JWKS 验签，校验 `iss`/`aud`/`exp`/`client_id` 后作为授权请求。
 
 ### S5 动态注册与管理
 

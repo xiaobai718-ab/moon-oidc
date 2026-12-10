@@ -1357,6 +1357,7 @@ fn AuthorizationServer::cleanup(self : AuthorizationServer) -> Unit {
     }
   }
   self.cleanup_device()
+  self.cleanup_par()
 }
 
 ///|

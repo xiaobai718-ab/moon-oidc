@@ -165,17 +165,12 @@ async fn main {
             raise BadInput("Missing authorization parameters")
           }
           let fields = parse_form(query[1].to_owned())
-          let request : @oidc.AuthorizationRequest = {
-            client_id: required(fields, "client_id"),
-            redirect_uri: required(fields, "redirect_uri"),
-            response_type: required(fields, "response_type"),
-            response_mode: fields.get("response_mode"),
-            scope: required(fields, "scope"),
-            code_challenge: required(fields, "code_challenge"),
-            code_challenge_method: required(fields, "code_challenge_method"),
-            state: fields.get("state"),
-            nonce: fields.get("nonce"),
-          }
+          let request = resolve_authorization_request(
+            engine,
+            provider,
+            fields,
+            now(),
+          )
           let browser = random_id()
           let cookies = parse_cookies(req.headers.get("Cookie").unwrap_or(""))
           // One cookie carries both the interaction binding and the session, so a
@@ -247,6 +242,60 @@ async fn main {
               conn.write(@utf8.encode(html))
               conn.end_response()
             }
+          }
+        } else if req.meth == Post && path == "/par" {
+          guard req.headers
+            .get("Content-Type")
+            .unwrap_or("")
+            .has_prefix("application/x-www-form-urlencoded") else {
+            raise BadInput("Expected form-encoded pushed authorization request")
+          }
+          let fields = parse_form(read_body(conn))
+          let header_subject = req.headers.get("X-Client-Cert-Subject")
+          let (
+            client_id,
+            client_secret,
+            client_assertion,
+            client_assertion_type,
+            tls_subject,
+          ) = resolve_client(
+            req.headers.get("Authorization").unwrap_or(""),
+            fields,
+            header_subject,
+          )
+          match
+            provider.authenticate_client(
+              client_id,
+              secret=client_secret,
+              assertion=client_assertion,
+              assertion_type=client_assertion_type,
+              tls_subject~,
+              audience=provider.issuer() + "/par",
+              now=now(),
+            ) {
+            Ok(client) => {
+              let request = request_from_par_fields(
+                client,
+                provider,
+                fields,
+                now(),
+              )
+              match engine.push_authorization(request, client.client_id) {
+                Ok(document) => respond(conn, 201, document)
+                Err(e) =>
+                  respond_error(
+                    conn,
+                    e,
+                    basic=req.headers.get("Authorization") is Some(_),
+                  )
+              }
+            }
+            Err(e) =>
+              respond_error(
+                conn,
+                e,
+                basic=req.headers.get("Authorization") is Some(_),
+              )
           }
         } else if req.meth == Post && path == "/login" {
           if req.headers.get("Origin") is Some(origin) {
@@ -1032,6 +1081,108 @@ async fn complete_device_approval(
     }
     Err(error) =>
       send_html_page(conn, device_code_page(error.error_description))
+  }
+}
+
+///|
+fn authorization_request_from_fields(
+  client_id : String,
+  fields : Map[String, String],
+) -> @oidc.AuthorizationRequest raise BadInput {
+  {
+    client_id,
+    redirect_uri: required(fields, "redirect_uri"),
+    response_type: required(fields, "response_type"),
+    response_mode: fields.get("response_mode"),
+    scope: required(fields, "scope"),
+    code_challenge: required(fields, "code_challenge"),
+    code_challenge_method: required(fields, "code_challenge_method"),
+    state: fields.get("state"),
+    nonce: fields.get("nonce"),
+  }
+}
+
+///|
+fn request_from_par_fields(
+  client : @oidc.Client,
+  provider : @oidc.Provider,
+  fields : Map[String, String],
+  now : Int64,
+) -> @oidc.AuthorizationRequest raise BadInput {
+  match fields.get("request") {
+    Some(jwt) =>
+      match
+        @oidc.authorization_request_from_request_object(
+          client,
+          jwt,
+          provider.issuer(),
+          now,
+        ) {
+        Ok(request) => request
+        Err(error) => raise BadInput(error.error_description)
+      }
+    None => {
+      if fields.get("client_id") is Some(body_id) && body_id != client.client_id {
+        raise BadInput("client_id mismatch")
+      }
+      authorization_request_from_fields(client.client_id, fields)
+    }
+  }
+}
+
+///|
+fn resolve_authorization_request(
+  engine : @oidc.AuthorizationServer,
+  provider : @oidc.Provider,
+  fields : Map[String, String],
+  now : Int64,
+) -> @oidc.AuthorizationRequest raise BadInput {
+  match fields.get("request_uri") {
+    Some(request_uri) => {
+      guard fields.get("request") is None else {
+        raise BadInput("request and request_uri cannot be combined")
+      }
+      match
+        engine.consume_pushed_authorization(
+          request_uri,
+          fields.get("client_id"),
+        ) {
+        Ok(request) => request
+        Err(error) => raise BadInput(error.error_description)
+      }
+    }
+    None =>
+      match fields.get("request") {
+        Some(jwt) => {
+          let client_id = match fields.get("client_id") {
+            Some(client_id) => client_id
+            None =>
+              match @oidc.request_object_client_id(jwt) {
+                Some(client_id) => client_id
+                None => raise BadInput("Missing client_id")
+              }
+          }
+          let client = match provider.client(client_id) {
+            Some(client) => client
+            None => raise BadInput("Unknown client_id")
+          }
+          match
+            @oidc.authorization_request_from_request_object(
+              client,
+              jwt,
+              provider.issuer(),
+              now,
+            ) {
+            Ok(request) => request
+            Err(error) => raise BadInput(error.error_description)
+          }
+        }
+        None =>
+          authorization_request_from_fields(
+            required(fields, "client_id"),
+            fields,
+          )
+      }
   }
 }
 

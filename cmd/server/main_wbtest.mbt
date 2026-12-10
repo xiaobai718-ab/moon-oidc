@@ -102,3 +102,50 @@ test "device pages escape client and user-supplied values" {
   assert_true(device_code_page("<bad>").contains("&lt;bad&gt;"))
   assert_true(device_result_page("ok", "<bad>").contains("&lt;bad&gt;"))
 }
+
+///|
+test "request_uri parameters cannot be tampered with at authorize" {
+  let client : @oidc.Client = {
+    client_id: "demo-web",
+    redirect_uris: ["http://127.0.0.1:8080/callback"],
+    scopes: ["openid", "profile"],
+    auth_method: @oidc.client_auth_none,
+    secret_hash: None,
+    jwt_secret: None,
+    jwks: [],
+    tls_client_subject: None,
+    post_logout_redirect_uris: [],
+  }
+  let provider = @oidc.Provider::new("https://id.example.com", [client]).unwrap()
+  let engine = @oidc.AuthorizationServer::new(
+    provider,
+    accounts=@oidc.AccountStore::new([]).unwrap(),
+    clock=() => 1000L,
+    random=() => "par-id",
+    sign=_ => "test-only-signature",
+  )
+  let original : @oidc.AuthorizationRequest = {
+    client_id: "demo-web",
+    redirect_uri: "http://127.0.0.1:8080/callback",
+    response_type: "code",
+    response_mode: None,
+    scope: "openid profile",
+    code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+    code_challenge_method: "S256",
+    state: Some("state"),
+    nonce: Some("nonce"),
+  }
+  let pushed = engine.push_authorization(original, "demo-web").unwrap()
+  guard pushed is { "request_uri": String(request_uri), .. } else {
+    fail("expected a request_uri")
+  }
+  let fields : Map[String, String] = {
+    "request_uri": request_uri,
+    "client_id": "demo-web",
+    "scope": "openid profile email",
+    "redirect_uri": "https://evil.example/callback",
+  }
+  let request = resolve_authorization_request(engine, provider, fields, 1000L)
+  assert_eq(request.scope, "openid profile")
+  assert_eq(request.redirect_uri, "http://127.0.0.1:8080/callback")
+}

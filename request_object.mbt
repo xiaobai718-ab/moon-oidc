@@ -1,0 +1,170 @@
+///|
+/// Select the client named by a signed request object before its signature is
+/// checked. Prefer an explicit `client_id`, otherwise `iss` (RFC 9101).
+pub fn request_object_client_id(jwt : String) -> String? {
+  let parts = jwt.split(".").collect()
+  guard parts.length() == 3 else { return None }
+  let payload = match jwt_part_json(parts[1]) {
+    Some(payload) => payload
+    None => return None
+  }
+  let fields = match payload {
+    Object(fields) => fields
+    _ => return None
+  }
+  match json_string_field(fields, "client_id") {
+    Some(client_id) => Some(client_id)
+    None => json_string_field(fields, "iss")
+  }
+}
+
+///|
+fn request_object_error() -> OAuthError {
+  oauth_error("invalid_request", "Invalid request object")
+}
+
+///|
+/// Verify a JAR request object with the client's registered key. The object is
+/// signed by the same material used for `client_secret_jwt` (HS256) or
+/// `private_key_jwt` (RS256); a client without such material cannot use JAR.
+fn verify_request_object(
+  client : Client,
+  jwt : String,
+  issuer : String,
+  now : Int64,
+) -> Result[Json, OAuthError] {
+  guard jwt.length() <= 16384 else { return Err(request_object_error()) }
+  let parts = jwt.split(".").collect()
+  guard parts.length() == 3 else { return Err(request_object_error()) }
+  let header = match jwt_part_json(parts[0]) {
+    Some(header) => header
+    None => return Err(request_object_error())
+  }
+  let payload = match jwt_part_json(parts[1]) {
+    Some(payload) => payload
+    None => return Err(request_object_error())
+  }
+  let signature = decode_b64url(parts[2]) catch {
+    _ => return Err(request_object_error())
+  }
+  let signing_input = parts[0].to_owned() + "." + parts[1].to_owned()
+  let signature_ok = match header {
+    { "alg": String("HS256"), .. } =>
+      match client.jwt_secret {
+        Some(key) => verify_hs256(key, signing_input, signature)
+        None => false
+      }
+    { "alg": String("RS256"), .. } =>
+      verify_rs256_assertion(client.jwks, header, signing_input, signature)
+    _ => false
+  }
+  guard signature_ok else { return Err(request_object_error()) }
+  let claims = match payload {
+    Object(fields) => fields
+    _ => return Err(request_object_error())
+  }
+  guard json_string_field(claims, "iss") == Some(client.client_id) &&
+    audience_matches(claims.get("aud"), issuer) else {
+    return Err(request_object_error())
+  }
+  let expires = match json_time_field(claims, "exp") {
+    Some(expires) => expires
+    None => return Err(request_object_error())
+  }
+  guard expires > now else { return Err(request_object_error()) }
+  match json_time_field(claims, "iat") {
+    Some(issued) => if issued > now + 60 { return Err(request_object_error()) }
+    None => ()
+  }
+  match json_time_field(claims, "nbf") {
+    Some(not_before) =>
+      if not_before > now + 60 {
+        return Err(request_object_error())
+      }
+    None => ()
+  }
+  Ok(payload)
+}
+
+///|
+fn required_object_string(
+  fields : Map[String, Json],
+  name : String,
+) -> Result[String, OAuthError] {
+  match json_string_field(fields, name) {
+    Some(value) if !value.is_empty() => Ok(value)
+    _ => Err(request_object_error())
+  }
+}
+
+///|
+/// Turn a verified request object into the authorization request the engine
+/// consumes. Query parameters are ignored by the caller, so a signed object
+/// cannot be mixed with tampered duplicates.
+pub fn authorization_request_from_request_object(
+  client : Client,
+  jwt : String,
+  issuer : String,
+  now : Int64,
+) -> Result[AuthorizationRequest, OAuthError] {
+  let payload = match verify_request_object(client, jwt, issuer, now) {
+    Ok(payload) => payload
+    Err(error) => return Err(error)
+  }
+  let fields = match payload {
+    Object(fields) => fields
+    _ => return Err(request_object_error())
+  }
+  match json_string_field(fields, "client_id") {
+    Some(client_id) if client_id != client.client_id =>
+      return Err(request_object_error())
+    _ => ()
+  }
+  let response_type = match required_object_string(fields, "response_type") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let redirect_uri = match required_object_string(fields, "redirect_uri") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let scope = match required_object_string(fields, "scope") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let code_challenge = match required_object_string(fields, "code_challenge") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let code_challenge_method = match
+    required_object_string(fields, "code_challenge_method") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let response_mode = match fields.get("response_mode") {
+    Some(String(value)) => Some(value)
+    Some(_) => return Err(request_object_error())
+    None => None
+  }
+  let state = match fields.get("state") {
+    Some(String(value)) => Some(value)
+    Some(_) => return Err(request_object_error())
+    None => None
+  }
+  let nonce = match fields.get("nonce") {
+    Some(String(value)) => Some(value)
+    Some(_) => return Err(request_object_error())
+    None => None
+  }
+  Ok({
+    client_id: client.client_id,
+    redirect_uri,
+    response_type,
+    response_mode,
+    scope,
+    code_challenge,
+    code_challenge_method,
+    state,
+    nonce,
+  })
+}
