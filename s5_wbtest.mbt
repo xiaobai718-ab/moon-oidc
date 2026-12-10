@@ -160,7 +160,7 @@ test "a dynamically registered client_credentials client can issue tokens" {
     accounts=AccountStore::new([]).unwrap(),
     clock=() => 1000L,
     random=() => "dynamic-id",
-    sign=_ => "test-only-signature",
+    sign=claims => claims.stringify(),
   )
   // Registration happens after the engine copied the Provider; the shared
   // registry store must still make the new client visible to the engine.

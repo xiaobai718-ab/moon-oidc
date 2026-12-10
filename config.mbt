@@ -164,6 +164,7 @@ pub fn Provider::metadata(self : Provider) -> Json {
     "device_authorization_endpoint": self.issuer + "/device_authorization",
     "subject_types_supported": ["public"],
     "id_token_signing_alg_values_supported": ["RS256"],
+    "dpop_signing_alg_values_supported": ["ES256"],
     "token_endpoint_auth_methods_supported": methods,
     "code_challenge_methods_supported": ["S256"],
     "revocation_endpoint": self.issuer + "/revoke",

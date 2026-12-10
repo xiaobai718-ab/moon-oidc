@@ -44,7 +44,7 @@
 | 端点 | 13 类（含 registration、PAR、device、CIBA、credential） | 核心端点 + PAR、device、registration | P1（S5 完成） |
 | 模型/存储 | 全模型可替换 adapter | 引擎内 Map + 文件快照 | **P0（前置）** |
 | 会话 | session 模型、backchannel logout、session_bound_tokens | 浏览器会话 + sid ID Token + backchannel logout（无 session_bound_tokens） | P2（S6 完成） |
-| 令牌格式 | JWT AT、JWE IDT、JWT introspection、DPoP、mTLS | 不透明 AT、明文 RS256 | P3 |
+| 令牌格式 | JWT AT、JWE IDT、JWT introspection、DPoP、mTLS | JWT AT + DPoP（ES256）；JWE IDT / mTLS cnf 未完成 | P3（部分 S7） |
 | 注册 | 动态注册 + 管理端点 + 策略 | 动态注册 + 管理端点（无注册策略） | P2（S5 完成） |
 | 合规 | OpenID 认证、FAPI/DPoP 套件 | 无 | P4 |
 
@@ -103,6 +103,7 @@
 - DPoP（`DPoP` 头、`jkt` 绑定）、mTLS 证书绑定（`cnf`）；
 - 依赖评估：MoonBit 生态当前缺 ECDSA/JWE/JWK 解析，需先补算法包或引入第三方实现并记录来源与许可证；
 - 验收：重放 DPoP 拒绝、令牌绑定不匹配拒绝、JWKS 轮换仍可验签。
+- 已完成（2026-12-09）：access token 改为 RS256 JWT，含 `iss`/`sub`/`aud`/`client_id`/`scope`/`iat`/`exp`/`jti`（会话流带 `sid`）；token 端点校验 ES256 DPoP proof（`htm`/`htu`/`iat`/`jti`/`jwk`），计算 RFC 7638 `jkt` 并写入 `cnf`，access/refresh token 绑定；`/userinfo` 要求匹配的 DPoP proof（含 `ath`），重放 proof 拒绝。mooncrypt 已提供 ECDSA P-256/AES-GCM；JWE ID Token、mTLS `cnf` 和 DPoP nonce 仍待后续。JWKS 轮换继续覆盖 ID Token 验签。
 
 ### S8 合规与材料
 

@@ -36,7 +36,7 @@ fn test_engine(now : Ref[Int64]) -> AuthorizationServer {
       count.val += 1
       "test-only-id-" + count.val.to_string()
     },
-    sign=_ => "test-only-signature",
+    sign=claims => claims.stringify(),
   )
 }
 
@@ -192,7 +192,7 @@ test "ID Token NumericDate values are JSON numbers" {
     },
     sign=claims => {
       captured.val = claims
-      "test-only-signature"
+      claims.stringify()
     },
   )
   let code = issue_code(engine)

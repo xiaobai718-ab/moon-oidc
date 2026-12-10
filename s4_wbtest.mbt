@@ -228,7 +228,7 @@ test "a verified request object can be pushed and consumed" {
     accounts=AccountStore::new([]).unwrap(),
     clock=() => now.val,
     random=() => "s4-par-id",
-    sign=_ => "test-only-signature",
+    sign=claims => claims.stringify(),
   )
   let pushed = engine.push_authorization(request, client_id).unwrap()
   guard pushed is { "request_uri": String(request_uri), .. } else {

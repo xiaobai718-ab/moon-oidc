@@ -144,6 +144,7 @@ async fn main {
     accounts.length().to_string() +
     ")",
   )
+  let dpop_replays : Map[String, Int64] = Map([])
   server.run_forever(
     (req, conn) => {
       try {
@@ -488,6 +489,20 @@ async fn main {
           }
           let fields = parse_form(read_body(conn))
           let grant_type = fields.get("grant_type").unwrap_or("")
+          let dpop_jkt = match req.headers.get("DPoP") {
+            Some(proof) =>
+              Some(
+                verify_dpop_proof(
+                  proof,
+                  "POST",
+                  issuer + "/token",
+                  None,
+                  dpop_replays,
+                  now(),
+                ),
+              )
+            None => None
+          }
           if grant_type == "authorization_code" {
             // RFC 6749 §2.3.1 and RFC 7523: exactly one credential kind is
             // accepted. The library checks it against the registered method.
@@ -528,6 +543,7 @@ async fn main {
                     client_assertion~,
                     client_assertion_type~,
                     tls_client_subject~,
+                    dpop_jkt~,
                   ) {
                   Ok(tokens) => {
                     persist_state(engine, state_path)
@@ -561,6 +577,7 @@ async fn main {
               client_assertion~,
               client_assertion_type~,
               tls_client_subject=tls_subject,
+              dpop_jkt~,
               scope=fields.get("scope"),
             )
             // Rotation changed durable state whether or not it succeeded (a
@@ -595,6 +612,7 @@ async fn main {
               client_assertion~,
               client_assertion_type~,
               tls_client_subject=tls_subject,
+              dpop_jkt~,
             )
             // Approval consumes the device grant and may issue durable tokens.
             persist_state(engine, state_path)
@@ -627,6 +645,7 @@ async fn main {
               client_assertion~,
               client_assertion_type~,
               tls_client_subject=tls_subject,
+              dpop_jkt~,
             )
             persist_state(engine, state_path)
             match result {
@@ -748,10 +767,26 @@ async fn main {
           let auth = req.headers.get("Authorization").unwrap_or("")
           let token = if auth.has_prefix("Bearer ") {
             auth[7:].to_owned()
+          } else if auth.has_prefix("DPoP ") {
+            auth[5:].to_owned()
           } else {
             ""
           }
-          match engine.userinfo(token) {
+          let dpop_jkt = match req.headers.get("DPoP") {
+            Some(proof) =>
+              Some(
+                verify_dpop_proof(
+                  proof,
+                  "GET",
+                  issuer + "/userinfo",
+                  Some(dpop_ath(token)),
+                  dpop_replays,
+                  now(),
+                ),
+              )
+            None => None
+          }
+          match engine.userinfo(token, dpop_jkt~) {
             Ok(info) => respond(conn, 200, info)
             Err(e) => {
               conn.send_response(401, "Unauthorized", extra_headers={

@@ -217,6 +217,7 @@ test "metadata reports configured issuer scopes and only supported grants" {
   assert_eq(fields["request_object_signing_alg_values_supported"], [
     "RS256", "HS256",
   ])
+  assert_eq(fields["dpop_signing_alg_values_supported"], ["ES256"])
   assert_eq(fields["code_challenge_methods_supported"], ["S256"])
   assert_eq(fields["response_types_supported"], [
     "code", "code id_token", "code token", "code id_token token",

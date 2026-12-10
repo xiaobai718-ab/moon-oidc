@@ -136,7 +136,7 @@ fn shared_store_engine(
       count.val += 1
       prefix + count.val.to_string()
     },
-    sign=_ => "test-only-signature",
+    sign=claims => claims.stringify(),
     store~,
   )
 }

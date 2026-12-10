@@ -11,7 +11,7 @@ fn s2_engine(now : Ref[Int64], captured : Ref[Json]) -> AuthorizationServer {
     },
     sign=claims => {
       captured.val = claims
-      "test-only-signature"
+      claims.stringify()
     },
   )
 }

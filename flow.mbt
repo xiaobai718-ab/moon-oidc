@@ -27,6 +27,7 @@ priv struct CodeGrant {
   auth_time : Int64
   expires : Int64
   sid : String?
+  jkt : String?
 }
 
 ///|
@@ -45,6 +46,7 @@ priv struct RefreshGrant {
   scopes : Array[String]
   expires : Int64
   sid : String?
+  jkt : String?
   mut used : Bool
 }
 
@@ -205,10 +207,47 @@ fn AuthorizationServer::insert_code(
 ) -> String {
   let code = (self.random)()
   let expires = (self.clock)() + 60
-  let grant = { request, subject, auth_time, expires, sid, }
+  let grant = { request, subject, auth_time, expires, sid, jkt: None, }
   // The store is the single source of truth for issued codes.
   (self.store.put)(store_key("codes", code), grant_entry(grant, "code", code))
   code
+}
+
+///|
+/// Issue a signed JWT access token and persist its grant. `jkt` binds the token
+/// to a DPoP key; the caller is responsible for having verified the proof.
+fn AuthorizationServer::issue_access_token(
+  self : AuthorizationServer,
+  request : ValidatedAuthorization,
+  subject : String,
+  auth_time : Int64,
+  sid : String?,
+  jkt : String?,
+) -> String {
+  let now = (self.clock)()
+  let claims : Map[String, Json] = {
+    "iss": Json::string(self.provider.issuer),
+    "sub": Json::string(subject),
+    "aud": Json::string(request.client_id),
+    "client_id": Json::string(request.client_id),
+    "scope": Json::string(request.scopes.join(" ")),
+    "iat": Json::number(now.to_double()),
+    "exp": Json::number((now + 600).to_double()),
+    "jti": Json::string((self.random)()),
+  }
+  if sid is Some(sid) {
+    claims["sid"] = Json::string(sid)
+  }
+  if jkt is Some(jkt) {
+    claims["cnf"] = Json::object({ "jkt": Json::string(jkt) })
+  }
+  let token = (self.sign)(Json::object(claims))
+  let grant = { request, subject, auth_time, expires: now + 600, sid, jkt, }
+  (self.store.put)(
+    store_key("access", token),
+    grant_entry(grant, "token", token),
+  )
+  token
 }
 
 ///|
@@ -230,7 +269,6 @@ fn AuthorizationServer::authorization_response(
   auth_time : Int64,
   sid : String?,
 ) -> AuthorizationResponse {
-  let now = (self.clock)()
   let code = self.insert_code(request, subject, auth_time, sid)
   let parameters : Array[(String, String)] = [("code", code)]
   if request.state is Some(state) {
@@ -238,12 +276,7 @@ fn AuthorizationServer::authorization_response(
   }
   let mut access_token : String? = None
   if request.has_response_type("token") {
-    let token = (self.random)()
-    let grant = { request, subject, auth_time, expires: now + 600, sid, }
-    (self.store.put)(
-      store_key("access", token),
-      grant_entry(grant, "token", token),
-    )
+    let token = self.issue_access_token(request, subject, auth_time, sid, None)
     access_token = Some(token)
     parameters.push(("access_token", token))
     parameters.push(("token_type", "Bearer"))
@@ -589,6 +622,9 @@ fn grant_snapshot(grant : CodeGrant) -> Json {
   if grant.sid is Some(sid) {
     fields["sid"] = Json::string(sid)
   }
+  if grant.jkt is Some(jkt) {
+    fields["jkt"] = Json::string(jkt)
+  }
   Json::object(fields)
 }
 
@@ -620,6 +656,10 @@ fn grant_restore(json : Json) -> CodeGrant? {
     { "sid": String(value), .. } => Some(value)
     _ => None
   }
+  let jkt = match json {
+    { "jkt": String(value), .. } => Some(value)
+    _ => None
+  }
   Some({
     request: {
       client_id,
@@ -635,6 +675,7 @@ fn grant_restore(json : Json) -> CodeGrant? {
     auth_time: auth_time.to_int64(),
     expires: expires.to_int64(),
     sid,
+    jkt,
   })
 }
 
@@ -687,6 +728,10 @@ fn refresh_restore(json : Json) -> RefreshGrant? {
     { "sid": String(value), .. } => Some(value)
     _ => None
   }
+  let jkt = match json {
+    { "jkt": String(value), .. } => Some(value)
+    _ => None
+  }
   Some({
     family,
     client_id,
@@ -695,6 +740,7 @@ fn refresh_restore(json : Json) -> RefreshGrant? {
     scopes,
     expires: expires.to_int64(),
     sid,
+    jkt,
     used,
   })
 }
@@ -725,6 +771,9 @@ fn refresh_entry(token : String, grant : RefreshGrant) -> Json {
   }
   if grant.sid is Some(sid) {
     fields["sid"] = Json::string(sid)
+  }
+  if grant.jkt is Some(jkt) {
+    fields["jkt"] = Json::string(jkt)
   }
   Json::object(fields)
 }
@@ -943,6 +992,7 @@ fn CodeTicket::grant(self : CodeTicket) -> CodeGrant {
     auth_time: self.auth_time,
     expires: self.expires,
     sid: self.sid,
+    jkt: None,
   }
 }
 
@@ -987,6 +1037,7 @@ pub fn AuthorizationServer::redeem(
   client_assertion~ : String? = None,
   client_assertion_type~ : String? = None,
   tls_client_subject~ : String? = None,
+  dpop_jkt~ : String? = None,
 ) -> Result[Json, OAuthError] {
   match
     self.provider.authenticate_client(
@@ -1031,14 +1082,14 @@ pub fn AuthorizationServer::redeem(
   if ticket.sid is Some(sid) {
     claims["sid"] = Json::string(sid)
   }
-  let id_token = (self.sign)(Json::object(claims))
-  let access_token = (self.random)()
-  let grant = ticket.grant()
-  let access_grant = { ..grant, expires: now + 600, }
-  (self.store.put)(
-    store_key("access", access_token),
-    grant_entry(access_grant, "token", access_token),
+  let access_token = self.issue_access_token(
+    ticket.grant().request,
+    ticket.subject,
+    ticket.auth_time,
+    ticket.sid,
+    dpop_jkt,
   )
+  let id_token = (self.sign)(Json::object(claims))
   (self.store.put)(store_key("used", ticket.code), Json::string(access_token))
   // Offline access: a rotating refresh token that starts a new family.
   let family = (self.random)()
@@ -1051,6 +1102,7 @@ pub fn AuthorizationServer::redeem(
     scopes: ticket.scopes.copy(),
     expires: now + refresh_lifetime,
     sid: ticket.sid,
+    jkt: dpop_jkt,
     used: false,
   }
   (self.store.put)(store_key("family", access_token), Json::string(family))
@@ -1058,9 +1110,10 @@ pub fn AuthorizationServer::redeem(
     store_key("refresh", refresh_token),
     refresh_entry(refresh_token, refresh_grant),
   )
+  let token_type = if dpop_jkt is Some(_) { "DPoP" } else { "Bearer" }
   Ok({
     "access_token": access_token,
-    "token_type": "Bearer",
+    "token_type": token_type,
     "id_token": id_token,
     "expires_in": 600,
     "refresh_token": refresh_token,
@@ -1082,6 +1135,7 @@ pub fn AuthorizationServer::exchange(
   client_assertion~ : String? = None,
   client_assertion_type~ : String? = None,
   tls_client_subject~ : String? = None,
+  dpop_jkt~ : String? = None,
 ) -> Result[Json, OAuthError] {
   match self.consume(code) {
     Some(ticket) =>
@@ -1094,6 +1148,7 @@ pub fn AuthorizationServer::exchange(
         client_assertion~,
         client_assertion_type~,
         tls_client_subject~,
+        dpop_jkt~,
       )
     None =>
       Err(
@@ -1145,6 +1200,7 @@ pub fn AuthorizationServer::refresh(
   client_assertion~ : String? = None,
   client_assertion_type~ : String? = None,
   tls_client_subject~ : String? = None,
+  dpop_jkt~ : String? = None,
   scope~ : String? = None,
 ) -> Result[Json, OAuthError] {
   match
@@ -1195,6 +1251,19 @@ pub fn AuthorizationServer::refresh(
       wanted
     }
   }
+  let jkt = match grant.jkt {
+    Some(expected) =>
+      if dpop_jkt == Some(expected) {
+        Some(expected)
+      } else {
+        return Err(
+          oauth_error(
+            "invalid_grant", "DPoP proof required for this refresh token",
+          ),
+        )
+      }
+    None => dpop_jkt
+  }
   // Rotation: the presented token is spent before the replacement exists.
   grant.used = true
   (self.store.put)(
@@ -1212,28 +1281,24 @@ pub fn AuthorizationServer::refresh(
   if grant.sid is Some(sid) {
     claims["sid"] = Json::string(sid)
   }
-  let id_token = (self.sign)(Json::object(claims))
-  let access_token = (self.random)()
-  let access_grant = {
-    request: {
-      client_id,
-      redirect_uri: "",
-      response_type: "code",
-      response_mode: response_mode_query,
-      scopes: scopes.copy(),
-      code_challenge: "",
-      state: None,
-      nonce: None,
-    },
-    subject: grant.subject,
-    auth_time: grant.auth_time,
-    expires: now + 600,
-    sid: grant.sid,
+  let request : ValidatedAuthorization = {
+    client_id,
+    redirect_uri: "",
+    response_type: "code",
+    response_mode: response_mode_query,
+    scopes: scopes.copy(),
+    code_challenge: "",
+    state: None,
+    nonce: None,
   }
-  (self.store.put)(
-    store_key("access", access_token),
-    grant_entry(access_grant, "token", access_token),
+  let access_token = self.issue_access_token(
+    request,
+    grant.subject,
+    grant.auth_time,
+    grant.sid,
+    jkt,
   )
+  let id_token = (self.sign)(Json::object(claims))
   (self.store.put)(
     store_key("family", access_token),
     Json::string(grant.family),
@@ -1247,15 +1312,17 @@ pub fn AuthorizationServer::refresh(
     scopes: scopes.copy(),
     expires: now + refresh_lifetime,
     sid: grant.sid,
+    jkt,
     used: false,
   }
   (self.store.put)(
     store_key("refresh", rotated),
     refresh_entry(rotated, rotated_grant),
   )
+  let token_type = if jkt is Some(_) { "DPoP" } else { "Bearer" }
   Ok({
     "access_token": access_token,
-    "token_type": "Bearer",
+    "token_type": token_type,
     "expires_in": 600,
     "id_token": id_token,
     "refresh_token": rotated,
@@ -1357,6 +1424,7 @@ pub fn AuthorizationServer::introspect(
 pub fn AuthorizationServer::userinfo(
   self : AuthorizationServer,
   token : String,
+  dpop_jkt~ : String? = None,
 ) -> Result[Json, OAuthError] {
   let granted = match (self.store.get)(store_key("access", token)) {
     Some(record) => grant_restore(record)
@@ -1364,6 +1432,11 @@ pub fn AuthorizationServer::userinfo(
   }
   guard granted is Some(grant) && grant.expires > (self.clock)() else {
     return Err(oauth_error("invalid_token", "Invalid or expired access token"))
+  }
+  if grant.jkt is Some(expected) && dpop_jkt != Some(expected) {
+    return Err(
+      oauth_error("invalid_token", "A matching DPoP proof is required"),
+    )
   }
   match self.accounts.claims(grant.subject, grant.request.scopes) {
     Some(claims) => Ok(Json::object(claims))

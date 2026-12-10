@@ -115,7 +115,7 @@ fn mixed_engine(now : Ref[Int64]) -> AuthorizationServer {
       count.val += 1
       "confidential-id-" + count.val.to_string()
     },
-    sign=_ => "test-only-signature",
+    sign=claims => claims.stringify(),
   )
 }
 
@@ -561,7 +561,7 @@ test "private_key_jwt verifies RS256 against registered JWKS" {
       count.val += 1
       "key-jwt-id-" + count.val.to_string()
     },
-    sign=_ => "test-only-signature",
+    sign=claims => claims.stringify(),
   )
   let request : AuthorizationRequest = {
     ..valid_request(),

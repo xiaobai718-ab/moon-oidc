@@ -123,7 +123,7 @@ test "request_uri parameters cannot be tampered with at authorize" {
     accounts=@oidc.AccountStore::new([]).unwrap(),
     clock=() => 1000L,
     random=() => "par-id",
-    sign=_ => "test-only-signature",
+    sign=claims => claims.stringify(),
   )
   let original : @oidc.AuthorizationRequest = {
     client_id: "demo-web",
@@ -221,4 +221,159 @@ test "id_token_hint verifies signature issuer and expiry" {
     BadInput(_) => expired.val = true
   }
   assert_true(expired.val)
+}
+
+///|
+fn test_es256_jwt(
+  header : Json,
+  claims : Json,
+  key : @ecdsa.PrivateKey,
+) -> String {
+  let encoded_header = @base64.encode(
+    @utf8.encode(header.stringify()),
+    padding=false,
+    url_safe=true,
+  )
+  let encoded_payload = @base64.encode(
+    @utf8.encode(claims.stringify()),
+    padding=false,
+    url_safe=true,
+  )
+  let input = encoded_header + "." + encoded_payload
+  input +
+  "." +
+  @base64.encode(key.sign(@utf8.encode(input)), padding=false, url_safe=true)
+}
+
+///|
+test "DPoP proofs verify and reject replay and target mismatch" {
+  let scalar : Array[Byte] = []
+  for i in 0..<32 {
+    scalar.push((i + 1).to_byte())
+  }
+  let key = @ecdsa.PrivateKey::new(Bytes::from_array(scalar)) catch {
+    _ => fail("cannot construct the test EC key")
+  }
+  let (x, y) = key.public().xy()
+  let header : Json = {
+    "typ": "dpop+jwt",
+    "alg": "ES256",
+    "jwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": @base64.encode(x, padding=false, url_safe=true),
+      "y": @base64.encode(y, padding=false, url_safe=true),
+    },
+  }
+  let claims : Json = {
+    "htm": "POST",
+    "htu": "https://id.example.com/token",
+    "iat": Json::number(1000.0),
+    "jti": "dpop-1",
+  }
+  let proof = test_es256_jwt(header, claims, key)
+  let replays : Map[String, Int64] = Map([])
+  let jkt = verify_dpop_proof(
+    proof,
+    "POST",
+    "https://id.example.com/token",
+    None,
+    replays,
+    1000L,
+  )
+  assert_false(jkt.is_empty())
+  let replayed = Ref(false)
+  (verify_dpop_proof(
+    proof,
+    "POST",
+    "https://id.example.com/token",
+    None,
+    replays,
+    1000L,
+  )
+  |> ignore) catch {
+    BadInput(_) => replayed.val = true
+  }
+  assert_true(replayed.val)
+  let wrong_htu : Json = {
+    "htm": "POST",
+    "htu": "https://id.example.com/other",
+    "iat": Json::number(1000.0),
+    "jti": "dpop-2",
+  }
+  let htu_rejected = Ref(false)
+  (verify_dpop_proof(
+    test_es256_jwt(header, wrong_htu, key),
+    "POST",
+    "https://id.example.com/token",
+    None,
+    replays,
+    1000L,
+  )
+  |> ignore) catch {
+    BadInput(_) => htu_rejected.val = true
+  }
+  assert_true(htu_rejected.val)
+  let no_ath : Json = {
+    "htm": "GET",
+    "htu": "https://id.example.com/userinfo",
+    "iat": Json::number(1000.0),
+    "jti": "dpop-3",
+  }
+  let ath_rejected = Ref(false)
+  (verify_dpop_proof(
+    test_es256_jwt(header, no_ath, key),
+    "GET",
+    "https://id.example.com/userinfo",
+    Some("expected-ath"),
+    replays,
+    1000L,
+  )
+  |> ignore) catch {
+    BadInput(_) => ath_rejected.val = true
+  }
+  assert_true(ath_rejected.val)
+}
+
+///|
+test "the DPoP replay cache drops proofs that can no longer be replayed" {
+  let scalar : Array[Byte] = []
+  for i in 0..<32 {
+    scalar.push((i + 1).to_byte())
+  }
+  let key = @ecdsa.PrivateKey::new(Bytes::from_array(scalar)) catch {
+    _ => fail("cannot construct the test EC key")
+  }
+  let (x, y) = key.public().xy()
+  let header : Json = {
+    "typ": "dpop+jwt",
+    "alg": "ES256",
+    "jwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": @base64.encode(x, padding=false, url_safe=true),
+      "y": @base64.encode(y, padding=false, url_safe=true),
+    },
+  }
+  let claims : Json = {
+    "htm": "POST",
+    "htu": "https://id.example.com/token",
+    "iat": Json::number(1000.0),
+    "jti": "dpop-fresh",
+  }
+  // A cache at its bound holds only proofs older than the acceptance window.
+  let replays : Map[String, Int64] = Map([])
+  for i in 0..<4096 {
+    replays["stale-\{i}"] = 1L
+  }
+  let jkt = verify_dpop_proof(
+    test_es256_jwt(header, claims, key),
+    "POST",
+    "https://id.example.com/token",
+    None,
+    replays,
+    1000L,
+  )
+  assert_false(jkt.is_empty())
+  assert_eq(replays.length(), 1)
 }

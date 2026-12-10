@@ -362,23 +362,19 @@ fn AuthorizationServer::issue_device_tokens(
   subject : String,
   auth_time : Int64,
   scopes : Array[String],
+  jkt : String?,
 ) -> Result[Json, OAuthError] {
   guard self.store.count("access") < 4096 else {
     return Err(oauth_error("temporarily_unavailable", "Too many active grants"))
   }
   let now = (self.clock)()
   let request = synthetic_authorization(client_id, scopes.copy())
-  let access_token = (self.random)()
-  let access_grant = {
+  let access_token = self.issue_access_token(
     request,
     subject,
     auth_time,
-    expires: now + 600,
-    sid: None,
-  }
-  (self.store.put)(
-    store_key("access", access_token),
-    grant_entry(access_grant, "token", access_token),
+    None,
+    jkt,
   )
   let family = (self.random)()
   let refresh_token = (self.random)()
@@ -390,6 +386,7 @@ fn AuthorizationServer::issue_device_tokens(
     scopes: scopes.copy(),
     expires: now + refresh_lifetime,
     sid: None,
+    jkt,
     used: false,
   }
   (self.store.put)(store_key("family", access_token), Json::string(family))
@@ -397,9 +394,10 @@ fn AuthorizationServer::issue_device_tokens(
     store_key("refresh", refresh_token),
     refresh_entry(refresh_token, refresh_grant),
   )
+  let token_type = if jkt is Some(_) { "DPoP" } else { "Bearer" }
   let fields : Map[String, Json] = {
     "access_token": Json::string(access_token),
-    "token_type": Json::string("Bearer"),
+    "token_type": Json::string(token_type),
     "expires_in": Json::number(600.0),
     "refresh_token": Json::string(refresh_token),
     "scope": Json::string(scopes.join(" ")),
@@ -429,6 +427,7 @@ pub fn AuthorizationServer::device_token(
   client_assertion~ : String? = None,
   client_assertion_type~ : String? = None,
   tls_client_subject~ : String? = None,
+  dpop_jkt~ : String? = None,
 ) -> Result[Json, OAuthError] {
   match
     self.provider.authenticate_client(
@@ -491,7 +490,13 @@ pub fn AuthorizationServer::device_token(
         )
       }
       self.delete_device(device_code, current.user_code)
-      self.issue_device_tokens(client_id, subject, auth_time, current.scopes)
+      self.issue_device_tokens(
+        client_id,
+        subject,
+        auth_time,
+        current.scopes,
+        dpop_jkt,
+      )
     }
     _ => Err(oauth_error("invalid_grant", "Invalid device authorization"))
   }
@@ -508,6 +513,7 @@ pub fn AuthorizationServer::client_credentials(
   client_assertion~ : String? = None,
   client_assertion_type~ : String? = None,
   tls_client_subject~ : String? = None,
+  dpop_jkt~ : String? = None,
 ) -> Result[Json, OAuthError] {
   let client = match
     self.provider.authenticate_client(
@@ -538,21 +544,17 @@ pub fn AuthorizationServer::client_credentials(
   }
   let now = (self.clock)()
   let request = synthetic_authorization(client_id, scopes.copy())
-  let access_token = (self.random)()
-  let grant = {
+  let access_token = self.issue_access_token(
     request,
-    subject: client_id,
-    auth_time: now,
-    expires: now + 600,
-    sid: None,
-  }
-  (self.store.put)(
-    store_key("access", access_token),
-    grant_entry(grant, "token", access_token),
+    client_id,
+    now,
+    None,
+    dpop_jkt,
   )
+  let token_type = if dpop_jkt is Some(_) { "DPoP" } else { "Bearer" }
   Ok({
     "access_token": Json::string(access_token),
-    "token_type": Json::string("Bearer"),
+    "token_type": Json::string(token_type),
     "expires_in": Json::number(600.0),
     "scope": Json::string(scopes.join(" ")),
   })
