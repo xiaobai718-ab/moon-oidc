@@ -152,36 +152,40 @@ GitHub Actions 在 main 推送、PR 和手动触发时，使用固定的 MoonBit
 
 | 端点 | 行为 |
 | --- | --- |
-| GET /.well-known/openid-configuration | 从实际配置与已实现能力生成：code、S256、RS256、scope 列表 |
+| GET /.well-known/openid-configuration | 从实际配置与已实现能力生成：授权类型、响应类型与模式、RS256/ES256、scope 列表、客户端认证方式、DPoP 算法 |
 | GET /jwks | RSA 公钥，不含私钥 |
-| GET /authorize | 按客户端校验回调和 scope；响应类型与 PKCE 校验；创建浏览器绑定的登录交互 |
+| GET /authorize | 按客户端校验回调与 scope；code 与三种 hybrid；`query`/`fragment`/`form_post`；支持 `request_uri`（PAR）与 `request`（JAR）；创建浏览器绑定的登录交互 |
 | POST /login | 账号适配器校验 PBKDF2 密码；明确允许/拒绝授权；检查 interaction、HttpOnly cookie 与 Origin |
-| POST /token | 授权码交换（先消费落盘再签发）与 `refresh_token` 轮换；客户端认证（public / Basic / form 密钥） |
+| POST /token | 四种授权类型：authorization_code、refresh_token、client_credentials、device_code；六种客户端认证方式；Access Token 为 RS256 JWT，可带 ES256 DPoP 绑定（`cnf.jkt`） |
 | POST /revoke | RFC 7009 撤销，需客户端认证；只能撤销自己名下的令牌，未知令牌也返回 200 |
 | POST /introspect | RFC 7662 内省，需 confidential 客户端认证，只回应自己名下的令牌 |
-| GET /end_session | RP 发起退出：校验已登记的 `post_logout_redirect_uri`，结束浏览器会话并发重定向 |
-| GET /userinfo | 使用实际 Access Token，按该用户的授权 scope 返回身份字段 |
+| POST /par | RFC 9126 推送授权请求；客户端认证后返回 90 秒一次性 `request_uri` |
+| POST /device_authorization、GET/POST /device | RFC 8628 设备流：返回 `device_code`/`user_code`，用户在验证页批准或拒绝 |
+| POST /register、GET/PUT/DELETE /register/:id | RFC 7591/7592 动态注册与管理，注册后立即可用于授权与令牌流程 |
+| GET /end_session | RP 发起退出：校验已登记的 `post_logout_redirect_uri` 与 `id_token_hint`，结束会话、向注册了 `backchannel_logout_uri` 的客户端发送注销令牌并发重定向 |
+| GET /userinfo | 需带 `openid` scope 的 Access Token（否则 `insufficient_scope` 与 403）；按授权 scope 返回身份字段；DPoP 绑定的令牌必须附匹配 proof（含 `ath`） |
 | GET /health | 阶段自述与客户端/账号数量，供本地与 CI 探测 |
 
-登录交互有效 300 秒，授权码 60 秒，Access Token 600 秒，Refresh Token 30 天且每次刷新轮换，浏览器会话 8 小时。同一浏览器登录一次后，后续授权请求复用会话：已记住同意的客户端直接发码，未记住的只显示同意页（不再要密码）。退出只结束浏览器会话，不会让已签发的 JWT 立即失效。交互/code/access/refresh 均使用 OS 256-bit 随机数，熵源失败即停止；授权码重放会撤销关联 Access Token，Refresh Token 重放会撤销整个 token family。登录最多 5 次密码尝试；请求读取有大小与超时限制，重复参数被拒绝，状态设有数量上限及过期清理。服务不记录密码或凭据。
+登录交互有效 300 秒，授权码 60 秒，Access Token 600 秒（RS256 JWT，含 `aud`/`scope`/`client_id`/`jti`，会话流带 `sid`），Refresh Token 30 天且每次刷新轮换，浏览器会话 8 小时；PAR 的 `request_uri` 90 秒一次性，device code 10 分钟。同一浏览器登录一次后，后续授权请求复用会话：已记住同意的客户端直接发码，未记住的只显示同意页（不再要密码）。退出只结束浏览器会话，不会让已签发的 JWT 立即失效。交互/code/access/refresh 均使用 OS 256-bit 随机数，熵源失败即停止；授权码重放会撤销关联 Access Token，Refresh Token 重放会撤销整个 token family。DPoP（ES256）绑定写入 `cnf.jkt`，绑定的 access/refresh 令牌必须带匹配 proof，proof 重放被拒绝。登录最多 5 次密码尝试；请求读取有大小与超时限制，重复参数被拒绝，状态设有数量上限及过期清理。服务不记录密码或凭据。
 
-单元测试覆盖 RFC 7636 附录 B 哈希向量、RFC 7914 的 PBKDF2-HMAC-SHA256 向量、配置解析与冲突、账号认证与 scope 资料映射、交互/code/access 过期、一次性消费、重试限制、scope 和 NumericDate 数字编码，以及状态快照/恢复、已消费码不复活、已用码墓标、密钥记录重生成与轮换窗口。独立 HTTP 客户端另验证 state/nonce、公钥验签、issuer/audience/exp、UserInfo、错误密码、跨浏览器/Origin、错误 verifier、客户端/回调绑定、拒绝授权、篡改 JWT、重复参数、重放，以及多账号 sub/资料、第二客户端 scope 隔离、跨客户端换码、confidential client 认证与 401 语义。scripts/smoke.py 为同一客户端验证的兼容入口。
+单元测试（111 项）覆盖 RFC 7636 附录 B 哈希向量、RFC 7914 的 PBKDF2-HMAC-SHA256 向量、配置解析与冲突、账号认证与 scope 资料映射、交互/code/access 过期、一次性消费、重试限制、scope 和 NumericDate 数字编码、ID Token claims 集与 `c_hash`/`at_hash`、hybrid 与响应模式、六种客户端认证、PAR/JAR、动态注册、device 四态、会话与 back-channel logout、DPoP、快照/恢复与换 Store 实现，以及已消费码不复活、已用码墓标、密钥记录重生成与轮换窗口；规范条款与测试的对应关系见 `docs/CONFORMANCE.md`。独立 HTTP 客户端另验证 state/nonce、公钥验签、issuer/audience/exp、UserInfo、错误密码、跨浏览器/Origin、错误 verifier、客户端/回调绑定、拒绝授权、篡改 JWT、重复参数、重放，以及多账号 sub/资料、第二客户端 scope 隔离、跨客户端换码、confidential client 认证与 401 语义。scripts/smoke.py 为同一客户端验证的兼容入口。
 
 ## 当前边界与后续工作
 
-这是可运行的本地授权服务器，已支持多客户端（public 与 confidential）、多账号、配置化资料、Refresh Token 轮换与重放撤销、撤销/内省端点、浏览器会话 SSO、RP 发起退出、文件持久化和可重启的密钥连续性，但仍不是生产产品：动态注册、前后通道全局退出尚未实现；没有多实例一致性；未通过 OIDC 一致性认证或安全审计。目前只提供 loopback HTTP 演示，不用于公网部署。
+这是可运行的本地授权服务器，已支持多客户端（public 与 confidential）、多账号、配置化资料、四种授权类型、六种客户端认证、hybrid 与三种响应模式、PAR/JAR、动态注册、DPoP、Refresh Token 轮换与重放撤销、撤销/内省端点、浏览器会话 SSO、前后通道退出、文件持久化和可重启的密钥连续性，但仍不是生产产品：JWE ID Token、mTLS 证书绑定、`prompt`/`max_age`、JARM 尚未实现；没有多实例一致性；未运行 OIDF conformance suite，也未通过一致性认证或安全审计。未覆盖项逐条列在 `docs/CONFORMANCE.md`。目前只提供 loopback HTTP 演示，不用于公网部署。
 
 ## 验收矩阵（各自的实际证据）
 
 | 范围 | 证据 | 位置 |
 | --- | --- | --- |
-| 密码与配置解析 | RFC 7914 PBKDF2 向量、配置冲突用例（59 项单元测试） | `moon test --target native --deny-warn` |
+| 密码与配置解析 | RFC 7914 PBKDF2 向量、配置冲突用例（111 项单元测试） | `moon test --target native --deny-warn` |
 | 授权码 / PKCE / RS256 / UserInfo | 独立客户端 16 项 HTTP 检查 + 独立公钥验签 | `scripts/client_demo.py` |
 | 多账号 / 多客户端 / confidential 认证 | 8 项 HTTP 检查 | 同上（`scenario_m2`） |
 | Refresh 轮换 / 重放撤销 / 撤销 | 6 项 HTTP 检查 | 同上（`scenario_m4`） |
 | 重启 / 密钥连续性 / 码不复活 | 4 项真实重启检查 | `scripts/restart_check.py` |
 | 两个真实回调应用 + 会话 + 退出 | 5 项浏览器链路检查 | `scripts/rp_flow_check.py` |
 | 第三方库互操作 | Authlib 授权/换码/验签/刷新/撤销 6 项 | `scripts/interop_authlib.py` |
+| 一致性覆盖 | 规范条款 → 测试映射与负向用例清单（含未覆盖项） | `docs/CONFORMANCE.md` |
 
 本地运行需要 Python 3.12+；`scripts/rp_flow_check.py` 需要先 `moon build --target native`，互操作脚本额外需要 `pip install authlib requests cryptography`。
 

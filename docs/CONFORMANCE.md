@@ -1,0 +1,244 @@
+# 一致性覆盖矩阵（S8）
+
+本文回答两个问题：**每个规范条款由哪条测试守住**，以及**哪些条款还没守**。它不是“已通过认证”的声明——本仓库没有第三方一致性认证，也尚未执行 OpenID Foundation 的 conformance suite（原因见 §4）。
+
+## 1. 目标 profile
+
+| 维度 | 取值 | 说明 |
+| --- | --- | --- |
+| 授权流程 | authorization code + PKCE（仅 S256） | 唯一受支持的授权类型组合 |
+| hybrid | `code id_token`、`code token`、`code id_token token` | 响应模式 fragment（默认）/ form_post / query（仅纯 code） |
+| grant | authorization_code、refresh_token、client_credentials、device_code | 无 CIBA、无 pre-authorized_code、无 token exchange |
+| 客户端认证 | none、client_secret_basic、client_secret_post、client_secret_jwt、private_key_jwt、tls_client_auth | 见 `client_auth_wbtest.mbt` |
+| 令牌 | ID Token = RS256 JWT；Access Token = RS256 JWT；Refresh Token = 不透明且每次轮换 | DPoP（ES256）可绑定 |
+| 扩展 | PAR（RFC 9126）、JAR（RFC 9101）、动态注册（RFC 7591/7592）、device（RFC 8628）、撤销/内省、RP 发起退出、back-channel logout、DPoP（RFC 9449） | JWE、JARM、RFC 8707 未实现 |
+
+**不做（本期边界）**：implicit 单独响应类型、CIBA、VCI/credential 端点、JARM、JWE ID Token、mTLS 证书绑定 `cnf`、resource indicators、`prompt`/`max_age` 语义。逐条原因见 §4。
+
+## 2. 规范条款 → 测试
+
+状态：✅ 有断言覆盖；◐ 部分覆盖（场景缺失或只有 HTTP 路径）；✗ 未覆盖。
+
+### 2.1 OAuth 2.0（RFC 6749）
+
+| 条款 | 要求 | 证据 | 状态 |
+| --- | --- | --- | --- |
+| §2.3.1 | 认证方式必须与登记的凭据一致 | `client authentication method and secret record must agree` | ✅ |
+| §2.3.1 | 同时给出两种凭据时拒绝 | `resolve_client refuses two credential kinds at once` | ✅ |
+| §2.3.1 | 认证失败不消耗授权码也不泄露 | `wrong client secret burns the code instead of leaving it usable` | ✅ |
+| §3.1.2 | 回调地址精确匹配，不做前缀/通配 | `callback matching is exact rather than prefix host or wildcard matching` | ✅ |
+| §3.1.2.1 | 未知 `client_id` 不创建交互 | `unknown clients fail before an interaction can be created` | ✅ |
+| §3.1.2.1 | 拒绝不安全或非 loopback 回调 | `client registration rejects unsafe callback addresses and scopes` | ✅ |
+| §3.1.2.2 | 错误响应回带 `state` | `response_mode is preserved for form_post and denied consent` | ✅ |
+| §4.1.2 | 授权码 60 秒后失效 | `code expires before token exchange` | ✅ |
+| §4.1.3 | 码绑定客户端、回调与 PKCE | `an authorization code cannot be redeemed by another client`（`s8_wbtest.mbt`） | ✅ |
+| §4.5 | `client_credentials` 仅 confidential，不签发 ID Token/refresh | `client_credentials issues an access token only for confidential clients` | ✅ |
+| §5.1 | 声明 `token_type` | `client_credentials can bind its token to a DPoP key`、`a DPoP-bound refresh token requires the same key` | ✅ |
+| §5.2 | 一次性 code；重放撤销关联令牌 | `authorization code replay revokes its access token` | ✅ |
+| §6 | refresh 每次轮换且保留原 scope | `refresh rotates the token and keeps the original scope` | ✅ |
+| §6 | refresh 重放撤销整个 family | `refresh token replay revokes the whole family` | ✅ |
+| §6 | 刷新不得扩大 scope 或跨客户端 | `refresh cannot widen scope or cross clients` | ✅ |
+| — | 已用码墓碑重启后不复活 | `live access tokens and replay tombstones survive a restart`、`consumed code does not survive a restart` | ✅ |
+
+### 2.2 PKCE（RFC 7636）
+
+| 条款 | 要求 | 证据 | 状态 |
+| --- | --- | --- | --- |
+| §4.2 | 只接受 `S256`，`plain` 拒绝 | `S256 challenge syntax is mandatory` | ✅ |
+| §4.3 | 缺 `code_challenge` 时拒绝 | 同上 | ✅ |
+| §4.6 | verifier 与服务端哈希不符即失败 | `incorrect verifier burns authorization code` | ✅ |
+| Appendix B | 已知向量 | `PKCE RFC 7636 appendix B vector` | ✅ |
+
+### 2.3 OpenID Connect Core
+
+| 条款 | 要求 | 证据 | 状态 |
+| --- | --- | --- | --- |
+| 3.1.2.1 | `scope` 必须含 `openid`，越权 scope 拒绝 | `OIDC scope is required and privilege escalation is refused` | ✅ |
+| 3.1.2.1 | `nonce` 进入请求模型 | `registered request retains identity scopes state and nonce` | ✅ |
+| 3.1.2.1 | `prompt`（`none`/`login`/`consent`） | — | ✗ |
+| 3.1.2.1 | `max_age` 强制重认证 | — | ✗ |
+| 3.1.2.6 | `response_mode=form_post` 自提交表单 | `response_mode is preserved for form_post and denied consent` | ✅ |
+| 3.1.2.6 | 表单渲染转义参数 | `form_post rendering escapes parameters`（`cmd/server`） | ✅ |
+| 3.1.3.6 | ID Token 必需 claims（`iss`/`sub`/`aud`/`iat`/`exp`/`auth_time`） | `the ID Token carries the claim set OIDC Core 3.1.3.6 requires`（`s8_wbtest.mbt`） | ✅ |
+| 3.1.3.6 | `nonce` 回显 | `hybrid responses carry the requested front-channel artifacts`、上条 | ✅ |
+| 3.1.3.6 | `c_hash` 绑定授权码 | `hybrid responses carry the requested front-channel artifacts` | ✅ |
+| 3.1.3.6 | 单 audience 时不发 `azp` | 上条 s8 测试 | ◐（仅单 `aud` 场景；无多 audience） |
+| 3.2.2.9 | `at_hash` 绑定前通道 access token | `hybrid responses carry the requested front-channel artifacts` | ✅ |
+| 3.1.2.1 | 不在 profile 内的 `response_type` 拒绝 | `implicit response type is outside this code flow profile` | ✅ |
+| 3.1.2.1 | hybrid 响应类型无序集合 | `hybrid response types are order independent and modes are checked` | ✅ |
+| 5.3.1 | UserInfo 只接受带 `openid` scope 的令牌 | `userinfo requires a token issued with the openid scope`（`s8_wbtest.mbt`）、`userinfo maps a scope shortfall to 403 and names the scope`（`cmd/server`） | ✅ |
+| 5.3.2 | 无效/过期令牌 → `invalid_token` | `valid token grants access until expiry` | ✅ |
+| 5.4 | 按授权 scope 过滤 claims | `userinfo releases only authorized scope claims`、`profile claims follow the granted scopes of that user` | ✅ |
+| — | UserInfo 的 `scope` 参数与 `claims` 参数 | — | ✗ |
+
+### 2.4 Discovery / 元数据
+
+| 条款 | 要求 | 证据 | 状态 |
+| --- | --- | --- | --- |
+| OIDC Discovery §3 | 只发布实际启用的 grant/response_type/scope | `metadata reports configured issuer scopes and only supported grants` | ✅ |
+| OIDC Discovery §3 | `token_endpoint_auth_methods_supported` 反映实际配置 | `metadata advertises only the client authentication methods in use` | ✅ |
+| RFC 8414 | `dpop_signing_alg_values_supported` | `metadata reports configured issuer scopes and only supported grants`（含该断言） | ✅ |
+| OIDC Discovery §3 | issuer 为 https 且无歧义 | `issuer rejects insecure and ambiguous origins`、`HTTP development requires explicit loopback opt in` | ✅ |
+
+### 2.5 撤销与内省（RFC 7009 / RFC 7662）
+
+| 条款 | 要求 | 证据 | 状态 |
+| --- | --- | --- | --- |
+| RFC 7009 §2.1 | 只撤销本客户端名下令牌，未知令牌也 200 | `revocation removes access and refresh grants for the owning client only` | ✅ |
+| RFC 7009 §2.2 | 撤销 refresh 使同族 access token 失效 | 同测试 | ✅ |
+| RFC 7662 §2.2 | 只回答本客户端名下令牌 | `introspection answers only the owning client and reports inactive tokens` | ✅ |
+| RFC 7662 §2.2 | 过期/已撤销 → `active: false` | 同测试 | ✅ |
+
+### 2.6 设备授权（RFC 8628）
+
+| 条款 | 要求 | 证据 | 状态 |
+| --- | --- | --- | --- |
+| §3.1/3.2 | `/device_authorization` 返回 `device_code`/`user_code`/`verification_uri` | `device authorization polls pending, slow_down and then issues tokens` | ✅ |
+| §3.4 | `authorization_pending` → `slow_down` → 成功 | 同测试 | ✅ |
+| §3.4 | `access_denied`、`expired_token` | `device authorization reports access_denied and expired_token` | ✅ |
+| §3.4 | device code 绑定请求它的客户端 | `device token is bound to the client that requested it` | ✅ |
+| §3.5 | 未带 `openid` 的 device 授权不签发 ID Token | `device scopes default to the client scopes and profile-only omits ID Token` | ✅ |
+
+### 2.7 PAR（RFC 9126）与 JAR（RFC 9101）
+
+| 条款 | 要求 | 证据 | 状态 |
+| --- | --- | --- | --- |
+| PAR §2.1 | `/par` 返回 `request_uri` 与 `expires_in` | `pushed authorization requests are one-time and preserve the request` | ✅ |
+| PAR §2.2 | `request_uri` 一次性 | 同测试 | ✅ |
+| PAR §2.2 | 绑定推送它的客户端，90 秒过期 | `pushed authorization is bound to its client and expires` | ✅ |
+| PAR §2.3 | 授权端点只使用存储参数 | `request_uri parameters cannot be tampered with at authorize`（`cmd/server`） | ✅ |
+| JAR §5 | `request` 验签、`iss`/`aud`/`exp`/`client_id` 校验 | `request objects verify signatures audience and client binding` | ✅ |
+| JAR §5 | HS256 共享密钥客户端 | `client_secret_jwt clients can sign request objects with HS256` | ✅ |
+| PAR + JAR | 已验证的 request object 可推送并消费 | `a verified request object can be pushed and consumed` | ✅ |
+
+### 2.8 动态注册（RFC 7591 / RFC 7592）
+
+| 条款 | 要求 | 证据 | 状态 |
+| --- | --- | --- | --- |
+| RFC 7591 §2 | 解析元数据并校验 `grant_types`/`response_types`/认证方式一致性 | `dynamic registration parses a code client and validates consistency`、`dynamic registration rejects inconsistent metadata` | ✅ |
+| RFC 7591 §2 | 只注册 refresh_token 的客户端拒绝 | `refresh_token-only registration is rejected` | ✅ |
+| RFC 7592 §2 | 注册后可读取、更新、删除 | `dynamic registry supports register use read update and delete` | ✅ |
+| RFC 7591 §3 | 响应不改变已存元数据 | `registration responses do not mutate stored metadata`（`cmd/server`） | ✅ |
+| RFC 7591 §3 | `initial access token` 保护注册入口 | — | ✗（仅 HTTP 路径，无断言） |
+
+### 2.9 会话、退出与 back-channel logout
+
+| 条款 | 要求 | 证据 | 状态 |
+| --- | --- | --- | --- |
+| OIDC Core 2 | `sid` 进入授权码/刷新签发的 ID Token | `session sid is bound into code and refresh ID tokens` | ✅ |
+| Back-Channel Logout §2.4 | logout token 含 `iss`/`aud`/`sub`/`sid`/`events` | `backchannel logout token carries the session and ends it` | ✅ |
+| Back-Channel Logout §2.6 | 注销后会话失效 | 同测试 | ✅ |
+| RP-Initiated Logout §2 | `id_token_hint` 验签、issuer、过期 | `id_token_hint verifies signature issuer and expiry`（`cmd/server`） | ✅ |
+| RP-Initiated Logout §2 | `post_logout_redirect_uri` 必须已登记 | — | ✗（仅 HTTP 路径；`scripts/rp_flow_check.py` 为唯一端到端证据） |
+| — | 会话/同意跨重启保留 | `sessions and consents survive a restart` | ✅ |
+
+### 2.10 JWT 客户端认证（RFC 7519 / RFC 7523）与 mTLS
+
+| 条款 | 要求 | 证据 | 状态 |
+| --- | --- | --- | --- |
+| RFC 7523 §2.2 | `client_secret_jwt`（HS256） | `client_secret_jwt accepts HS256 and rejects invalid assertions` | ✅ |
+| RFC 7523 §2.2 | 断言 `iss`/`sub`/`aud`/`exp`/`jti` 与重放拒绝 | 同测试 | ✅ |
+| RFC 7523 §2.2 | `private_key_jwt`（RS256 + 内联 JWKS） | `private_key_jwt verifies RS256 against registered JWKS` | ✅ |
+| RFC 8705 §2 | `tls_client_auth` 仅信任代理头时启用 | `tls_client_auth requires the trusted proxy and a matching subject` | ✅ |
+| RFC 8705 §3 | 证书绑定写入 `cnf.x5t#S256` | — | ✗ |
+
+### 2.11 DPoP（RFC 9449）
+
+| 条款 | 要求 | 证据 | 状态 |
+| --- | --- | --- | --- |
+| §4.2 | proof 结构（`typ`/`alg`/内联 `jwk`/签名） | `DPoP proofs verify and reject replay and target mismatch`（`cmd/server`） | ✅ |
+| §4.3 | `htm`/`htu` 必须匹配请求 | 同测试 | ✅ |
+| §4.3 | `iat` 窗口 | 同测试（过期拒绝） | ✅ |
+| §4.3 | `jti` 重放拒绝 | 同测试 | ✅ |
+| §4.3 | 重放缓存有界且只保留窗口内条目 | `the DPoP replay cache drops proofs that can no longer be replayed`（`cmd/server`） | ✅ |
+| §7.1 | `ath` 绑定 access token | `DPoP proofs verify and reject replay and target mismatch` | ✅ |
+| §6 | `cnf.jkt` 写入并按 `jkt` 校验 | `a DPoP-bound access token requires the same jkt`、`a DPoP-bound refresh token requires the same key`（`s7_wbtest.mbt`） | ✅ |
+| §8 | `DPoP-Nonce` / `use_dpop_nonce` | — | ✗ |
+| §4.2 | `RS256`/`PS256` proof | — | ✗（仅 ES256） |
+
+## 3. 关键负向用例清单
+
+按“攻击面 → 期望结论 → 证据”排列。每一条都在 `moon test --target native --deny-warn` 内执行，不依赖外部进程。
+
+| 负向用例 | 期望 | 证据 |
+| --- | --- | --- |
+| 未登记 `client_id` | `invalid_request`，不建交互 | `unknown clients fail before an interaction can be created` |
+| 未登记/通配/带路径回环回调 | 拒绝注册与授权 | `callback matching is exact rather than prefix host or wildcard matching` |
+| `response_type=token` 单独使用 | `unsupported_response_type` | `implicit response type is outside this code flow profile` |
+| 请求未登记 scope 或越权 scope | `invalid_scope` | `OIDC scope is required and privilege escalation is refused` |
+| 缺 `code_challenge` / 用 `plain` / 非法 challenge 语法 | `invalid_request` | `S256 challenge syntax is mandatory` |
+| verifier 不匹配 | `invalid_grant`，且码被烧掉 | `incorrect verifier burns authorization code` |
+| 授权码过期 | `invalid_grant` | `code expires before token exchange` |
+| 授权码重放 | `invalid_grant` + 撤销关联 access token | `authorization code replay revokes its access token` |
+| 其他已注册客户端换别人的码 | `invalid_grant`，码被烧掉 | `an authorization code cannot be redeemed by another client` |
+| confidential 客户端错 secret / 缺 secret | `invalid_client`，码不可再用 | `wrong client secret burns the code instead of leaving it usable` |
+| public 客户端带 secret、confidential 客户端不带 | `invalid_client` | `public clients cannot add a secret and confidential clients cannot omit one` |
+| 同时给 secret 与 JWT 断言 | `invalid_client` | `resolve_client refuses two credential kinds at once` |
+| JWT 断言错算法 / 错 `kid` / 错受众 / 过期 / 重放 | `invalid_client` | `client_secret_jwt accepts HS256 and rejects invalid assertions`、`private_key_jwt verifies RS256 against registered JWKS` |
+| TLS 认证无受信代理头或 subject 不符 | `invalid_client` | `tls_client_auth requires the trusted proxy and a matching subject` |
+| refresh 令牌重放 | `invalid_grant` + 撤销整个 family | `refresh token replay revokes the whole family` |
+| 刷新时扩大 scope | `invalid_scope` | `refresh cannot widen scope or cross clients` |
+| 跨客户端刷新 | `invalid_client` | 同上 |
+| 过期或未知 refresh 令牌 | `invalid_grant` | `refresh honours expiry and reports unknown tokens` |
+| 撤销别人的令牌 | 无效果（200，令牌仍可用） | `revocation removes access and refresh grants for the owning client only` |
+| 内省别人的令牌 | `active: false` | `introspection answers only the owning client and reports inactive tokens` |
+| device 轮询过快 / 未批准 / 拒绝 / 过期 | `slow_down` / `authorization_pending` / `access_denied` / `expired_token` | `device authorization polls pending, slow_down and then issues tokens`、`device authorization reports access_denied and expired_token` |
+| device code 被其他客户端兑换 | `invalid_grant` | `device token is bound to the client that requested it` |
+| `request_uri` 重复使用 / 换客户端 / 过期 / 篡改参数 | `invalid_request` | `pushed authorization requests are one-time and preserve the request`、`pushed authorization is bound to its client and expires`、`request_uri parameters cannot be tampered with at authorize` |
+| request object 签名错误 / `aud` 不符 / 过期 | `invalid_request` | `request objects verify signatures audience and client binding` |
+| 注册元数据自相矛盾 | 拒绝并说明字段 | `dynamic registration rejects inconsistent metadata` |
+| `id_token_hint` 签名错误 / issuer 不符 / 已过期 | 拒绝退出 | `id_token_hint verifies signature issuer and expiry` |
+| UserInfo 用无 `openid` scope 的令牌 | `insufficient_scope`，HTTP 403 并声明所需 scope | `userinfo requires a token issued with the openid scope`、`userinfo maps a scope shortfall to 403 and names the scope` |
+| DPoP proof 重放 | 拒绝 | `DPoP proofs verify and reject replay and target mismatch` |
+| DPoP `htu` 与实际端点不符 | 拒绝 | 同上 |
+| DPoP 缺 `ath` | 拒绝 | 同上 |
+| DPoP 绑定令牌缺 proof / 换密钥 | `invalid_token` | `a DPoP-bound access token requires the same jkt` |
+| DPoP 绑定的 refresh 令牌缺 proof | `invalid_grant`，且不消耗令牌 | `a DPoP-bound refresh token requires the same key` |
+| 篡改的快照文档 | 拒绝恢复而不是静默重置 | `a corrupt state document is rejected instead of silently reset` |
+
+## 4. 未覆盖项与原因
+
+| 未覆盖项 | 原因 | 后续 |
+| --- | --- | --- |
+| `prompt=none/login/consent`、`login_required`、`consent_required` | 会话与同意已有机制，但请求模型没有 `prompt` 字段；补齐需要动请求模型、校验、快照与页面 | 下一阶段优先项（认证套件的 `prompt` 用例会直接失败） |
+| `max_age` / `auth_time` 强制重认证 | 当前总是返回 `auth_time`，但从不因 `max_age` 要求重新登录 | 与 `prompt` 一起做 |
+| JWE ID Token（`id_token_encrypted_response_alg`） | MoonBit 侧没有 JWE 封装（mooncrypt 提供 AES-GCM，但缺 `enc` 算法族与 JWK 密钥管理的组合实现） | 需要先补 JWE 算法包并记录来源与许可证 |
+| mTLS `cnf.x5t#S256` | `tls_client_auth` 只做客户端认证，未把证书指纹写进令牌 | 与 JWE 同期评估（需要证书 DER 解析） |
+| DPoP `DPoP-Nonce` 与 `RS256`/`PS256` proof | 当前只实现 ES256 与无 nonce 模式 | 认证套件的 DPoP 计划需要 nonce |
+| JARM（`response_mode=jwt`） | 未实现 JWT 化授权响应 | 非本期 |
+| RFC 8707 resource indicators | AT 的 `aud` 恒为 `client_id`；UserInfo 不做 audience 限制 | 需要资源注册模型 |
+| UserInfo `scope` 参数与 `claims` 请求参数 | 只按令牌 scope 返回全部可用 claims | 需要 claims 请求模型 |
+| CIBA、VCI/credential、token exchange、implicit | 明确不在 profile 内 | 不做 |
+| 第三方一致性认证 | 没有 OIDF 认证；未运行 conformance suite | 见 §5 |
+
+## 5. 复现方式
+
+服务端全部证据由仓库内的 MoonBit 测试产生：
+
+```sh
+moon fmt --check
+moon check --target native --deny-warn
+moon test --target native --deny-warn   # 111 项，含本文引用的全部断言
+moon build --target native --deny-warn
+```
+
+HTTP 层的独立客户端证据（需要 Python 3.12+，本次开发环境未执行，由 CI 覆盖）：
+
+```sh
+python scripts/client_demo.py
+python scripts/restart_check.py
+python scripts/rp_flow_check.py
+python scripts/interop_authlib.py
+```
+
+上游 `certification/` 是“启动 OpenID Foundation conformance suite 的配置”，本身不含测试用例；要真正跑认证套件需要 Docker + Node（本仓库不引入 Node 运行时，只把它当外部验证工具）。步骤：
+
+1. `moon build --target native` 后启动 `cmd/server`，由前置代理终止 TLS（套件要求 https issuer）；
+2. 以 `certification/oidc/plan.json` 模板生成 plan，填写 issuer、client 与登录页选择器（我们的登录表单字段为 `login`/`password`，与上游模板一致）；
+3. 在 conformance suite 中执行 `oidcc-basic-certification-test-plan`；`prompt` 相关用例当前会失败，对应 §4。
+
+## 6. 维护约定
+
+- 新增行为必须同时新增一条断言，并在 §2 或 §3 表格中登记；没有登记的测试视为不受本文保护。
+- 修复 §4 中任一项时，把对应行从 §4 移到 §2，并补一条负向用例到 §3。
+- 本文只描述仓库内真实执行的断言；外部脚本与 CI 结果单独标注，不混入 ✅。

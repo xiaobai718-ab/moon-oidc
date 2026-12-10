@@ -46,7 +46,7 @@
 | 会话 | session 模型、backchannel logout、session_bound_tokens | 浏览器会话 + sid ID Token + backchannel logout（无 session_bound_tokens） | P2（S6 完成） |
 | 令牌格式 | JWT AT、JWE IDT、JWT introspection、DPoP、mTLS | JWT AT + DPoP（ES256）；JWE IDT / mTLS cnf 未完成 | P3（部分 S7） |
 | 注册 | 动态注册 + 管理端点 + 策略 | 动态注册 + 管理端点（无注册策略） | P2（S5 完成） |
-| 合规 | OpenID 认证、FAPI/DPoP 套件 | 无 | P4 |
+| 合规 | OpenID 认证、FAPI/DPoP 套件 | 一致性覆盖矩阵 + 负向用例清单（未做认证） | P4（部分 S8） |
 
 ## 4. 分阶段实施（每阶段一次提交、CI 双平台绿、更新支持矩阵）
 
@@ -109,6 +109,7 @@
 
 - 覆盖上游 `certification/` 与关键负向用例清单；
 - 形成“规范条款 → 测试”的映射表，明确未覆盖项。
+- 已完成（2026-12-09）：`docs/CONFORMANCE.md` 按 RFC 6749 / 7636 / OIDC Core / Discovery / 7009 / 7662 / 8628 / 9126 / 9101 / 7591 / 7592 / back-channel logout / 9449 / 7523 分组，给出「规范条款 → 测试名」映射（✅/◐/✗）与负向用例清单；补齐发现的真实缺口：UserInfo 现在要求令牌含 `openid` scope（缺失返回 `insufficient_scope`，HTTP 403 并在 `WWW-Authenticate` 中声明所需 scope），并新增跨客户端换码、ID Token claims 集、DPoP refresh 绑定、重放缓存上限、错误状态映射等断言（111 项测试）。未覆盖项与原因（`prompt`/`max_age`、JWE IDT、mTLS `cnf`、DPoP nonce、JARM、RFC 8707、UserInfo `scope`/`claims`、CIBA/VCI）在文档 §4 中逐条列出；未运行 OIDF conformance suite，也未取得任何认证。
 
 ## 5. 风险与约束
 

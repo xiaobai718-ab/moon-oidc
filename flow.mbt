@@ -1438,6 +1438,15 @@ pub fn AuthorizationServer::userinfo(
       oauth_error("invalid_token", "A matching DPoP proof is required"),
     )
   }
+  // OIDC Core 5.3.1: UserInfo is a protected resource of the identity layer,
+  // so only a token issued with the `openid` scope may reach it.
+  guard grant.request.scopes.contains("openid") else {
+    return Err(
+      oauth_error(
+        "insufficient_scope", "Access token is missing the openid scope",
+      ),
+    )
+  }
   match self.accounts.claims(grant.subject, grant.request.scopes) {
     Some(claims) => Ok(Json::object(claims))
     None =>

@@ -789,11 +789,14 @@ async fn main {
           match engine.userinfo(token, dpop_jkt~) {
             Ok(info) => respond(conn, 200, info)
             Err(e) => {
-              conn.send_response(401, "Unauthorized", extra_headers={
+              let (status, status_text, challenge) = userinfo_error_response(
+                e.error,
+              )
+              conn.send_response(status, status_text, extra_headers={
                 "Content-Type": "application/json",
                 "Cache-Control": "no-store",
                 "Connection": "close",
-                "WWW-Authenticate": "Bearer error=\"invalid_token\"",
+                "WWW-Authenticate": challenge,
               })
               conn.write(@utf8.encode(@json.ToJson::to_json(e).stringify()))
               conn.end_response()
@@ -1491,4 +1494,16 @@ async fn respond(
   })
   conn.write(@utf8.encode(body.stringify()))
   conn.end_response()
+}
+
+///|
+/// RFC 6750 §3.1: a token that authenticated but lacks the required scope
+/// answers 403 and names the scope; every other UserInfo failure is an
+/// invalid token and answers 401.
+fn userinfo_error_response(error : String) -> (Int32, String, String) {
+  if error == "insufficient_scope" {
+    (403, "Forbidden", "Bearer error=\"insufficient_scope\", scope=\"openid\"")
+  } else {
+    (401, "Unauthorized", "Bearer error=\"invalid_token\"")
+  }
 }

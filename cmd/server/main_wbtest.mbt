@@ -377,3 +377,15 @@ test "the DPoP replay cache drops proofs that can no longer be replayed" {
   assert_false(jkt.is_empty())
   assert_eq(replays.length(), 1)
 }
+
+///|
+test "userinfo maps a scope shortfall to 403 and names the scope" {
+  assert_eq(
+    userinfo_error_response("insufficient_scope"),
+    (403, "Forbidden", "Bearer error=\"insufficient_scope\", scope=\"openid\""),
+  )
+  assert_eq(
+    userinfo_error_response("invalid_token"),
+    (401, "Unauthorized", "Bearer error=\"invalid_token\""),
+  )
+}
