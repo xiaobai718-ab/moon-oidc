@@ -149,3 +149,24 @@ test "request_uri parameters cannot be tampered with at authorize" {
   assert_eq(request.scope, "openid profile")
   assert_eq(request.redirect_uri, "http://127.0.0.1:8080/callback")
 }
+
+///|
+test "registration responses do not mutate stored metadata" {
+  let metadata : Json = {
+    "client_id": "c",
+    "redirect_uris": [],
+    "token_endpoint_auth_method": "none",
+  }
+  let response = registration_response(
+    metadata,
+    Some("secret"),
+    Some("token"),
+    "https://id.example.com",
+    "c",
+  )
+  assert_true(response is { "client_secret": String("secret"), .. })
+  guard metadata is Object(fields) else { fail("expected metadata") }
+  assert_false(fields.contains("client_secret"))
+  assert_false(fields.contains("registration_access_token"))
+  assert_false(fields.contains("client_id_issued_at"))
+}

@@ -61,7 +61,7 @@ pub fn Provider::validate_authorization(
   self : Provider,
   request : AuthorizationRequest,
 ) -> Result[ValidatedAuthorization, OAuthError] {
-  let client = match self.clients.get(request.client_id) {
+  let client = match self.client(request.client_id) {
     Some(client) => client
     None => return Err(oauth_error("invalid_request", "Unknown client_id"))
   }

@@ -32,6 +32,7 @@ pub(all) struct Client {
 pub struct Provider {
   priv issuer : String
   priv clients : Map[String, Client]
+  priv dynamic_clients : Store
   priv trust_proxy_client_cert : Bool
   priv assertion_replays : Map[String, Int64]
 }
@@ -109,6 +110,7 @@ pub fn Provider::new(
   Ok({
     issuer,
     clients: registry,
+    dynamic_clients: memory_store(),
     trust_proxy_client_cert,
     assertion_replays: Map([]),
   })
@@ -125,7 +127,7 @@ pub fn Provider::issuer(self : Provider) -> String {
 /// them, so this document cannot advertise capabilities that are not wired yet.
 pub fn Provider::metadata(self : Provider) -> Json {
   let scopes : Array[String] = []
-  for _, client in self.clients {
+  for client in self.all_clients() {
     for scope in client.scopes {
       if !scopes.contains(scope) {
         scopes.push(scope)
@@ -138,6 +140,7 @@ pub fn Provider::metadata(self : Provider) -> Json {
     "issuer": self.issuer,
     "authorization_endpoint": self.issuer + "/authorize",
     "pushed_authorization_request_endpoint": self.issuer + "/par",
+    "registration_endpoint": self.issuer + "/register",
     "require_pushed_authorization_requests": false,
     "request_parameter_supported": true,
     "request_uri_parameter_supported": true,
@@ -185,6 +188,9 @@ pub fn Provider::client_ids(self : Provider) -> Array[String] {
   for id, _ in self.clients {
     ids.push(id)
   }
+  for key in (self.dynamic_clients.list)("client") {
+    ids.push(key.split(":").collect()[1:].join(":"))
+  }
   ids.sort()
   ids
 }
@@ -193,7 +199,14 @@ pub fn Provider::client_ids(self : Provider) -> Array[String] {
 /// Look up a registered client, which hosts use to show the requesting
 /// application on the consent page.
 pub fn Provider::client(self : Provider, client_id : String) -> Client? {
-  self.clients.get(client_id)
+  match self.clients.get(client_id) {
+    Some(client) => Some(client)
+    None =>
+      match (self.dynamic_clients.get)(store_key("client", client_id)) {
+        Some(record) => client_restore(record)
+        None => None
+      }
+  }
 }
 
 ///|
@@ -291,7 +304,7 @@ pub fn Provider::authenticate_client(
   audience~ : String = "",
   now~ : Int64 = 0,
 ) -> Result[Client, OAuthError] {
-  let client = match self.clients.get(client_id) {
+  let client = match self.client(client_id) {
     Some(client) => client
     None => return Err(oauth_error("invalid_client", "Unknown client"))
   }
@@ -390,7 +403,7 @@ fn valid_jwk(jwk : Jwk) -> Bool {
 /// The client authentication methods this configuration actually uses.
 pub fn Provider::client_auth_methods(self : Provider) -> Array[String] {
   let methods : Array[String] = []
-  for _, client in self.clients {
+  for client in self.all_clients() {
     if !methods.contains(client.auth_method) {
       methods.push(client.auth_method)
     }

@@ -688,6 +688,16 @@ async fn main {
                 device_code_page("用户代码无效或已过期"),
               )
           }
+        } else if req.meth == Post && path == "/register" {
+          handle_register(conn, provider, req, now())
+        } else if path.has_prefix("/register/") &&
+          (req.meth == Get || req.meth == Put || req.meth == Delete) {
+          let client_id = path[10:].to_owned()
+          if client_id.is_empty() {
+            respond(conn, 404, { "error": "not_found" })
+          } else {
+            handle_registration_manage(conn, provider, req, client_id, now())
+          }
         } else if req.meth == Get && path == "/userinfo" {
           let auth = req.headers.get("Authorization").unwrap_or("")
           let token = if auth.has_prefix("Bearer ") {

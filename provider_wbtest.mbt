@@ -210,6 +210,7 @@ test "metadata reports configured issuer scopes and only supported grants" {
     fields["pushed_authorization_request_endpoint"],
     "https://id.example.com/par",
   )
+  assert_eq(fields["registration_endpoint"], "https://id.example.com/register")
   assert_true(fields["request_parameter_supported"] is True)
   assert_true(fields["request_uri_parameter_supported"] is True)
   assert_eq(fields["request_object_signing_alg_values_supported"], [

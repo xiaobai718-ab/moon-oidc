@@ -41,11 +41,11 @@
 | 客户端认证 | none / secret_basic / secret_post / secret_jwt / private_key_jwt / tls_* | 6 种（`tls_client_auth` 需显式信任代理头） | P1（S1 完成） |
 | 响应类型 | code、hybrid 三种 | code + 三种 hybrid | P2（S2 完成） |
 | 响应模式 | query、fragment、form_post、JARM | query / fragment / form_post（无 JARM） | P2（S2 完成） |
-| 端点 | 13 类（含 registration、PAR、device、CIBA、credential） | 12 条路由（含 PAR、device 授权与验证页） | P1（S4 完成） |
+| 端点 | 13 类（含 registration、PAR、device、CIBA、credential） | 核心端点 + PAR、device、registration | P1（S5 完成） |
 | 模型/存储 | 全模型可替换 adapter | 引擎内 Map + 文件快照 | **P0（前置）** |
 | 会话 | session 模型、backchannel logout、session_bound_tokens | 浏览器会话 + RP 退出 | P2 |
 | 令牌格式 | JWT AT、JWE IDT、JWT introspection、DPoP、mTLS | 不透明 AT、明文 RS256 | P3 |
-| 注册 | 动态注册 + 管理端点 + 策略 | 配置文件 | P2 |
+| 注册 | 动态注册 + 管理端点 + 策略 | 动态注册 + 管理端点（无注册策略） | P2（S5 完成） |
 | 合规 | OpenID 认证、FAPI/DPoP 套件 | 无 | P4 |
 
 ## 4. 分阶段实施（每阶段一次提交、CI 双平台绿、更新支持矩阵）
@@ -88,6 +88,7 @@
 - `/register`（initial access token 可选）、`/register/:id`（registration access token）；
 - 客户端元数据校验、`redirect_uris`/`grant_types`/`response_types` 一致性；
 - 验收：注册→使用→读取→更新→删除闭环；未授权访问 401。
+- 已完成（2026-12-09）：`POST /register` 动态注册并校验 redirect_uris/grant_types/response_types；`GET/PUT/DELETE /register/:id` 用 registration access token 管理；注册客户端进入 Provider 动态注册表并可立即用于授权/令牌流程；`MOON_OIDC_INITIAL_ACCESS_TOKEN` 可选保护注册入口。动态注册表为进程内状态，暂不写入 snapshot。
 
 ### S6 会话与退出对齐
 

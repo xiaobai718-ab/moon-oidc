@@ -1,0 +1,333 @@
+///|
+/// Dynamic client registration and management (RFC 7591/7592). The runtime
+/// registry lives in the Provider; this file only handles HTTP, secrets and the
+/// registration access token.
+fn bearer_token(req : @http.RequestHeader) -> String? {
+  let auth = req.headers.get("Authorization").unwrap_or("")
+  if auth.has_prefix("Bearer ") {
+    Some(auth[7:].to_owned())
+  } else {
+    None
+  }
+}
+
+///|
+fn registration_auth_method(json : Json) -> String {
+  match json {
+    Object(fields) =>
+      match fields.get("token_endpoint_auth_method") {
+        Some(String(value)) => value
+        _ => @oidc.client_auth_none
+      }
+    _ => @oidc.client_auth_none
+  }
+}
+
+///|
+fn registration_secret_hash(secret : String) -> String {
+  let salt = match @env.rand(16) {
+    Some(bytes) => bytes
+    None => abort("OS entropy unavailable")
+  }
+  @oidc.hash_password(secret, salt, iterations=10_000)
+}
+
+///|
+async fn registration_unauthorized(
+  conn : @http.ServerConnection,
+  message : String,
+) -> Unit {
+  conn.send_response(401, "Unauthorized", extra_headers={
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Connection": "close",
+    "WWW-Authenticate": "Bearer realm=\"registration\"",
+  })
+  let error : Json = { "error": "invalid_token", "error_description": message }
+  conn.write(@utf8.encode(error.stringify()))
+  conn.end_response()
+}
+
+///|
+async fn registration_bad_metadata(
+  conn : @http.ServerConnection,
+  message : String,
+) -> Unit {
+  respond(conn, 400, {
+    "error": "invalid_client_metadata",
+    "error_description": message,
+  })
+}
+
+///|
+async fn registration_body(conn : @http.ServerConnection) -> Json {
+  let text = read_body(conn)
+  @json.parse(text)
+}
+
+///|
+fn registration_client_uri(issuer : String, client_id : String) -> String {
+  issuer + "/register/" + client_id
+}
+
+///|
+fn copy_registration_fields(metadata : Json) -> Map[String, Json] {
+  let source = match metadata {
+    Object(fields) => fields
+    _ => Map([])
+  }
+  let copy : Map[String, Json] = Map([])
+  for key, value in source {
+    copy[key] = value
+  }
+  copy
+}
+
+///|
+fn registration_metadata_with_times(
+  metadata : Json,
+  client_id : String,
+  issued_at : Int64,
+) -> Json {
+  let fields = copy_registration_fields(metadata)
+  fields["client_id"] = Json::string(client_id)
+  fields["client_id_issued_at"] = Json::number(issued_at.to_double())
+  fields["client_secret_expires_at"] = Json::number(0.0)
+  Json::object(fields)
+}
+
+///|
+fn registration_response(
+  metadata : Json,
+  client_secret : String?,
+  access_token : String?,
+  issuer : String,
+  client_id : String,
+) -> Json {
+  let fields = copy_registration_fields(metadata)
+  if client_secret is Some(secret) {
+    fields["client_secret"] = Json::string(secret)
+  }
+  if access_token is Some(token) {
+    fields["registration_access_token"] = Json::string(token)
+  }
+  fields["registration_client_uri"] = Json::string(
+    registration_client_uri(issuer, client_id),
+  )
+  Json::object(fields)
+}
+
+///|
+fn registration_initial_access_ok(req : @http.RequestHeader) -> Bool {
+  match @env.get_env_var("MOON_OIDC_INITIAL_ACCESS_TOKEN") {
+    Some(expected) if !expected.is_empty() =>
+      bearer_token(req) == Some(expected)
+    _ => true
+  }
+}
+
+///|
+async fn handle_register(
+  conn : @http.ServerConnection,
+  provider : @oidc.Provider,
+  req : @http.RequestHeader,
+  now : Int64,
+) -> Unit {
+  guard registration_initial_access_ok(req) else {
+    registration_unauthorized(conn, "Initial access token required")
+    return
+  }
+  let json = registration_body(conn) catch {
+    _ => {
+      registration_bad_metadata(conn, "Malformed registration JSON")
+      return
+    }
+  }
+  let mut client_id = random_id()
+  while provider.client(client_id) is Some(_) {
+    client_id = random_id()
+  }
+  let auth_method = registration_auth_method(json)
+  let (secret_hash, client_secret) = if auth_method == @oidc.client_auth_basic ||
+    auth_method == @oidc.client_auth_post {
+    let secret = random_id()
+    (Some(registration_secret_hash(secret)), Some(secret))
+  } else {
+    (None, None)
+  }
+  let parsed = match
+    @oidc.parse_client_registration(json, client_id, secret_hash, None) {
+    Ok(parsed) => parsed
+    Err(message) => {
+      registration_bad_metadata(conn, message)
+      return
+    }
+  }
+  let access_token = random_id()
+  let metadata = registration_metadata_with_times(
+    parsed.metadata,
+    client_id,
+    now,
+  )
+  let registration : @oidc.ClientRegistration = {
+    client: parsed.client,
+    metadata,
+  }
+  match
+    provider.register_dynamic_client(
+      registration,
+      registration_secret_hash(access_token),
+    ) {
+    Err(error) => registration_bad_metadata(conn, error.message())
+    Ok(_) =>
+      respond(
+        conn,
+        201,
+        registration_response(
+          metadata,
+          client_secret,
+          Some(access_token),
+          provider.issuer(),
+          client_id,
+        ),
+      )
+  }
+}
+
+///|
+async fn handle_registration_get(
+  conn : @http.ServerConnection,
+  provider : @oidc.Provider,
+  client_id : String,
+) -> Unit {
+  match provider.registration_metadata(client_id) {
+    Some(metadata) =>
+      respond(
+        conn,
+        200,
+        registration_response(
+          metadata,
+          None,
+          None,
+          provider.issuer(),
+          client_id,
+        ),
+      )
+    None => respond(conn, 404, { "error": "not_found" })
+  }
+}
+
+///|
+async fn handle_registration_put(
+  conn : @http.ServerConnection,
+  provider : @oidc.Provider,
+  client_id : String,
+  now : Int64,
+) -> Unit {
+  let existing = match provider.client(client_id) {
+    Some(client) => client
+    None => {
+      respond(conn, 404, { "error": "not_found" })
+      return
+    }
+  }
+  let json = registration_body(conn) catch {
+    _ => {
+      registration_bad_metadata(conn, "Malformed registration JSON")
+      return
+    }
+  }
+  let auth_method = registration_auth_method(json)
+  let (secret_hash, new_secret) = if auth_method == @oidc.client_auth_basic ||
+    auth_method == @oidc.client_auth_post {
+    match existing.secret_hash {
+      Some(hash) => (Some(hash), None)
+      None => {
+        let secret = random_id()
+        (Some(registration_secret_hash(secret)), Some(secret))
+      }
+    }
+  } else {
+    (None, None)
+  }
+  let parsed = match
+    @oidc.parse_client_registration(json, client_id, secret_hash, None) {
+    Ok(parsed) => parsed
+    Err(message) => {
+      registration_bad_metadata(conn, message)
+      return
+    }
+  }
+  let issued_at = match provider.registration_metadata(client_id) {
+    Some({ "client_id_issued_at": Number(value, ..), .. }) => value.to_int64()
+    _ => now
+  }
+  let metadata = registration_metadata_with_times(
+    parsed.metadata,
+    client_id,
+    issued_at,
+  )
+  let registration : @oidc.ClientRegistration = {
+    client: parsed.client,
+    metadata,
+  }
+  match provider.update_dynamic_client(client_id, registration) {
+    Err(error) => registration_bad_metadata(conn, error.message())
+    Ok(_) =>
+      respond(
+        conn,
+        200,
+        registration_response(
+          metadata,
+          new_secret,
+          None,
+          provider.issuer(),
+          client_id,
+        ),
+      )
+  }
+}
+
+///|
+async fn handle_registration_delete(
+  conn : @http.ServerConnection,
+  provider : @oidc.Provider,
+  client_id : String,
+) -> Unit {
+  if provider.delete_dynamic_client(client_id) {
+    conn.send_response(204, "No Content", extra_headers={
+      "Cache-Control": "no-store",
+      "Connection": "close",
+    })
+    conn.end_response()
+  } else {
+    respond(conn, 404, { "error": "not_found" })
+  }
+}
+
+///|
+async fn handle_registration_manage(
+  conn : @http.ServerConnection,
+  provider : @oidc.Provider,
+  req : @http.RequestHeader,
+  client_id : String,
+  now : Int64,
+) -> Unit {
+  let token = match bearer_token(req) {
+    Some(token) => token
+    None => {
+      registration_unauthorized(conn, "Registration access token required")
+      return
+    }
+  }
+  guard provider.verify_registration_token(client_id, token) else {
+    registration_unauthorized(conn, "Invalid registration access token")
+    return
+  }
+  match req.meth {
+    Get => handle_registration_get(conn, provider, client_id)
+    Put => handle_registration_put(conn, provider, client_id, now)
+    Delete => handle_registration_delete(conn, provider, client_id)
+    _ => respond(conn, 404, { "error": "not_found" })
+  }
+}
