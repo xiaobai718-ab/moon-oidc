@@ -127,12 +127,10 @@ fn confidential_code(engine : AuthorizationServer) -> String {
     scope: "openid profile",
   }
   let id = engine.begin(request, "browser").unwrap()
-  let (_, query) = engine
+  let response = engine
     .login(id, "browser", Some("demo-user"), consent=true)
     .unwrap()
-  // The redirect query is the public result: "code=<code>&state=<state>".
-  // Drop the state pair before reading the code value.
-  query.unwrap().split("&").collect()[0].split("=").collect()[1].to_owned()
+  response.parameter("code").unwrap()
 }
 
 ///|
@@ -568,10 +566,10 @@ test "private_key_jwt verifies RS256 against registered JWKS" {
     scope: "openid",
   }
   let id = engine.begin(request, "browser").unwrap()
-  let (_, query) = engine
+  let response = engine
     .login(id, "browser", Some("demo-user"), consent=true)
     .unwrap()
-  let code = query.unwrap().split("&").collect()[0].split("=").collect()[1].to_owned()
+  let code = response.parameter("code").unwrap()
   let assertion = rs256_assertion(
     assertion_claims(client_id, audience, 1000L, "jti-engine", 1300L),
     key,

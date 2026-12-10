@@ -169,6 +169,7 @@ async fn main {
             client_id: required(fields, "client_id"),
             redirect_uri: required(fields, "redirect_uri"),
             response_type: required(fields, "response_type"),
+            response_mode: fields.get("response_mode"),
             scope: required(fields, "scope"),
             code_challenge: required(fields, "code_challenge"),
             code_challenge_method: required(fields, "code_challenge_method"),
@@ -189,26 +190,13 @@ async fn main {
             }
             None => (browser, None)
           }
-          let redirect_uri = request.redirect_uri
-          let state = request.state
           match engine.begin_session(request, cookie_browser, session) {
             Err(e) => respond(conn, 400, @json.ToJson::to_json(e))
-            Ok(@oidc.CodeIssued(code)) => {
-              let location = redirect_uri +
-                (if redirect_uri.contains("?") { "&" } else { "?" }) +
-                "code=" +
-                code +
-                (match state {
-                  Some(value) => "&state=" + @oidc.form_encode(value)
-                  None => ""
-                })
-              conn.send_response(302, "Found", extra_headers={
-                "Location": location,
-                "Cache-Control": "no-store",
-                "Connection": "close",
-                "Referrer-Policy": "no-referrer",
-              })
-              conn.end_response()
+            Ok(@oidc.CodeIssued(response)) => {
+              // A code or front-channel token issued without a prompt must be
+              // durable before the redirect, for the same reason as /login.
+              persist_state(engine, state_path)
+              send_authorization_response(conn, response)
             }
             Ok(id_or_consent) => {
               let id = match id_or_consent {
@@ -300,9 +288,10 @@ async fn main {
           }
           match result {
             Err(e) => respond(conn, 400, @json.ToJson::to_json(e))
-            Ok((uri, query)) => {
-              // A code that was just issued must be durable before the client is
-              // redirected, or a restart could lose it after the redirect.
+            Ok(response) => {
+              // A code or front-channel token that was just issued must be
+              // durable before the client is redirected, or a restart could
+              // lose it after the redirect.
               persist_state(engine, state_path)
               // A successful password login becomes a browser session, so the
               // next authorization request from this browser skips the form.
@@ -310,20 +299,15 @@ async fn main {
                 Some(sid) => browser_part + ":" + sid
                 None => cookie_value
               }
-              let suffix = query.unwrap_or("")
-              let location = uri +
-                (if uri.contains("?") { "&" } else { "?" }) +
-                suffix
-              conn.send_response(302, "Found", extra_headers={
-                "Location": location,
-                "Cache-Control": "no-store",
-                "Connection": "close",
-                "Referrer-Policy": "no-referrer",
-                "Set-Cookie": "moon_oidc=" +
-                session_value +
-                "; HttpOnly; SameSite=Lax; Path=/; Max-Age=28800",
-              })
-              conn.end_response()
+              send_authorization_response(
+                conn,
+                response,
+                cookie=Some(
+                  "moon_oidc=" +
+                  session_value +
+                  "; HttpOnly; SameSite=Lax; Path=/; Max-Age=28800",
+                ),
+              )
             }
           }
         } else if req.meth == Get && path == "/end_session" {
@@ -638,6 +622,95 @@ async fn persist_state(
   let tmp = path + ".tmp"
   @fs.write_text(tmp, text)
   @fs.rename(tmp, path, replace=true)
+}
+
+///|
+fn html_escape(value : String) -> String {
+  let out = StringBuilder()
+  for c in value.iter() {
+    match c {
+      '&' => out.write_string("&amp;")
+      '<' => out.write_string("&lt;")
+      '>' => out.write_string("&gt;")
+      '"' => out.write_string("&quot;")
+      _ => out.write_char(c)
+    }
+  }
+  out.to_string()
+}
+
+///|
+fn encode_authorization_parameters(
+  parameters : Array[(String, String)],
+) -> String {
+  let parts : Array[String] = []
+  for (key, value) in parameters {
+    parts.push(@oidc.form_encode(key) + "=" + @oidc.form_encode(value))
+  }
+  parts.join("&")
+}
+
+///|
+/// A self-submitting form for `response_mode=form_post`. Parameters are escaped
+/// as HTML attribute values; the CSP allows only this inline submit.
+fn form_post_page(response : @oidc.AuthorizationResponse) -> String {
+  let inputs = StringBuilder()
+  for (key, value) in response.parameters {
+    inputs.write_string(
+      "<input type=\"hidden\" name=\"" +
+      html_escape(key) +
+      "\" value=\"" +
+      html_escape(value) +
+      "\">",
+    )
+  }
+  "<!doctype html><html lang='zh'><meta charset='utf-8'><title>MoonOIDC</title>" +
+  "<body onload=\"document.forms[0].submit()\"><form method=\"post\" action=\"" +
+  html_escape(response.redirect_uri) +
+  "\">" +
+  inputs.to_string() +
+  "<noscript><button type=\"submit\">Continue</button></noscript></form></body></html>"
+}
+
+///|
+/// Encode an authorization response into a redirect location. A fragment keeps
+/// the parameters out of the query string and follows any existing query.
+fn authorization_location(response : @oidc.AuthorizationResponse) -> String {
+  let encoded = encode_authorization_parameters(response.parameters)
+  if response.mode == @oidc.response_mode_fragment {
+    response.redirect_uri + "#" + encoded
+  } else {
+    response.redirect_uri +
+    (if response.redirect_uri.contains("?") { "&" } else { "?" }) +
+    encoded
+  }
+}
+
+///|
+/// Deliver one authorization response in query, fragment or form_post mode.
+async fn send_authorization_response(
+  conn : @http.ServerConnection,
+  response : @oidc.AuthorizationResponse,
+  cookie~ : String? = None,
+) -> Unit {
+  let headers : Map[@http.CaseInsensitiveString, String] = {
+    "Cache-Control": "no-store",
+    "Connection": "close",
+    "Referrer-Policy": "no-referrer",
+  }
+  if cookie is Some(value) {
+    headers["Set-Cookie"] = value
+  }
+  if response.mode == @oidc.response_mode_form_post {
+    headers["Content-Type"] = "text/html; charset=utf-8"
+    headers["Content-Security-Policy"] = "default-src 'none'; script-src 'unsafe-inline'; form-action http: https:"
+    conn.send_response(200, "OK", extra_headers=headers)
+    conn.write(@utf8.encode(form_post_page(response)))
+  } else {
+    headers["Location"] = authorization_location(response)
+    conn.send_response(302, "Found", extra_headers=headers)
+  }
+  conn.end_response()
 }
 
 ///|

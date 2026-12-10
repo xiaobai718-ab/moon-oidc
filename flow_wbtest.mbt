@@ -43,12 +43,10 @@ fn test_engine(now : Ref[Int64]) -> AuthorizationServer {
 ///|
 fn issue_code(engine : AuthorizationServer) -> String {
   let id = engine.begin(valid_request(), "browser").unwrap()
-  let (_, query) = engine
+  let response = engine
     .login(id, "browser", Some("demo-user"), consent=true)
     .unwrap()
-  // The redirect query is the public result: "code=<code>&state=<state>".
-  // Drop the state pair before reading the code value.
-  query.unwrap().split("&").collect()[0].split("=").collect()[1].to_owned()
+  response.parameter("code").unwrap()
 }
 
 ///|
@@ -162,10 +160,10 @@ test "userinfo releases only authorized scope claims" {
   let id = engine
     .begin({ ..valid_request(), scope: "openid", }, "browser")
     .unwrap()
-  let (_, query) = engine
+  let response = engine
     .login(id, "browser", Some("demo-user"), consent=true)
     .unwrap()
-  let code = query.unwrap().split("&").collect()[0].split("=").collect()[1].to_owned()
+  let code = response.parameter("code").unwrap()
   let tokens = engine
     .exchange(code, "demo-web", valid_request().redirect_uri, verifier)
     .unwrap()

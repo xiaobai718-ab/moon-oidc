@@ -10,15 +10,15 @@ test "a session with stored consent issues codes without a prompt" {
     .unwrap()
   guard first is NeedsConsent(id) else { fail("expected a consent prompt") }
   let approved = engine.approve(id, "browser", consent=true).unwrap()
-  guard approved is (uri, Some(query)) else { fail("expected a redirect") }
-  assert_eq(uri, valid_request().redirect_uri)
-  assert_true(query.has_prefix("code="))
+  assert_eq(approved.redirect_uri, valid_request().redirect_uri)
+  assert_true(approved.parameter("code") is Some(_))
   let second = engine
     .begin_session(valid_request(), "browser", Some(session.sid))
     .unwrap()
-  guard second is CodeIssued(code) else {
+  guard second is CodeIssued(response) else {
     fail("expected a code without a prompt")
   }
+  let code = response.parameter("code").unwrap()
   // The code is a real one: it can be redeemed for this user.
   let tokens = engine
     .exchange(code, "demo-web", valid_request().redirect_uri, verifier)

@@ -46,3 +46,42 @@ test "resolve_client refuses two credential kinds at once" {
   }
   assert_true(rejected.val)
 }
+
+///|
+test "form_post rendering escapes parameters" {
+  let response : @oidc.AuthorizationResponse = {
+    redirect_uri: "http://127.0.0.1:8080/cb?a=1&b=2",
+    parameters: [("code", "a&b"), ("state", "<x>")],
+    mode: @oidc.response_mode_form_post,
+  }
+  let page = form_post_page(response)
+  assert_true(page.contains("action=\"http://127.0.0.1:8080/cb?a=1&amp;b=2\""))
+  assert_true(page.contains("value=\"a&amp;b\""))
+  assert_true(page.contains("value=\"&lt;x&gt;\""))
+  assert_eq(
+    encode_authorization_parameters(response.parameters),
+    "code=a%26b&state=%3Cx%3E",
+  )
+}
+
+///|
+test "authorization locations use query or fragment and keep existing query" {
+  let query_response : @oidc.AuthorizationResponse = {
+    redirect_uri: "http://127.0.0.1:8080/cb?x=1",
+    parameters: [("code", "a&b"), ("state", "s")],
+    mode: @oidc.response_mode_query,
+  }
+  assert_eq(
+    authorization_location(query_response),
+    "http://127.0.0.1:8080/cb?x=1&code=a%26b&state=s",
+  )
+  let fragment_response : @oidc.AuthorizationResponse = {
+    redirect_uri: "http://127.0.0.1:8080/cb?x=1",
+    parameters: [("code", "c"), ("id_token", "i")],
+    mode: @oidc.response_mode_fragment,
+  }
+  assert_eq(
+    authorization_location(fragment_response),
+    "http://127.0.0.1:8080/cb?x=1#code=c&id_token=i",
+  )
+}

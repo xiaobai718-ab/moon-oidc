@@ -69,13 +69,37 @@ pub(all) struct Session {
 }
 
 ///|
+/// A completed authorization response, before the host renders it. Parameters
+/// are already in their final order and the host only chooses query, fragment or
+/// form_post encoding.
+pub(all) struct AuthorizationResponse {
+  redirect_uri : String
+  parameters : Array[(String, String)]
+  mode : String
+}
+
+///|
+/// Look up one authorization response parameter.
+pub fn AuthorizationResponse::parameter(
+  self : AuthorizationResponse,
+  name : String,
+) -> String? {
+  for (key, value) in self.parameters {
+    if key == name {
+      return Some(value)
+    }
+  }
+  None
+}
+
+///|
 /// Outcome of starting an authorization request. A valid session with a stored
-/// consent yields a code immediately; otherwise the host shows a login or a
-/// consent page bound to that interaction.
+/// consent completes immediately; otherwise the host shows a login or a consent
+/// page bound to that interaction.
 pub(all) enum AuthorizationOutcome {
   NeedsLogin(String)
   NeedsConsent(String)
-  CodeIssued(String)
+  CodeIssued(AuthorizationResponse)
 }
 
 ///|
@@ -125,7 +149,11 @@ pub fn AuthorizationServer::begin_session(
     Some(session) if self.consent_allows(session.subject, request) =>
       Ok(
         CodeIssued(
-          self.insert_code(request, session.subject, session.auth_time),
+          self.authorization_response(
+            request,
+            session.subject,
+            session.auth_time,
+          ),
         ),
       )
     Some(session) => {
@@ -177,6 +205,117 @@ fn AuthorizationServer::insert_code(
   // The store is the single source of truth for issued codes.
   (self.store.put)(store_key("codes", code), grant_entry(grant, "code", code))
   code
+}
+
+///|
+/// Whether this validated request asked for one component of its response type.
+fn ValidatedAuthorization::has_response_type(
+  self : ValidatedAuthorization,
+  value : String,
+) -> Bool {
+  self.response_type.split(" ").collect().any(part => part.to_owned() == value)
+}
+
+///|
+/// Complete an authorization request: always a code, plus the access token and
+/// ID Token a hybrid response type asks for. The caller renders `mode`.
+fn AuthorizationServer::authorization_response(
+  self : AuthorizationServer,
+  request : ValidatedAuthorization,
+  subject : String,
+  auth_time : Int64,
+) -> AuthorizationResponse {
+  let now = (self.clock)()
+  let code = self.insert_code(request, subject, auth_time)
+  let parameters : Array[(String, String)] = [("code", code)]
+  if request.state is Some(state) {
+    parameters.push(("state", state))
+  }
+  let mut access_token : String? = None
+  if request.has_response_type("token") {
+    let token = (self.random)()
+    let grant = { request, subject, auth_time, expires: now + 600, }
+    (self.store.put)(
+      store_key("access", token),
+      grant_entry(grant, "token", token),
+    )
+    access_token = Some(token)
+    parameters.push(("access_token", token))
+    parameters.push(("token_type", "Bearer"))
+    parameters.push(("expires_in", "600"))
+  }
+  if request.has_response_type("id_token") {
+    let id_token = self.id_token_for(
+      request,
+      subject,
+      auth_time,
+      Some(code),
+      access_token,
+    )
+    parameters.push(("id_token", id_token))
+  }
+  {
+    redirect_uri: request.redirect_uri,
+    parameters,
+    mode: request.response_mode,
+  }
+}
+
+///|
+/// A denied consent is still an authorization response; the host must deliver it
+/// with the request's response mode rather than as a local error page.
+fn authorization_error(
+  request : ValidatedAuthorization,
+  error : String,
+) -> AuthorizationResponse {
+  let parameters : Array[(String, String)] = [("error", error)]
+  if request.state is Some(state) {
+    parameters.push(("state", state))
+  }
+  {
+    redirect_uri: request.redirect_uri,
+    parameters,
+    mode: request.response_mode,
+  }
+}
+
+///|
+/// Sign an ID Token for the authorization endpoint. `c_hash` and `at_hash` bind
+/// the front-channel code and access token to this ID Token (OIDC Core §3.3.2.11).
+fn AuthorizationServer::id_token_for(
+  self : AuthorizationServer,
+  request : ValidatedAuthorization,
+  subject : String,
+  auth_time : Int64,
+  code : String?,
+  access_token : String?,
+) -> String {
+  let now = (self.clock)()
+  let claims : Map[String, Json] = {
+    "iss": Json::string(self.provider.issuer),
+    "sub": Json::string(subject),
+    "aud": Json::string(request.client_id),
+    "iat": Json::number(now.to_double()),
+    "exp": Json::number((now + 600).to_double()),
+    "auth_time": Json::number(auth_time.to_double()),
+  }
+  if request.nonce is Some(nonce) {
+    claims["nonce"] = Json::string(nonce)
+  }
+  if code is Some(code) {
+    claims["c_hash"] = Json::string(hash_half(code))
+  }
+  if access_token is Some(token) {
+    claims["at_hash"] = Json::string(hash_half(token))
+  }
+  (self.sign)(Json::object(claims))
+}
+
+///|
+/// OIDC hash claim: SHA-256, left half, base64url without padding.
+fn hash_half(value : String) -> String {
+  let digest = @sha2.hash(@utf8.encode(value), kind=Sha256)
+  @base64.encode(digest[:digest.length() / 2], padding=false, url_safe=true)
 }
 
 ///|
@@ -235,7 +374,7 @@ pub fn AuthorizationServer::login(
   browser : String,
   subject : String?,
   consent~ : Bool,
-) -> Result[(String, String?), OAuthError] {
+) -> Result[AuthorizationResponse, OAuthError] {
   let interaction = match self.pending.get(id) {
     Some(i) if i.expires > (self.clock)() && i.browser == browser => i
     _ =>
@@ -253,16 +392,11 @@ pub fn AuthorizationServer::login(
   self.pending.remove(id)
   let request = interaction.request
   guard consent else {
-    return Ok(
-      (
-        request.redirect_uri,
-        Some("error=access_denied" + state_query(request.state)),
-      ),
-    )
+    return Ok(authorization_error(request, "access_denied"))
   }
-  let code = self.insert_code(request, subject, (self.clock)())
+  let response = self.authorization_response(request, subject, (self.clock)())
   self.remember_consent(subject, request)
-  Ok((request.redirect_uri, Some("code=" + code + state_query(request.state))))
+  Ok(response)
 }
 
 ///|
@@ -335,7 +469,7 @@ pub fn AuthorizationServer::approve(
   id : String,
   browser : String,
   consent~ : Bool,
-) -> Result[(String, String?), OAuthError] {
+) -> Result[AuthorizationResponse, OAuthError] {
   let interaction = match self.pending.get(id) {
     Some(i) if i.expires > (self.clock)() && i.browser == browser => i
     _ =>
@@ -346,12 +480,7 @@ pub fn AuthorizationServer::approve(
   self.pending.remove(id)
   let request = interaction.request
   guard consent else {
-    return Ok(
-      (
-        request.redirect_uri,
-        Some("error=access_denied" + state_query(request.state)),
-      ),
-    )
+    return Ok(authorization_error(request, "access_denied"))
   }
   let session = match interaction.session {
     Some(sid) => self.session(sid)
@@ -360,9 +489,13 @@ pub fn AuthorizationServer::approve(
   guard session is Some(session) else {
     return Err(oauth_error("login_required", "The browser session has ended"))
   }
-  let code = self.insert_code(request, session.subject, session.auth_time)
+  let response = self.authorization_response(
+    request,
+    session.subject,
+    session.auth_time,
+  )
   self.remember_consent(session.subject, request)
-  Ok((request.redirect_uri, Some("code=" + code + state_query(request.state))))
+  Ok(response)
 }
 
 ///|
@@ -429,6 +562,8 @@ fn grant_restore(json : Json) -> CodeGrant? {
     request: {
       client_id,
       redirect_uri,
+      response_type: "code",
+      response_mode: response_mode_query,
       scopes,
       code_challenge,
       state: None,
@@ -724,6 +859,8 @@ fn CodeTicket::grant(self : CodeTicket) -> CodeGrant {
     request: {
       client_id: self.client_id,
       redirect_uri: self.redirect_uri,
+      response_type: "code",
+      response_mode: response_mode_query,
       scopes: self.scopes.copy(),
       code_challenge: self.code_challenge,
       state: None,
@@ -1000,6 +1137,8 @@ pub fn AuthorizationServer::refresh(
     request: {
       client_id,
       redirect_uri: "",
+      response_type: "code",
+      response_mode: response_mode_query,
       scopes: scopes.copy(),
       code_challenge: "",
       state: None,
@@ -1243,14 +1382,6 @@ fn valid_verifier(s : String) -> Bool {
     c == '_' ||
     c == '~'
   })
-}
-
-///|
-fn state_query(state : String?) -> String {
-  match state {
-    Some(s) => "&state=" + form_encode(s)
-    None => ""
-  }
 }
 
 ///|

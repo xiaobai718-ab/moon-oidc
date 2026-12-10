@@ -140,7 +140,10 @@ pub fn Provider::metadata(self : Provider) -> Json {
     "token_endpoint": self.issuer + "/token",
     "userinfo_endpoint": self.issuer + "/userinfo",
     "jwks_uri": self.issuer + "/jwks",
-    "response_types_supported": ["code"],
+    "response_types_supported": [
+      "code", "code id_token", "code token", "code id_token token",
+    ],
+    "response_modes_supported": ["query", "fragment", "form_post"],
     "grant_types_supported": ["authorization_code", "refresh_token"],
     "subject_types_supported": ["public"],
     "id_token_signing_alg_values_supported": ["RS256"],

@@ -5,6 +5,7 @@ pub(all) struct AuthorizationRequest {
   client_id : String
   redirect_uri : String
   response_type : String
+  response_mode : String?
   scope : String
   code_challenge : String
   code_challenge_method : String
@@ -18,10 +19,31 @@ pub(all) struct AuthorizationRequest {
 pub(all) struct ValidatedAuthorization {
   client_id : String
   redirect_uri : String
+  response_type : String
+  response_mode : String
   scopes : Array[String]
   code_challenge : String
   state : String?
   nonce : String?
+}
+
+///|
+/// Response modes this profile understands. `query` is only legal when no
+/// token or ID Token travels in the authorization response.
+pub let response_mode_query : String = "query"
+
+///|
+pub let response_mode_fragment : String = "fragment"
+
+///|
+pub let response_mode_form_post : String = "form_post"
+
+///|
+/// The response-type set after validation. Only combinations that include
+/// `code` are in this profile; `id_token` and `token` select hybrid responses.
+priv struct ResponseTypeSpec {
+  id_token : Bool
+  token : Bool
 }
 
 ///|
@@ -46,9 +68,31 @@ pub fn Provider::validate_authorization(
   guard client.redirect_uris.contains(request.redirect_uri) else {
     return Err(oauth_error("invalid_request", "Unregistered redirect_uri"))
   }
-  guard request.response_type == "code" else {
+  let response_type = match parse_response_type(request.response_type) {
+    Some(response_type) => response_type
+    None =>
+      return Err(
+        oauth_error(
+          "unsupported_response_type", "Only code and code hybrid response types are in this profile",
+        ),
+      )
+  }
+  let response_mode = match
+    resolve_response_mode(request.response_mode, response_type) {
+    Some(response_mode) => response_mode
+    None =>
+      return Err(
+        oauth_error(
+          "invalid_request", "response_mode is not valid for this response_type",
+        ),
+      )
+  }
+  guard (!response_type.id_token && !response_type.token) ||
+    (request.nonce is Some(nonce) && !nonce.is_empty()) else {
     return Err(
-      oauth_error("unsupported_response_type", "Only code is in this profile"),
+      oauth_error(
+        "invalid_request", "OpenID Connect nonce is required for hybrid responses",
+      ),
     )
   }
   let scopes = request.scope.split(" ").map(s => s.to_owned()).collect()
@@ -76,11 +120,72 @@ pub fn Provider::validate_authorization(
   Ok({
     client_id: request.client_id,
     redirect_uri: request.redirect_uri,
+    response_type: response_type.value(),
+    response_mode,
     scopes,
     code_challenge: request.code_challenge,
     state: request.state,
     nonce: request.nonce,
   })
+}
+
+///|
+/// Parse an OIDC response_type as an order-independent set. `code` is required
+/// by this profile; duplicate or unknown values are a request error.
+fn parse_response_type(value : String) -> ResponseTypeSpec? {
+  let mut code = false
+  let mut id_token = false
+  let mut token = false
+  for part in value.split(" ") {
+    match part.to_owned() {
+      "code" => if code { return None } else { code = true }
+      "id_token" => if id_token { return None } else { id_token = true }
+      "token" => if token { return None } else { token = true }
+      _ => return None
+    }
+  }
+  guard code else { return None }
+  Some({ id_token, token, })
+}
+
+///|
+fn ResponseTypeSpec::value(self : ResponseTypeSpec) -> String {
+  let parts : Array[String] = ["code"]
+  if self.id_token {
+    parts.push("id_token")
+  }
+  if self.token {
+    parts.push("token")
+  }
+  parts.join(" ")
+}
+
+///|
+/// Resolve the effective response mode. A hybrid response defaults to fragment;
+/// query is refused when an access token or ID Token would land in the URL.
+fn resolve_response_mode(
+  requested : String?,
+  response_type : ResponseTypeSpec,
+) -> String? {
+  let mode = match requested {
+    Some(mode) => mode
+    None =>
+      if response_type.id_token || response_type.token {
+        response_mode_fragment
+      } else {
+        response_mode_query
+      }
+  }
+  guard mode == response_mode_query ||
+    mode == response_mode_fragment ||
+    mode == response_mode_form_post else {
+    return None
+  }
+  guard mode != response_mode_query ||
+    (!response_type.id_token && !response_type.token) else {
+    return None
+  }
+  Some(mode)
 }
 
 ///|

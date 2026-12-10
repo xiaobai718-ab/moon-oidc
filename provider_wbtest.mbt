@@ -24,6 +24,7 @@ fn valid_request() -> AuthorizationRequest {
     client_id: "demo-web",
     redirect_uri: "http://127.0.0.1:8080/callback",
     response_type: "code",
+    response_mode: None,
     scope: "openid profile",
     code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
     code_challenge_method: "S256",
@@ -206,6 +207,12 @@ test "metadata reports configured issuer scopes and only supported grants" {
   )
   assert_eq(fields["jwks_uri"], "https://id.example.com/jwks")
   assert_eq(fields["code_challenge_methods_supported"], ["S256"])
+  assert_eq(fields["response_types_supported"], [
+    "code", "code id_token", "code token", "code id_token token",
+  ])
+  assert_eq(fields["response_modes_supported"], [
+    "query", "fragment", "form_post",
+  ])
   assert_eq(fields["scopes_supported"], ["email", "openid", "profile"])
   // Refresh, revocation and introspection are implemented, so they appear;
   // nothing else is advertised yet.
@@ -229,4 +236,77 @@ test "client registry exposes registered clients only" {
   assert_eq(config.client_ids(), ["demo-web"])
   assert_true(config.client("demo-web") is Some({ client_id: "demo-web", .. }))
   assert_true(config.client("other") is None)
+}
+
+///|
+test "hybrid response types are order independent and modes are checked" {
+  let code = provider()
+    .validate_authorization({ ..valid_request(), response_type: "code", })
+    .unwrap()
+  assert_eq(code.response_type, "code")
+  assert_eq(code.response_mode, response_mode_query)
+  let canonical = provider()
+    .validate_authorization({
+      ..valid_request(),
+      response_type: "id_token code",
+    })
+    .unwrap()
+  assert_eq(canonical.response_type, "code id_token")
+  assert_eq(canonical.response_mode, response_mode_fragment)
+  for
+    response_type in [
+      "code token", "code id_token token", "token code id_token",
+    ] {
+    let validated = provider()
+      .validate_authorization({ ..valid_request(), response_type, })
+      .unwrap()
+    assert_eq(validated.response_mode, response_mode_fragment)
+  }
+  let post = provider()
+    .validate_authorization({
+      ..valid_request(),
+      response_type: "code token",
+      response_mode: Some(response_mode_form_post),
+    })
+    .unwrap()
+  assert_eq(post.response_mode, response_mode_form_post)
+  // Query would put a front-channel token in the URL.
+  for response_type in ["code id_token", "code token", "code id_token token"] {
+    assert_true(
+      provider().validate_authorization({
+        ..valid_request(),
+        response_type,
+        response_mode: Some(response_mode_query),
+      })
+      is Err({ error: "invalid_request", .. }),
+    )
+  }
+  assert_true(
+    provider().validate_authorization({
+      ..valid_request(),
+      response_mode: Some("bogus"),
+    })
+    is Err({ error: "invalid_request", .. }),
+  )
+  // Only response types that include code are in this profile.
+  for
+    response_type in [
+      "token", "id_token", "none", "code foo", "code id_token id_token",
+    ] {
+    assert_true(
+      provider().validate_authorization({ ..valid_request(), response_type, })
+      is Err({ error: "unsupported_response_type", .. }),
+    )
+  }
+  // Hybrid responses need a nonce.
+  for response_type in ["code id_token", "code token", "code id_token token"] {
+    assert_true(
+      provider().validate_authorization({
+        ..valid_request(),
+        response_type,
+        nonce: None,
+      })
+      is Err({ error: "invalid_request", .. }),
+    )
+  }
 }

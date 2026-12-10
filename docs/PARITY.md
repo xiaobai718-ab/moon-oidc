@@ -39,8 +39,8 @@
 | --- | --- | --- | --- |
 | grant | 6 种 | 2 种（code、refresh） | P1 |
 | 客户端认证 | none / secret_basic / secret_post / secret_jwt / private_key_jwt / tls_* | 6 种（`tls_client_auth` 需显式信任代理头） | P1（S1 完成） |
-| 响应类型 | code、hybrid 三种 | 仅 code | P2 |
-| 响应模式 | query、fragment、form_post、JARM | query | P2 |
+| 响应类型 | code、hybrid 三种 | code + 三种 hybrid | P2（S2 完成） |
+| 响应模式 | query、fragment、form_post、JARM | query / fragment / form_post（无 JARM） | P2（S2 完成） |
 | 端点 | 13 类（含 registration、PAR、device、CIBA、credential） | 9 条路由 | P1 |
 | 模型/存储 | 全模型可替换 adapter | 引擎内 Map + 文件快照 | **P0（前置）** |
 | 会话 | session 模型、backchannel logout、session_bound_tokens | 浏览器会话 + RP 退出 | P2 |
@@ -67,6 +67,7 @@
 
 - `code id_token`、`code token`、`code id_token token`；`fragment`、`form_post`；
 - 验收：混合流下 token 只在 fragment/form_post 返回；`response_mode` 与 `response_type` 不匹配时 `invalid_request`。
+- 已完成（2026-12-09）：响应类型按无序集合校验并规范化；hybrid 默认 `fragment`，`query` 被拒绝；授权端点签发 front-channel access token 和 `c_hash`/`at_hash` 绑定的 ID Token；`form_post` 使用自提交表单；consent 拒绝也按请求的响应模式返回。
 
 ### S3 新 grant：client_credentials 与 device_code
 

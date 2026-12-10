@@ -56,6 +56,12 @@ pub fn pkce_challenge(String) -> String
 
 pub let refresh_lifetime : Int64
 
+pub let response_mode_form_post : String
+
+pub let response_mode_fragment : String
+
+pub let response_mode_query : String
+
 pub fn retire_active(Array[KeyRecord], Int64) -> Array[KeyRecord]
 
 pub let session_lifetime : Int64
@@ -99,7 +105,7 @@ pub fn AppConfig::provider(Self) -> Provider
 pub(all) enum AuthorizationOutcome {
   NeedsLogin(String)
   NeedsConsent(String)
-  CodeIssued(String)
+  CodeIssued(AuthorizationResponse)
 }
 
 #derive(Eq, @debug.Debug, @json.FromJson)
@@ -107,12 +113,20 @@ pub(all) struct AuthorizationRequest {
   client_id : String
   redirect_uri : String
   response_type : String
+  response_mode : String?
   scope : String
   code_challenge : String
   code_challenge_method : String
   state : String?
   nonce : String?
 }
+
+pub(all) struct AuthorizationResponse {
+  redirect_uri : String
+  parameters : Array[(String, String)]
+  mode : String
+}
+pub fn AuthorizationResponse::parameter(Self, String) -> String?
 
 pub struct AuthorizationServer {
   provider : Provider
@@ -123,14 +137,14 @@ pub struct AuthorizationServer {
   pending : Map[String, Interaction]
   store : Store
 }
-pub fn AuthorizationServer::approve(Self, String, String, consent~ : Bool) -> Result[(String, String?), OAuthError]
+pub fn AuthorizationServer::approve(Self, String, String, consent~ : Bool) -> Result[AuthorizationResponse, OAuthError]
 pub fn AuthorizationServer::begin(Self, AuthorizationRequest, String) -> Result[String, OAuthError]
 pub fn AuthorizationServer::begin_session(Self, AuthorizationRequest, String, String?) -> Result[AuthorizationOutcome, OAuthError]
 pub fn AuthorizationServer::close_session(Self, String) -> Unit
 pub fn AuthorizationServer::consume(Self, String) -> CodeTicket?
 pub fn AuthorizationServer::exchange(Self, String, String, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::introspect(Self, String, String) -> @json.Json
-pub fn AuthorizationServer::login(Self, String, String, String?, consent~ : Bool) -> Result[(String, String?), OAuthError]
+pub fn AuthorizationServer::login(Self, String, String, String?, consent~ : Bool) -> Result[AuthorizationResponse, OAuthError]
 pub fn AuthorizationServer::new(Provider, accounts~ : AccountStore, clock~ : () -> Int64, random~ : () -> String, sign~ : (@json.Json) -> String, store? : Store) -> Self
 pub fn AuthorizationServer::open_session(Self, String) -> Session
 pub fn AuthorizationServer::redeem(Self, CodeTicket, String, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?) -> Result[@json.Json, OAuthError]
@@ -236,6 +250,8 @@ pub fn Store::has(Self, String) -> Bool
 pub(all) struct ValidatedAuthorization {
   client_id : String
   redirect_uri : String
+  response_type : String
+  response_mode : String
   scopes : Array[String]
   code_challenge : String
   state : String?
