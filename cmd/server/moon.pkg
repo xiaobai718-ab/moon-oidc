@@ -8,6 +8,7 @@ import {
   "moonbitlang/core/env",
   "moonbitlang/core/json",
   "moonbitlang/core/encoding/base64",
+  "moonbitstack/mooncrypt/rsa",
 }
 
 pkgtype(kind: "executable")

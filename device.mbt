@@ -369,7 +369,13 @@ fn AuthorizationServer::issue_device_tokens(
   let now = (self.clock)()
   let request = synthetic_authorization(client_id, scopes.copy())
   let access_token = (self.random)()
-  let access_grant = { request, subject, auth_time, expires: now + 600, }
+  let access_grant = {
+    request,
+    subject,
+    auth_time,
+    expires: now + 600,
+    sid: None,
+  }
   (self.store.put)(
     store_key("access", access_token),
     grant_entry(access_grant, "token", access_token),
@@ -383,6 +389,7 @@ fn AuthorizationServer::issue_device_tokens(
     auth_time,
     scopes: scopes.copy(),
     expires: now + refresh_lifetime,
+    sid: None,
     used: false,
   }
   (self.store.put)(store_key("family", access_token), Json::string(family))
@@ -537,6 +544,7 @@ pub fn AuthorizationServer::client_credentials(
     subject: client_id,
     auth_time: now,
     expires: now + 600,
+    sid: None,
   }
   (self.store.put)(
     store_key("access", access_token),

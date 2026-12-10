@@ -58,6 +58,7 @@ python scripts/client_demo.py --report docs/mvp-example.json
 - `/token` 还支持 `client_credentials`（仅 confidential，`sub=client_id`，不签发 ID Token/refresh token）和 RFC 8628 `device_code`。设备流先 POST `/device_authorization`，用户在 `/device` 输入代码并批准/拒绝；轮询返回 `authorization_pending`、`slow_down`、`access_denied` 或 `expired_token`。设备授权是 10 分钟短期状态，不写入状态快照。
 - `POST /par` 支持 RFC 9126 pushed authorization request，返回 90 秒一次性 `request_uri`；`/authorize?request_uri=` 忽略其他查询参数并使用推送时保存的请求。JAR `request` 对象使用客户端 HS256 或 RS256 密钥验签，校验 `iss`/`aud`/`exp` 与 `client_id`。
 - `POST /register` 支持 RFC 7591 动态注册，`GET/PUT/DELETE /register/:id` 用 registration access token 管理；注册时校验 redirect_uris、grant_types、response_types 和认证方式的一致性。设置 `MOON_OIDC_INITIAL_ACCESS_TOKEN` 后，注册入口要求相同的 Bearer token。动态注册表是进程内状态，服务重启后不保留。
+- 浏览器会话的 `sid` 会写入授权码/刷新流程签发的 ID Token；`/end_session` 支持 `id_token_hint` 验签、issuer/expiry/client 绑定校验，并向配置了 `backchannel_logout_uri` 的客户端发送带 `sid`/`sub`/`events` 的 back-channel logout token，随后关闭会话。
 演示文件内置两个账号：`alice` / `demo-password`（sub `demo-user`）与 `bob` / `bob-password`（sub `demo-user-bob`）；机密客户端 `demo-confidential` 的密钥为 `demo-secret`。它们只是本地演示凭据，明文只写在本文档里，仓库只保存 PBKDF2 记录。
 
 生成新密码记录或校验配置（密码从环境变量读入，不进入 shell 历史或进程参数）：

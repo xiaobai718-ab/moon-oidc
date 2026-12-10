@@ -14,6 +14,7 @@ fn confidential_client() -> Client {
     jwt_secret: None,
     jwks: [],
     tls_client_subject: None,
+    backchannel_logout_uri: None,
     post_logout_redirect_uris: [],
   }
 }
@@ -226,6 +227,7 @@ fn client_secret_jwt_client() -> Client {
     jwt_secret: Some("shared-jwt-key"),
     jwks: [],
     tls_client_subject: None,
+    backchannel_logout_uri: None,
     post_logout_redirect_uris: [],
   }
 }
@@ -241,6 +243,7 @@ fn private_key_jwt_client(jwk : Jwk) -> Client {
     jwt_secret: None,
     jwks: [jwk],
     tls_client_subject: None,
+    backchannel_logout_uri: None,
     post_logout_redirect_uris: [],
   }
 }
@@ -256,6 +259,7 @@ fn tls_client_auth_client() -> Client {
     jwt_secret: None,
     jwks: [],
     tls_client_subject: Some("CN=mtls-app"),
+    backchannel_logout_uri: None,
     post_logout_redirect_uris: [],
   }
 }

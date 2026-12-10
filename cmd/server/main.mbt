@@ -333,6 +333,7 @@ async fn main {
               browser_part,
               subject,
               consent=decision,
+              session_id=opened_session,
             )
           }
           match result {
@@ -378,7 +379,27 @@ async fn main {
             }
             None => None
           }
-          let client_id = params.get("client_id")
+          let hint = match params.get("id_token_hint") {
+            Some(token) =>
+              Some(
+                verify_id_token_hint(token, signing_key.public(), issuer, now()),
+              )
+            None => None
+          }
+          let hint_client = match hint {
+            Some(payload) => id_token_audience(payload)
+            None => None
+          }
+          let query_client = params.get("client_id")
+          if query_client is Some(query) &&
+            hint_client is Some(hint) &&
+            query != hint {
+            raise BadInput("id_token_hint client mismatch")
+          }
+          let client_id = match query_client {
+            Some(client_id) => Some(client_id)
+            None => hint_client
+          }
           let target = params.get("post_logout_redirect_uri")
           let allowed = match (client_id, target) {
             (Some(cid), Some(uri)) =>
@@ -392,8 +413,33 @@ async fn main {
           guard allowed else {
             raise BadInput("Unregistered post_logout_redirect_uri")
           }
+          let hint_sid = match hint {
+            Some(payload) => id_token_string_claim(payload, "sid")
+            None => None
+          }
+          let session_ids : Array[String] = []
           if sid is Some(sid) {
-            engine.close_session(sid)
+            session_ids.push(sid)
+          }
+          if hint_sid is Some(hint_sid) && !session_ids.contains(hint_sid) {
+            session_ids.push(hint_sid)
+          }
+          if !session_ids.is_empty() {
+            for session_id in session_ids {
+              // Invalidate first: a slow RP must not keep the session alive.
+              let subject = match engine.session(session_id) {
+                Some(session) => Some(session.subject)
+                None => None
+              }
+              engine.close_session(session_id)
+              match subject {
+                Some(subject) =>
+                  send_backchannel_logouts(
+                    provider, engine, session_id, subject,
+                  )
+                None => ()
+              }
+            }
             persist_state(engine, state_path)
           }
           let clear = "moon_oidc=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"

@@ -24,6 +24,7 @@ pub(all) struct Client {
   jwt_secret : String?
   jwks : Array[Jwk]
   tls_client_subject : String?
+  backchannel_logout_uri : String?
   post_logout_redirect_uris : Array[String]
 }
 
@@ -92,7 +93,11 @@ pub fn Provider::new(
     guard client.auth_method != client_auth_tls || trust_proxy_client_cert else {
       return Err(InvalidClient(client.client_id))
     }
-    guard client.post_logout_redirect_uris.all(uri => valid_redirect_uri(uri)) else {
+    guard client.post_logout_redirect_uris.all(uri => valid_redirect_uri(uri)) &&
+      (match client.backchannel_logout_uri {
+        Some(uri) => valid_redirect_uri(uri)
+        None => true
+      }) else {
       return Err(InvalidClient(client.client_id))
     }
     registry[client.client_id] = {
@@ -104,6 +109,7 @@ pub fn Provider::new(
       jwt_secret: client.jwt_secret,
       jwks: client.jwks.copy(),
       tls_client_subject: client.tls_client_subject,
+      backchannel_logout_uri: client.backchannel_logout_uri,
       post_logout_redirect_uris: client.post_logout_redirect_uris.copy(),
     }
   }

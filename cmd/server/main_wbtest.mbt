@@ -114,6 +114,7 @@ test "request_uri parameters cannot be tampered with at authorize" {
     jwt_secret: None,
     jwks: [],
     tls_client_subject: None,
+    backchannel_logout_uri: None,
     post_logout_redirect_uris: [],
   }
   let provider = @oidc.Provider::new("https://id.example.com", [client]).unwrap()
@@ -169,4 +170,55 @@ test "registration responses do not mutate stored metadata" {
   assert_false(fields.contains("client_secret"))
   assert_false(fields.contains("registration_access_token"))
   assert_false(fields.contains("client_id_issued_at"))
+}
+
+///|
+fn server_test_jwt(claims : Json, key : @rsa.PrivateKey) -> String {
+  let header : Json = { "alg": "RS256", "typ": "JWT" }
+  let encoded_header = @base64.encode(
+    @utf8.encode(header.stringify()),
+    padding=false,
+    url_safe=true,
+  )
+  let encoded_payload = @base64.encode(
+    @utf8.encode(claims.stringify()),
+    padding=false,
+    url_safe=true,
+  )
+  let input = encoded_header + "." + encoded_payload
+  input +
+  "." +
+  @base64.encode(key.sign(@utf8.encode(input)), padding=false, url_safe=true)
+}
+
+///|
+test "id_token_hint verifies signature issuer and expiry" {
+  let record = @oidc.generate_key("hint-test", 1000L) catch {
+    _ => fail("key generation failed")
+  }
+  let key = record.private_key() catch { _ => fail("key restore failed") }
+  let issuer = "https://id.example.com"
+  let claims : Json = {
+    "iss": issuer,
+    "aud": "demo-web",
+    "sub": "demo-user",
+    "sid": "sid-1",
+    "iat": Json::number(1000.0),
+    "exp": Json::number(2000.0),
+  }
+  let token = server_test_jwt(claims, key)
+  let payload = verify_id_token_hint(token, key.public(), issuer, 1000L)
+  assert_eq(id_token_audience(payload), Some("demo-web"))
+  assert_eq(id_token_string_claim(payload, "sid"), Some("sid-1"))
+  let rejected = Ref(false)
+  (verify_id_token_hint(token, key.public(), "https://other.example.com", 1000L)
+  |> ignore) catch {
+    BadInput(_) => rejected.val = true
+  }
+  assert_true(rejected.val)
+  let expired = Ref(false)
+  (verify_id_token_hint(token, key.public(), issuer, 2001L) |> ignore) catch {
+    BadInput(_) => expired.val = true
+  }
+  assert_true(expired.val)
 }

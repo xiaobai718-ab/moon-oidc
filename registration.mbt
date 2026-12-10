@@ -55,6 +55,9 @@ fn client_entry(client : Client) -> Json {
   if client.tls_client_subject is Some(subject) {
     fields["tls_client_subject"] = Json::string(subject)
   }
+  if client.backchannel_logout_uri is Some(uri) {
+    fields["backchannel_logout_uri"] = Json::string(uri)
+  }
   Json::object(fields)
 }
 
@@ -120,6 +123,9 @@ fn client_restore(json : Json) -> Client? {
     jwt_secret: optional_string_field(json, "jwt_secret"),
     jwks,
     tls_client_subject: optional_string_field(json, "tls_client_subject"),
+    backchannel_logout_uri: optional_string_field(
+      json, "backchannel_logout_uri",
+    ),
     post_logout_redirect_uris,
   })
 }
@@ -199,6 +205,10 @@ fn valid_dynamic_client(
   client.scopes.all(valid_scope_token) &&
   client.redirect_uris.all(valid_redirect_uri) &&
   client.post_logout_redirect_uris.all(valid_redirect_uri) &&
+  (match client.backchannel_logout_uri {
+    Some(uri) => valid_redirect_uri(uri)
+    None => true
+  }) &&
   valid_client_auth(client) &&
   (client.auth_method != client_auth_tls || trust_proxy_client_cert)
 }
@@ -385,6 +395,11 @@ pub fn parse_client_registration(
     Ok(values) => values
     Err(error) => return Err(error)
   }
+  let backchannel_logout_uri = match
+    registration_optional_string(fields, "backchannel_logout_uri") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
   let jwks = match registration_jwks(fields) {
     Ok(keys) => keys
     Err(error) => return Err(error)
@@ -461,6 +476,7 @@ pub fn parse_client_registration(
     jwt_secret,
     jwks: jwks.copy(),
     tls_client_subject,
+    backchannel_logout_uri,
     post_logout_redirect_uris: post_logout_redirect_uris.copy(),
   }
   guard valid_dynamic_client(client, true) else {
@@ -479,6 +495,9 @@ pub fn parse_client_registration(
   }
   if tls_client_subject is Some(subject) {
     metadata["tls_client_auth_subject"] = Json::string(subject)
+  }
+  if backchannel_logout_uri is Some(uri) {
+    metadata["backchannel_logout_uri"] = Json::string(uri)
   }
   if !post_logout_redirect_uris.is_empty() {
     metadata["post_logout_redirect_uris"] = Json::array(

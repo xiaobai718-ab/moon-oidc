@@ -166,7 +166,8 @@ pub fn AuthorizationServer::device_info(Self, String) -> DeviceAuthorization?
 pub fn AuthorizationServer::device_token(Self, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::exchange(Self, String, String, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::introspect(Self, String, String) -> @json.Json
-pub fn AuthorizationServer::login(Self, String, String, String?, consent~ : Bool) -> Result[AuthorizationResponse, OAuthError]
+pub fn AuthorizationServer::login(Self, String, String, String?, consent~ : Bool, session_id? : String?) -> Result[AuthorizationResponse, OAuthError]
+pub fn AuthorizationServer::logout_token(Self, String, String, String) -> Result[String, OAuthError]
 pub fn AuthorizationServer::new(Provider, accounts~ : AccountStore, clock~ : () -> Int64, random~ : () -> String, sign~ : (@json.Json) -> String, store? : Store) -> Self
 pub fn AuthorizationServer::open_session(Self, String) -> Session
 pub fn AuthorizationServer::push_authorization(Self, AuthorizationRequest, String) -> Result[@json.Json, OAuthError]
@@ -188,6 +189,7 @@ pub(all) struct Client {
   jwt_secret : String?
   jwks : Array[Jwk]
   tls_client_subject : String?
+  backchannel_logout_uri : String?
   post_logout_redirect_uris : Array[String]
 }
 
@@ -206,6 +208,7 @@ pub(all) struct CodeTicket {
   subject : String
   auth_time : Int64
   expires : Int64
+  sid : String?
 }
 
 #derive(Eq, @debug.Debug)

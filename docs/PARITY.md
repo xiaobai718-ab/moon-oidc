@@ -43,7 +43,7 @@
 | 响应模式 | query、fragment、form_post、JARM | query / fragment / form_post（无 JARM） | P2（S2 完成） |
 | 端点 | 13 类（含 registration、PAR、device、CIBA、credential） | 核心端点 + PAR、device、registration | P1（S5 完成） |
 | 模型/存储 | 全模型可替换 adapter | 引擎内 Map + 文件快照 | **P0（前置）** |
-| 会话 | session 模型、backchannel logout、session_bound_tokens | 浏览器会话 + RP 退出 | P2 |
+| 会话 | session 模型、backchannel logout、session_bound_tokens | 浏览器会话 + sid ID Token + backchannel logout（无 session_bound_tokens） | P2（S6 完成） |
 | 令牌格式 | JWT AT、JWE IDT、JWT introspection、DPoP、mTLS | 不透明 AT、明文 RS256 | P3 |
 | 注册 | 动态注册 + 管理端点 + 策略 | 动态注册 + 管理端点（无注册策略） | P2（S5 完成） |
 | 合规 | OpenID 认证、FAPI/DPoP 套件 | 无 | P4 |
@@ -95,6 +95,7 @@
 - `session` 模型持久化、`sid` 进入 ID Token、`backchannel_logout`（注销令牌）；
 - `end_session` 支持 `id_token_hint` 校验与 `post_logout_redirect_uri` 绑定；
 - 验收：后通道注销使会话失效；`id_token_hint` 与客户端不匹配时拒绝。
+- 已完成（2026-12-09）：会话仍在 snapshot 中持久化；浏览器会话的 `sid` 进入授权码/刷新流程签发的 ID Token；`/end_session` 支持 `id_token_hint` 验签、issuer/expiry/客户端绑定校验，并向配置了 `backchannel_logout_uri` 的客户端发送带 `sid`/`sub`/`events` 的 back-channel logout token；会话随后失效。
 
 ### S7 令牌格式与发送方约束
 

@@ -9,6 +9,7 @@ fn demo_client() -> Client {
     jwt_secret: None,
     jwks: [],
     tls_client_subject: None,
+    backchannel_logout_uri: Some("http://127.0.0.1:8080/backchannel-logout"),
     post_logout_redirect_uris: ["http://127.0.0.1:8080/after-logout"],
   }
 }

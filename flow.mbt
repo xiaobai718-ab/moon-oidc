@@ -26,6 +26,7 @@ priv struct CodeGrant {
   subject : String
   auth_time : Int64
   expires : Int64
+  sid : String?
 }
 
 ///|
@@ -43,6 +44,7 @@ priv struct RefreshGrant {
   auth_time : Int64
   scopes : Array[String]
   expires : Int64
+  sid : String?
   mut used : Bool
 }
 
@@ -153,6 +155,7 @@ pub fn AuthorizationServer::begin_session(
             request,
             session.subject,
             session.auth_time,
+            Some(session.sid),
           ),
         ),
       )
@@ -198,10 +201,11 @@ fn AuthorizationServer::insert_code(
   request : ValidatedAuthorization,
   subject : String,
   auth_time : Int64,
+  sid : String?,
 ) -> String {
   let code = (self.random)()
   let expires = (self.clock)() + 60
-  let grant = { request, subject, auth_time, expires, }
+  let grant = { request, subject, auth_time, expires, sid, }
   // The store is the single source of truth for issued codes.
   (self.store.put)(store_key("codes", code), grant_entry(grant, "code", code))
   code
@@ -224,9 +228,10 @@ fn AuthorizationServer::authorization_response(
   request : ValidatedAuthorization,
   subject : String,
   auth_time : Int64,
+  sid : String?,
 ) -> AuthorizationResponse {
   let now = (self.clock)()
-  let code = self.insert_code(request, subject, auth_time)
+  let code = self.insert_code(request, subject, auth_time, sid)
   let parameters : Array[(String, String)] = [("code", code)]
   if request.state is Some(state) {
     parameters.push(("state", state))
@@ -234,7 +239,7 @@ fn AuthorizationServer::authorization_response(
   let mut access_token : String? = None
   if request.has_response_type("token") {
     let token = (self.random)()
-    let grant = { request, subject, auth_time, expires: now + 600, }
+    let grant = { request, subject, auth_time, expires: now + 600, sid, }
     (self.store.put)(
       store_key("access", token),
       grant_entry(grant, "token", token),
@@ -251,6 +256,7 @@ fn AuthorizationServer::authorization_response(
       auth_time,
       Some(code),
       access_token,
+      sid,
     )
     parameters.push(("id_token", id_token))
   }
@@ -289,6 +295,7 @@ fn AuthorizationServer::id_token_for(
   auth_time : Int64,
   code : String?,
   access_token : String?,
+  sid : String?,
 ) -> String {
   let now = (self.clock)()
   let claims : Map[String, Json] = {
@@ -298,6 +305,9 @@ fn AuthorizationServer::id_token_for(
     "iat": Json::number(now.to_double()),
     "exp": Json::number((now + 600).to_double()),
     "auth_time": Json::number(auth_time.to_double()),
+  }
+  if sid is Some(sid) {
+    claims["sid"] = Json::string(sid)
   }
   if request.nonce is Some(nonce) {
     claims["nonce"] = Json::string(nonce)
@@ -374,6 +384,7 @@ pub fn AuthorizationServer::login(
   browser : String,
   subject : String?,
   consent~ : Bool,
+  session_id~ : String? = None,
 ) -> Result[AuthorizationResponse, OAuthError] {
   let interaction = match self.pending.get(id) {
     Some(i) if i.expires > (self.clock)() && i.browser == browser => i
@@ -394,7 +405,12 @@ pub fn AuthorizationServer::login(
   guard consent else {
     return Ok(authorization_error(request, "access_denied"))
   }
-  let response = self.authorization_response(request, subject, (self.clock)())
+  let response = self.authorization_response(
+    request,
+    subject,
+    (self.clock)(),
+    session_id,
+  )
   self.remember_consent(subject, request)
   Ok(response)
 }
@@ -462,6 +478,43 @@ pub fn AuthorizationServer::close_session(
 }
 
 ///|
+/// Sign an OIDC Back-Channel Logout token for one client and session. The host
+/// delivers it to the registered `backchannel_logout_uri`; no token is issued
+/// for a client that did not register a logout endpoint.
+pub fn AuthorizationServer::logout_token(
+  self : AuthorizationServer,
+  client_id : String,
+  sid : String,
+  subject : String,
+) -> Result[String, OAuthError] {
+  let client = match self.provider.client(client_id) {
+    Some(client) => client
+    None => return Err(oauth_error("invalid_client", "Unknown client"))
+  }
+  guard client.backchannel_logout_uri is Some(_) else {
+    return Err(
+      oauth_error("invalid_request", "Client has no backchannel_logout_uri"),
+    )
+  }
+  let now = (self.clock)()
+  let claims : Map[String, Json] = {
+    "iss": Json::string(self.provider.issuer),
+    "aud": Json::string(client_id),
+    "iat": Json::number(now.to_double()),
+    "exp": Json::number((now + 120).to_double()),
+    "jti": Json::string((self.random)()),
+    "sub": Json::string(subject),
+    "sid": Json::string(sid),
+    "events": Json::object({
+      "http://schemas.openid.net/event/backchannel-logout": Json::object(
+        Map([]),
+      ),
+    }),
+  }
+  Ok((self.sign)(Json::object(claims)))
+}
+
+///|
 /// Finish a consent-only interaction: the user is already signed in, so this only
 /// records the decision and issues a code. The browser binding still applies.
 pub fn AuthorizationServer::approve(
@@ -493,6 +546,7 @@ pub fn AuthorizationServer::approve(
     request,
     session.subject,
     session.auth_time,
+    Some(session.sid),
   )
   self.remember_consent(session.subject, request)
   Ok(response)
@@ -512,6 +566,7 @@ pub(all) struct CodeTicket {
   subject : String
   auth_time : Int64
   expires : Int64
+  sid : String?
 }
 
 ///|
@@ -530,6 +585,9 @@ fn grant_snapshot(grant : CodeGrant) -> Json {
   }
   if grant.request.nonce is Some(nonce) {
     fields["nonce"] = Json::string(nonce)
+  }
+  if grant.sid is Some(sid) {
+    fields["sid"] = Json::string(sid)
   }
   Json::object(fields)
 }
@@ -558,6 +616,10 @@ fn grant_restore(json : Json) -> CodeGrant? {
     { "nonce": String(value), .. } => Some(value)
     _ => None
   }
+  let sid = match json {
+    { "sid": String(value), .. } => Some(value)
+    _ => None
+  }
   Some({
     request: {
       client_id,
@@ -572,6 +634,7 @@ fn grant_restore(json : Json) -> CodeGrant? {
     subject,
     auth_time: auth_time.to_int64(),
     expires: expires.to_int64(),
+    sid,
   })
 }
 
@@ -620,6 +683,10 @@ fn refresh_restore(json : Json) -> RefreshGrant? {
     { "used": True, .. } => true
     _ => false
   }
+  let sid = match json {
+    { "sid": String(value), .. } => Some(value)
+    _ => None
+  }
   Some({
     family,
     client_id,
@@ -627,6 +694,7 @@ fn refresh_restore(json : Json) -> RefreshGrant? {
     auth_time: auth_time.to_int64(),
     scopes,
     expires: expires.to_int64(),
+    sid,
     used,
   })
 }
@@ -645,7 +713,7 @@ fn session_entry(session : Session) -> Json {
 ///|
 /// Encode a refresh grant as a store record.
 fn refresh_entry(token : String, grant : RefreshGrant) -> Json {
-  {
+  let fields : Map[String, Json] = {
     "token": Json::string(token),
     "family": Json::string(grant.family),
     "client_id": Json::string(grant.client_id),
@@ -655,6 +723,10 @@ fn refresh_entry(token : String, grant : RefreshGrant) -> Json {
     "expires": Json::number(grant.expires.to_double()),
     "used": Json::boolean(grant.used),
   }
+  if grant.sid is Some(sid) {
+    fields["sid"] = Json::string(sid)
+  }
+  Json::object(fields)
 }
 
 ///|
@@ -850,6 +922,7 @@ fn CodeGrant::ticket(self : CodeGrant, code : String) -> CodeTicket {
     subject: self.subject,
     auth_time: self.auth_time,
     expires: self.expires,
+    sid: self.sid,
   }
 }
 
@@ -869,6 +942,7 @@ fn CodeTicket::grant(self : CodeTicket) -> CodeGrant {
     subject: self.subject,
     auth_time: self.auth_time,
     expires: self.expires,
+    sid: self.sid,
   }
 }
 
@@ -954,6 +1028,9 @@ pub fn AuthorizationServer::redeem(
   if ticket.nonce is Some(nonce) {
     claims["nonce"] = Json::string(nonce)
   }
+  if ticket.sid is Some(sid) {
+    claims["sid"] = Json::string(sid)
+  }
   let id_token = (self.sign)(Json::object(claims))
   let access_token = (self.random)()
   let grant = ticket.grant()
@@ -973,6 +1050,7 @@ pub fn AuthorizationServer::redeem(
     auth_time: ticket.auth_time,
     scopes: ticket.scopes.copy(),
     expires: now + refresh_lifetime,
+    sid: ticket.sid,
     used: false,
   }
   (self.store.put)(store_key("family", access_token), Json::string(family))
@@ -1131,6 +1209,9 @@ pub fn AuthorizationServer::refresh(
     "exp": Json::number((now + 600).to_double()),
     "auth_time": Json::number(grant.auth_time.to_double()),
   }
+  if grant.sid is Some(sid) {
+    claims["sid"] = Json::string(sid)
+  }
   let id_token = (self.sign)(Json::object(claims))
   let access_token = (self.random)()
   let access_grant = {
@@ -1147,6 +1228,7 @@ pub fn AuthorizationServer::refresh(
     subject: grant.subject,
     auth_time: grant.auth_time,
     expires: now + 600,
+    sid: grant.sid,
   }
   (self.store.put)(
     store_key("access", access_token),
@@ -1164,6 +1246,7 @@ pub fn AuthorizationServer::refresh(
     auth_time: grant.auth_time,
     scopes: scopes.copy(),
     expires: now + refresh_lifetime,
+    sid: grant.sid,
     used: false,
   }
   (self.store.put)(

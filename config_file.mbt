@@ -188,6 +188,11 @@ fn parse_clients(
           Ok(value) => value
           Err(error) => return Err(error)
         }
+        let backchannel_logout_uri = match
+          optional_string(entry, "backchannel_logout_uri") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
         let post_logout_redirect_uris = match
           optional_string_array(entry, "post_logout_redirect_uris") {
           Ok(value) => value
@@ -202,6 +207,7 @@ fn parse_clients(
           jwt_secret,
           jwks,
           tls_client_subject,
+          backchannel_logout_uri,
           post_logout_redirect_uris,
         })
       }
