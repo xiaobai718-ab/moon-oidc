@@ -37,11 +37,11 @@
 
 | 能力 | 上游 | 当前 MoonOIDC | 优先级 |
 | --- | --- | --- | --- |
-| grant | 6 种 | 2 种（code、refresh） | P1 |
+| grant | 6 种 | 4 种（code、refresh、client_credentials、device_code） | P1（S3 完成） |
 | 客户端认证 | none / secret_basic / secret_post / secret_jwt / private_key_jwt / tls_* | 6 种（`tls_client_auth` 需显式信任代理头） | P1（S1 完成） |
 | 响应类型 | code、hybrid 三种 | code + 三种 hybrid | P2（S2 完成） |
 | 响应模式 | query、fragment、form_post、JARM | query / fragment / form_post（无 JARM） | P2（S2 完成） |
-| 端点 | 13 类（含 registration、PAR、device、CIBA、credential） | 9 条路由 | P1 |
+| 端点 | 13 类（含 registration、PAR、device、CIBA、credential） | 11 条路由（含 device 授权与验证页） | P1 |
 | 模型/存储 | 全模型可替换 adapter | 引擎内 Map + 文件快照 | **P0（前置）** |
 | 会话 | session 模型、backchannel logout、session_bound_tokens | 浏览器会话 + RP 退出 | P2 |
 | 令牌格式 | JWT AT、JWE IDT、JWT introspection、DPoP、mTLS | 不透明 AT、明文 RS256 | P3 |
@@ -74,6 +74,7 @@
 - `/token` 增加 `client_credentials`（仅 confidential，sub=client_id）；
 - `/device_authorization` + `urn:ietf:params:oauth:grant-type:device_code` + `/device` 验证页；
 - 验收：device 轮询的 `authorization_pending`/`slow_down`/`expired_token`/`access_denied` 全部分支。
+- 已完成（2026-12-09）：`client_credentials` 仅限 confidential client，subject 为 client_id，不签发 ID Token/refresh token；RFC 8628 的 `/device_authorization`、`/device` 验证页和 `device_code` 轮询；轮询间隔在 `slow_down` 后递增；device grant 为短期状态，不写入 snapshot。
 
 ### S4 PAR 与 request object
 

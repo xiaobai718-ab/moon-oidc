@@ -144,7 +144,10 @@ pub fn Provider::metadata(self : Provider) -> Json {
       "code", "code id_token", "code token", "code id_token token",
     ],
     "response_modes_supported": ["query", "fragment", "form_post"],
-    "grant_types_supported": ["authorization_code", "refresh_token"],
+    "grant_types_supported": [
+      "authorization_code", "refresh_token", "client_credentials", grant_type_device_code,
+    ],
+    "device_authorization_endpoint": self.issuer + "/device_authorization",
     "subject_types_supported": ["public"],
     "id_token_signing_alg_values_supported": ["RS256"],
     "token_endpoint_auth_methods_supported": methods,

@@ -480,8 +480,164 @@ async fn main {
                   basic=req.headers.get("Authorization") is Some(_),
                 )
             }
+          } else if grant_type == @oidc.grant_type_device_code {
+            let header_subject = req.headers.get("X-Client-Cert-Subject")
+            let (
+              client_id,
+              client_secret,
+              client_assertion,
+              client_assertion_type,
+              tls_subject,
+            ) = resolve_client(
+              req.headers.get("Authorization").unwrap_or(""),
+              fields,
+              header_subject,
+            )
+            let result = engine.device_token(
+              required(fields, "device_code"),
+              client_id,
+              client_secret~,
+              client_assertion~,
+              client_assertion_type~,
+              tls_client_subject=tls_subject,
+            )
+            // Approval consumes the device grant and may issue durable tokens.
+            persist_state(engine, state_path)
+            match result {
+              Ok(tokens) => respond(conn, 200, tokens)
+              Err(e) =>
+                respond_error(
+                  conn,
+                  e,
+                  basic=req.headers.get("Authorization") is Some(_),
+                )
+            }
+          } else if grant_type == @oidc.grant_type_client_credentials {
+            let header_subject = req.headers.get("X-Client-Cert-Subject")
+            let (
+              client_id,
+              client_secret,
+              client_assertion,
+              client_assertion_type,
+              tls_subject,
+            ) = resolve_client(
+              req.headers.get("Authorization").unwrap_or(""),
+              fields,
+              header_subject,
+            )
+            let result = engine.client_credentials(
+              client_id,
+              fields.get("scope"),
+              client_secret~,
+              client_assertion~,
+              client_assertion_type~,
+              tls_client_subject=tls_subject,
+            )
+            persist_state(engine, state_path)
+            match result {
+              Ok(tokens) => respond(conn, 200, tokens)
+              Err(e) =>
+                respond_error(
+                  conn,
+                  e,
+                  basic=req.headers.get("Authorization") is Some(_),
+                )
+            }
           } else {
             respond(conn, 400, { "error": "unsupported_grant_type" })
+          }
+        } else if req.meth == Post && path == "/device_authorization" {
+          guard req.headers
+            .get("Content-Type")
+            .unwrap_or("")
+            .has_prefix("application/x-www-form-urlencoded") else {
+            raise BadInput("Expected form-encoded device authorization request")
+          }
+          let fields = parse_form(read_body(conn))
+          let header_subject = req.headers.get("X-Client-Cert-Subject")
+          let (
+            client_id,
+            client_secret,
+            client_assertion,
+            client_assertion_type,
+            tls_subject,
+          ) = resolve_client(
+            req.headers.get("Authorization").unwrap_or(""),
+            fields,
+            header_subject,
+          )
+          match
+            provider.authenticate_client(
+              client_id,
+              secret=client_secret,
+              assertion=client_assertion,
+              assertion_type=client_assertion_type,
+              tls_subject~,
+              audience=provider.issuer() + "/device_authorization",
+              now=now(),
+            ) {
+            Ok(client) =>
+              match
+                engine.device_authorize(client.client_id, fields.get("scope")) {
+                Ok(document) => respond(conn, 200, document)
+                Err(e) =>
+                  respond_error(
+                    conn,
+                    e,
+                    basic=req.headers.get("Authorization") is Some(_),
+                  )
+              }
+            Err(e) =>
+              respond_error(
+                conn,
+                e,
+                basic=req.headers.get("Authorization") is Some(_),
+              )
+          }
+        } else if req.meth == Get && path == "/device" {
+          let query = req.path.split("?").collect()
+          let params = if query.length() == 2 {
+            parse_form(query[1].to_owned())
+          } else {
+            Map([])
+          }
+          let raw_code = params.get("user_code").unwrap_or("")
+          let session = request_session(req, engine)
+          match engine.device_info(raw_code) {
+            Some(info) =>
+              send_html_page(
+                conn,
+                device_consent_page(info, session is Some(_), ""),
+              )
+            None =>
+              send_html_page(
+                conn,
+                device_code_page(
+                  if raw_code.is_empty() {
+                    ""
+                  } else {
+                    "用户代码无效或已过期"
+                  },
+                ),
+              )
+          }
+        } else if req.meth == Post && path == "/device" {
+          if req.headers.get("Origin") is Some(origin) {
+            guard origin == issuer else { raise BadInput("Origin mismatch") }
+          }
+          let fields = parse_form(read_body(conn))
+          let raw_code = required(fields, "user_code")
+          let session = request_session(req, engine)
+          match engine.device_info(raw_code) {
+            Some(info) =>
+              complete_device_approval(
+                conn, engine, accounts, info, fields, session,
+              )
+            None =>
+              send_html_page(
+                conn,
+                device_code_page("用户代码无效或已过期"),
+              )
           }
         } else if req.meth == Get && path == "/userinfo" {
           let auth = req.headers.get("Authorization").unwrap_or("")
@@ -711,6 +867,172 @@ async fn send_authorization_response(
     conn.send_response(302, "Found", extra_headers=headers)
   }
   conn.end_response()
+}
+
+///|
+fn request_session(
+  req : @http.RequestHeader,
+  engine : @oidc.AuthorizationServer,
+) -> @oidc.Session? {
+  let cookies = parse_cookies(req.headers.get("Cookie").unwrap_or("")) catch {
+    _ => return None
+  }
+  match cookies.get("moon_oidc") {
+    Some(value) =>
+      match value.split(":").collect() {
+        [_, sid, ..] => engine.session(sid.to_owned())
+        _ => None
+      }
+    None => None
+  }
+}
+
+///|
+async fn send_html_page(
+  conn : @http.ServerConnection,
+  html : String,
+  cookie~ : String? = None,
+) -> Unit {
+  let headers : Map[@http.CaseInsensitiveString, String] = {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Connection": "close",
+    "Content-Security-Policy": "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "Referrer-Policy": "no-referrer",
+  }
+  if cookie is Some(value) {
+    headers["Set-Cookie"] = value
+  }
+  conn.send_response(200, "OK", extra_headers=headers)
+  conn.write(@utf8.encode(html))
+  conn.end_response()
+}
+
+///|
+fn device_code_page(message : String) -> String {
+  let notice = if message.is_empty() {
+    ""
+  } else {
+    "<p>" + html_escape(message) + "</p>"
+  }
+  "<!doctype html><html lang='zh'><meta charset='utf-8'><title>设备授权</title>" +
+  "<h1>设备授权</h1>" +
+  notice +
+  "<form method='get' action='/device'>" +
+  "<label>用户代码 <input name='user_code' autocomplete='off' required></label>" +
+  "<button type='submit'>继续</button></form></body></html>"
+}
+
+///|
+fn device_consent_page(
+  info : @oidc.DeviceAuthorization,
+  signed_in : Bool,
+  message : String,
+) -> String {
+  let notice = if message.is_empty() {
+    ""
+  } else {
+    "<p>" + html_escape(message) + "</p>"
+  }
+  let credentials = if signed_in {
+    ""
+  } else {
+    "<label>用户名 <input name='username' autocomplete='username' required></label>" +
+    "<label>密码 <input name='password' type='password' autocomplete='current-password' required></label>"
+  }
+  "<!doctype html><html lang='zh'><meta charset='utf-8'><title>设备授权</title>" +
+  "<h1>设备授权</h1>" +
+  notice +
+  "<p>应用 <strong>" +
+  html_escape(info.client_id) +
+  "</strong> 请求：" +
+  html_escape(info.scopes.join(" ")) +
+  "</p><p>用户代码：<strong>" +
+  html_escape(info.user_code) +
+  "</strong></p>" +
+  "<form method='post' action='/device'>" +
+  "<input type=\"hidden\" name=\"user_code\" value=\"" +
+  html_escape(info.user_code) +
+  "\">" +
+  credentials +
+  "<button name='consent' value='yes'>允许</button>" +
+  "<button name='consent' value='no'>拒绝</button></form></body></html>"
+}
+
+///|
+fn device_result_page(title : String, message : String) -> String {
+  "<!doctype html><html lang='zh'><meta charset='utf-8'><title>" +
+  html_escape(title) +
+  "</title><h1>" +
+  html_escape(title) +
+  "</h1><p>" +
+  html_escape(message) +
+  "</p></body></html>"
+}
+
+///|
+fn session_cookie(sid : String) -> String {
+  "moon_oidc=" +
+  random_id() +
+  ":" +
+  sid +
+  "; HttpOnly; SameSite=Lax; Path=/; Max-Age=28800"
+}
+
+///|
+async fn complete_device_approval(
+  conn : @http.ServerConnection,
+  engine : @oidc.AuthorizationServer,
+  accounts : @oidc.AccountStore,
+  info : @oidc.DeviceAuthorization,
+  fields : Map[String, String],
+  session : @oidc.Session?,
+) -> Unit {
+  let decision = fields.get("consent") == Some("yes")
+  let (subject, auth_time, opened_sid) = match session {
+    Some(session) => (session.subject, session.auth_time, None)
+    None => {
+      let username = fields.get("username").unwrap_or("")
+      let password = fields.get("password").unwrap_or("")
+      match accounts.authenticate(username, password) {
+        Some(account) => {
+          let opened = engine.open_session(account.subject)
+          (opened.subject, opened.auth_time, Some(opened.sid))
+        }
+        None => {
+          send_html_page(
+            conn,
+            device_consent_page(info, false, "用户名或密码错误"),
+          )
+          return
+        }
+      }
+    }
+  }
+  match
+    engine.device_approve(info.user_code, subject, auth_time, consent=decision) {
+    Ok(_) => {
+      let cookie = match opened_sid {
+        Some(sid) => Some(session_cookie(sid))
+        None => None
+      }
+      if decision {
+        send_html_page(
+          conn,
+          device_result_page("设备已授权", "请返回设备继续。"),
+          cookie~,
+        )
+      } else {
+        send_html_page(
+          conn,
+          device_result_page("已拒绝授权", "设备请求已被拒绝。"),
+          cookie~,
+        )
+      }
+    }
+    Err(error) =>
+      send_html_page(conn, device_code_page(error.error_description))
+  }
 }
 
 ///|

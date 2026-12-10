@@ -214,11 +214,15 @@ test "metadata reports configured issuer scopes and only supported grants" {
     "query", "fragment", "form_post",
   ])
   assert_eq(fields["scopes_supported"], ["email", "openid", "profile"])
-  // Refresh, revocation and introspection are implemented, so they appear;
-  // nothing else is advertised yet.
+  // Refresh, device and client-credentials grants are implemented, so they
+  // appear alongside the code grant.
   assert_eq(fields["grant_types_supported"], [
-    "authorization_code", "refresh_token",
+    "authorization_code", "refresh_token", "client_credentials", grant_type_device_code,
   ])
+  assert_eq(
+    fields["device_authorization_endpoint"],
+    "https://id.example.com/device_authorization",
+  )
   assert_eq(fields["revocation_endpoint"], "https://id.example.com/revoke")
   assert_eq(
     fields["introspection_endpoint"],

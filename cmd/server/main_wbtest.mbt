@@ -85,3 +85,20 @@ test "authorization locations use query or fragment and keep existing query" {
     "http://127.0.0.1:8080/cb?x=1#code=c&id_token=i",
   )
 }
+
+///|
+test "device pages escape client and user-supplied values" {
+  let info : @oidc.DeviceAuthorization = {
+    client_id: "<app>",
+    user_code: "ABCD-EFGH",
+    scopes: ["openid"],
+    status: "pending",
+    expires: 2000L,
+  }
+  let page = device_consent_page(info, false, "<bad>")
+  assert_true(page.contains("&lt;app&gt;"))
+  assert_true(page.contains("&lt;bad&gt;"))
+  assert_true(page.contains("name=\"user_code\" value=\"ABCD-EFGH\""))
+  assert_true(device_code_page("<bad>").contains("&lt;bad&gt;"))
+  assert_true(device_result_page("ok", "<bad>").contains("&lt;bad&gt;"))
+}

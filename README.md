@@ -55,6 +55,7 @@ python scripts/client_demo.py --report docs/mvp-example.json
 - `token_endpoint_auth_method` 可为 `none`（默认，public client）、`client_secret_basic`、`client_secret_post`、`client_secret_jwt`、`private_key_jwt` 或 `tls_client_auth`。凭据必须与方法匹配：basic/post 用 `client_secret_hash`（PBKDF2）；`client_secret_jwt` 用 `client_secret_jwt_key`（HS256 共享密钥，配置里是明文，必须像任何客户端密钥一样保护）；`private_key_jwt` 用 `client_jwks`（内联 RSA `{kid,n,e}` 公钥，不含私钥）；`tls_client_auth` 用 `tls_client_auth_subject`，并且顶层必须显式设置 `"trust_proxy_client_cert": true`，服务只信任可信代理写入的 `X-Client-Cert-Subject`。凭据缺失、多套并用或不匹配都会返回 401，不会退化成无认证。
 - JWT 客户端断言的 `aud` 接受当前端点 URL、issuer 或 `/token`；断言必须带非空 `jti`，验证成功后同一条断言不能再次使用。客户端认证失败返回 401，和授权码绑定错误（400）区分；只有请求带 `Authorization` 头时才附带 `Basic` challenge。
 - `/authorize` 支持 `code`、`code id_token`、`code token`、`code id_token token`。纯 `code` 默认 `query`，hybrid 默认 `fragment`，也可以显式使用 `form_post`；hybrid 不允许 `query`。hybrid 的 ID Token 带 `c_hash`（有 code 时）和 `at_hash`（有 access token 时）。
+- `/token` 还支持 `client_credentials`（仅 confidential，`sub=client_id`，不签发 ID Token/refresh token）和 RFC 8628 `device_code`。设备流先 POST `/device_authorization`，用户在 `/device` 输入代码并批准/拒绝；轮询返回 `authorization_pending`、`slow_down`、`access_denied` 或 `expired_token`。设备授权是 10 分钟短期状态，不写入状态快照。
 
 演示文件内置两个账号：`alice` / `demo-password`（sub `demo-user`）与 `bob` / `bob-password`（sub `demo-user-bob`）；机密客户端 `demo-confidential` 的密钥为 `demo-secret`。它们只是本地演示凭据，明文只写在本文档里，仓库只保存 PBKDF2 记录。
 

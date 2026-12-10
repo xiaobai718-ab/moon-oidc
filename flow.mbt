@@ -1356,6 +1356,7 @@ fn AuthorizationServer::cleanup(self : AuthorizationServer) -> Unit {
       None => ()
     }
   }
+  self.cleanup_device()
 }
 
 ///|

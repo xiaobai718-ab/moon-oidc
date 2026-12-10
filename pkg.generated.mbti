@@ -26,9 +26,17 @@ pub let client_auth_secret_jwt : String
 
 pub let client_auth_tls : String
 
+pub let device_interval : Int64
+
+pub let device_lifetime : Int64
+
 pub fn form_encode(String) -> String
 
 pub fn generate_key(String, Int64, bits? : Int32) -> KeyRecord raise
+
+pub let grant_type_client_credentials : String
+
+pub let grant_type_device_code : String
 
 pub fn hash_password(String, Bytes, iterations? : Int32) -> String
 
@@ -140,8 +148,13 @@ pub struct AuthorizationServer {
 pub fn AuthorizationServer::approve(Self, String, String, consent~ : Bool) -> Result[AuthorizationResponse, OAuthError]
 pub fn AuthorizationServer::begin(Self, AuthorizationRequest, String) -> Result[String, OAuthError]
 pub fn AuthorizationServer::begin_session(Self, AuthorizationRequest, String, String?) -> Result[AuthorizationOutcome, OAuthError]
+pub fn AuthorizationServer::client_credentials(Self, String, String?, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::close_session(Self, String) -> Unit
 pub fn AuthorizationServer::consume(Self, String) -> CodeTicket?
+pub fn AuthorizationServer::device_approve(Self, String, String, Int64, consent~ : Bool) -> Result[Unit, OAuthError]
+pub fn AuthorizationServer::device_authorize(Self, String, String?) -> Result[@json.Json, OAuthError]
+pub fn AuthorizationServer::device_info(Self, String) -> DeviceAuthorization?
+pub fn AuthorizationServer::device_token(Self, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::exchange(Self, String, String, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::introspect(Self, String, String) -> @json.Json
 pub fn AuthorizationServer::login(Self, String, String, String?, consent~ : Bool) -> Result[AuthorizationResponse, OAuthError]
@@ -189,6 +202,14 @@ pub(all) enum ConfigError {
   InvalidConfig(String)
 }
 pub fn ConfigError::message(Self) -> String
+
+pub(all) struct DeviceAuthorization {
+  client_id : String
+  user_code : String
+  scopes : Array[String]
+  status : String
+  expires : Int64
+}
 
 type Interaction
 
