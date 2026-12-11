@@ -234,7 +234,8 @@ def scenario(base, password):
     status, body, _ = client.request('/.well-known/openid-configuration', headers={'Host': 'evil.example'})
     metadata = json.loads(body)
     assert status == 200 and metadata['issuer'] == base
-    assert metadata['grant_types_supported'] == ['authorization_code', 'refresh_token']
+    assert set(metadata['grant_types_supported']) == {'authorization_code', 'refresh_token',
+        'client_credentials', 'urn:ietf:params:oauth:grant-type:device_code'}, metadata['grant_types_supported']
     status, body, _ = client.request('/jwks')
     jwks = json.loads(body)
     assert status == 200 and set(jwks['keys'][0]) == {'kty', 'n', 'e', 'use', 'alg', 'kid'}
