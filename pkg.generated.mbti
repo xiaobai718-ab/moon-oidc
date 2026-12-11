@@ -34,6 +34,8 @@ pub let client_auth_secret_jwt : String
 
 pub let client_auth_tls : String
 
+pub let credential_format_jwt_vc : String
+
 pub let device_interval : Int64
 
 pub let device_lifetime : Int64
@@ -53,6 +55,8 @@ pub let grant_type_ciba : String
 pub let grant_type_client_credentials : String
 
 pub let grant_type_device_code : String
+
+pub let grant_type_pre_authorized_code : String
 
 pub let grant_type_token_exchange : String
 
@@ -111,6 +115,8 @@ pub fn store_key(String, String) -> String
 pub fn store_prefix(String) -> String
 
 pub let token_type_access : String
+
+pub let vci_nonce_lifetime : Int64
 
 pub fn verify_dpop_proof(String, String, String, String?, Map[String, Int64], Int64, nonce? : String?) -> String raise
 
@@ -211,16 +217,19 @@ pub fn AuthorizationServer::client_credentials(Self, String, String?, client_sec
 pub fn AuthorizationServer::close_session(Self, String) -> Unit
 pub fn AuthorizationServer::consume(Self, String) -> CodeTicket?
 pub fn AuthorizationServer::consume_pushed_authorization(Self, String, String?) -> Result[AuthorizationRequest, OAuthError]
+pub fn AuthorizationServer::credential_offer(Self, String, String, expires? : Int64) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::device_approve(Self, String, String, Int64, consent~ : Bool) -> Result[Unit, OAuthError]
 pub fn AuthorizationServer::device_authorize(Self, String, String?, resources? : Array[String]) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::device_info(Self, String) -> DeviceAuthorization?
 pub fn AuthorizationServer::device_token(Self, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, dpop_jkt? : String?, mtls_cert? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::exchange(Self, String, String, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, dpop_jkt? : String?, mtls_cert? : String?, resources? : Array[String]) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::introspect(Self, String, String) -> @json.Json
+pub fn AuthorizationServer::issue_credential(Self, String, @json.Json, dpop_jkt? : String?, mtls_cert? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::login(Self, String, String, String?, consent~ : Bool, session_id? : String?) -> Result[AuthorizationResponse, OAuthError]
 pub fn AuthorizationServer::logout_token(Self, String, String, String) -> Result[String, OAuthError]
 pub fn AuthorizationServer::new(Provider, accounts~ : AccountStore, clock~ : () -> Int64, random~ : () -> String, sign~ : (@json.Json) -> String, store? : Store) -> Self
 pub fn AuthorizationServer::open_session(Self, String) -> Session
+pub fn AuthorizationServer::pre_authorized_code_token(Self, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, dpop_jkt? : String?, mtls_cert? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::push_authorization(Self, AuthorizationRequest, String) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::redeem(Self, CodeTicket, String, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, dpop_jkt? : String?, mtls_cert? : String?, resources? : Array[String]) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::refresh(Self, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, dpop_jkt? : String?, mtls_cert? : String?, resources? : Array[String], scope? : String?) -> Result[@json.Json, OAuthError]
@@ -284,6 +293,13 @@ pub(all) enum ConfigError {
 }
 pub fn ConfigError::message(Self) -> String
 
+pub(all) struct CredentialConfiguration {
+  id : String
+  vct : String
+  scope : String
+  claims : Array[String]
+}
+
 pub(all) struct DeviceAuthorization {
   client_id : String
   user_code : String
@@ -332,11 +348,13 @@ pub fn Provider::cert_bound_tokens(Self) -> Bool
 pub fn Provider::client(Self, String) -> Client?
 pub fn Provider::client_auth_methods(Self) -> Array[String]
 pub fn Provider::client_ids(Self) -> Array[String]
+pub fn Provider::credential(Self, String) -> CredentialConfiguration?
+pub fn Provider::credential_issuer_metadata(Self) -> @json.Json
 pub fn Provider::delete_dynamic_client(Self, String) -> Bool
 pub fn Provider::fapi(Self) -> Bool
 pub fn Provider::issuer(Self) -> String
 pub fn Provider::metadata(Self) -> @json.Json
-pub fn Provider::new(String, Array[Client], allow_loopback_http? : Bool, trust_proxy_client_cert? : Bool, certificate_bound_access_tokens? : Bool, require_dpop_nonce? : Bool, session_bound_tokens? : Bool, fapi? : Bool, ciba_delivery_modes? : Array[String], resources? : Array[String]) -> Result[Self, ConfigError]
+pub fn Provider::new(String, Array[Client], allow_loopback_http? : Bool, trust_proxy_client_cert? : Bool, certificate_bound_access_tokens? : Bool, require_dpop_nonce? : Bool, session_bound_tokens? : Bool, fapi? : Bool, ciba_delivery_modes? : Array[String], credentials? : Array[CredentialConfiguration], resources? : Array[String]) -> Result[Self, ConfigError]
 pub fn Provider::register_dynamic_client(Self, ClientRegistration, String) -> Result[Unit, ConfigError]
 pub fn Provider::registration_metadata(Self, String) -> @json.Json?
 pub fn Provider::require_dpop_nonce(Self) -> Bool

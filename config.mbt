@@ -34,6 +34,20 @@ pub(all) struct Client {
 }
 
 ///|
+/// One credential this deployment can issue (OID4VCI 1.0). The wallet names `id`
+/// at the credential endpoint; the token that gets it is granted `scope`.
+pub(all) struct CredentialConfiguration {
+  /// `credential_configuration_id` the wallet asks for.
+  id : String
+  /// `vct` of the issued JWT-VC.
+  vct : String
+  /// The OAuth scope that grants access to this credential.
+  scope : String
+  /// Account scopes whose claims go into `credentialSubject`.
+  claims : Array[String]
+}
+
+///|
 /// Validated provider configuration. Inputs are copied to prevent later mutation.
 pub struct Provider {
   priv issuer : String
@@ -45,6 +59,7 @@ pub struct Provider {
   priv session_bound_tokens : Bool
   priv fapi : Bool
   priv ciba_delivery_modes : Array[String]
+  priv credentials : Array[CredentialConfiguration]
   priv resources : Array[String]
   priv assertion_replays : Map[String, Int64]
 }
@@ -85,6 +100,7 @@ pub fn Provider::new(
   session_bound_tokens~ : Bool = false,
   fapi~ : Bool = false,
   ciba_delivery_modes~ : Array[String] = ["poll"],
+  credentials~ : Array[CredentialConfiguration] = [],
   resources~ : Array[String] = [],
 ) -> Result[Provider, ConfigError] {
   guard valid_origin(issuer, allow_loopback_http~) else {
@@ -111,6 +127,18 @@ pub fn Provider::new(
       mode == "poll" || mode == "ping" || mode == "push"
     }) else {
     return Err(InvalidConfig("ciba_delivery_modes accepts poll, ping and push"))
+  }
+  // OID4VCI: every credential needs a unique id, a type name and the scope that
+  // grants it.
+  let credential_ids : Array[String] = []
+  for credential in credentials {
+    guard !credential.id.is_empty() &&
+      !credential.vct.is_empty() &&
+      !credential.scope.is_empty() &&
+      !credential_ids.contains(credential.id) else {
+      return Err(InvalidConfig("Invalid or duplicate credential configuration"))
+    }
+    credential_ids.push(credential.id)
   }
   let registry : Map[String, Client] = Map([])
   for client in clients {
@@ -179,6 +207,7 @@ pub fn Provider::new(
     session_bound_tokens,
     fapi,
     ciba_delivery_modes: ciba_delivery_modes.copy(),
+    credentials: credentials.copy(),
     resources: resources.copy(),
     assertion_replays: Map([]),
   })
@@ -245,7 +274,7 @@ pub fn Provider::metadata(self : Provider) -> Json {
     "authorization_signing_alg_values_supported": ["RS256"],
     "grant_types_supported": [
       "authorization_code", "refresh_token", "client_credentials", grant_type_device_code,
-      grant_type_ciba, grant_type_token_exchange,
+      grant_type_ciba, grant_type_token_exchange, grant_type_pre_authorized_code,
     ],
     "device_authorization_endpoint": self.issuer + "/device_authorization",
     "backchannel_authentication_endpoint": self.issuer + "/bc-authorize",

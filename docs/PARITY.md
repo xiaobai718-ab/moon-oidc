@@ -250,6 +250,13 @@
 - push 在审批时直接签发令牌（无发送方约束，因为客户端不轮询），请求随即作废；拒绝则推 `access_denied` 文档；ping 不动请求，客户端随后轮询；
 - 投递是宿主的责任：参考宿主默认只开 `poll`，开启 ping/push 的部署要自己发那个带通知令牌的 POST；
 - 已完成（2026-12-09）：3 条新断言（`s22_wbtest.mbt`），合计 195 项测试。
+
+### S27 OID4VCI 最小可用（pre-authorized code + JWT-VC）
+
+- 新文件 `vci.mbt`：`credential_offer`（宿主发放 pre-authorized code）、`pre_authorized_code_token`（`/token` 的第七种 grant，返回带 `c_nonce` 的 access token）、`issue_credential`（校验 proof 后签发 JWT-VC）；
+- proof 复用 DPoP 的内联 JWK 验签（RS256/PS256/ES256），并额外要求 `aud` 为本 issuer、`nonce` 未用过；nonce 单次使用、5 分钟过期；
+- `Provider` 新增 `credentials` 配置（id/vct/scope/claims）与 `/.well-known/openid-credential-issuer` 元数据；`cmd/server` 新增该元数据端点与 `POST /credential`；
+- 已完成（2026-12-09）：4 条新断言（`s26_wbtest.mbt`），合计 199 项测试。已知限制：无 authorization_code 变体、无 `credential_offer_uri`、无 deferred issuance、只做 `jwt_vc_json`（无 SD-JWT/mdoc）。
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。

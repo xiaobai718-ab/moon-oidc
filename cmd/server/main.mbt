@@ -633,6 +633,39 @@ async fn main {
                   basic=req.headers.get("Authorization") is Some(_),
                 )
             }
+          } else if grant_type == @oidc.grant_type_pre_authorized_code {
+            let header_subject = req.headers.get("X-Client-Cert-Subject")
+            let (
+              client_id,
+              client_secret,
+              client_assertion,
+              client_assertion_type,
+              tls_subject,
+            ) = resolve_client(
+              req.headers.get("Authorization").unwrap_or(""),
+              fields,
+              header_subject,
+            )
+            let result = engine.pre_authorized_code_token(
+              required(fields, "pre-authorized_code"),
+              client_id,
+              client_secret~,
+              client_assertion~,
+              client_assertion_type~,
+              tls_client_subject=tls_subject,
+              dpop_jkt~,
+              mtls_cert~,
+            )
+            persist_state(engine, state_path)
+            match result {
+              Ok(tokens) => respond(conn, 200, tokens)
+              Err(e) =>
+                respond_error(
+                  conn,
+                  e,
+                  basic=req.headers.get("Authorization") is Some(_),
+                )
+            }
           } else if grant_type == @oidc.grant_type_ciba {
             let header_subject = req.headers.get("X-Client-Cert-Subject")
             let (
@@ -981,6 +1014,67 @@ async fn main {
               conn.write(@utf8.encode(@json.ToJson::to_json(e).stringify()))
               conn.end_response()
             }
+          }
+        } else if req.meth == Get &&
+          path == "/.well-known/openid-credential-issuer" {
+          // OID4VCI §11.2: what a wallet reads before it asks for anything.
+          respond(conn, 200, provider.credential_issuer_metadata())
+        } else if req.meth == Post && path == "/credential" {
+          guard req.headers
+            .get("Content-Type")
+            .unwrap_or("")
+            .has_prefix("application/json") else {
+            raise BadInput("Expected a JSON credential request")
+          }
+          let auth = req.headers.get("Authorization").unwrap_or("")
+          guard auth.has_prefix("Bearer ") else {
+            raise BadInput("A bearer access token is required")
+          }
+          let credential_token = auth[7:].to_owned()
+          let credential_nonce = match
+            (req.headers.get("DPoP"), provider.require_dpop_nonce()) {
+            (Some(_), true) =>
+              Some(@oidc.dpop_nonce_for(dpop_nonce, random_id, now()))
+            _ => None
+          }
+          let dpop_jkt = match req.headers.get("DPoP") {
+            Some(proof) =>
+              Some(
+                @oidc.verify_dpop_proof(
+                  proof,
+                  "POST",
+                  issuer + "/credential",
+                  Some(@oidc.dpop_ath(credential_token)),
+                  dpop_replays,
+                  now(),
+                  nonce=credential_nonce,
+                ) catch {
+                  _ => raise BadInput("Invalid DPoP proof")
+                },
+              )
+            None => None
+          }
+          let credential_cert = client_cert_thumbprint(
+            provider.cert_bound_tokens(),
+            req.headers.get("X-Client-Cert"),
+          )
+          let request = registration_body(conn) catch {
+            _ => raise BadInput("Malformed credential request")
+          }
+          match
+            engine.issue_credential(
+              credential_token,
+              request,
+              dpop_jkt~,
+              mtls_cert=credential_cert,
+            ) {
+            Ok(document) => respond(conn, 200, document)
+            Err(e) =>
+              respond_error(
+                conn,
+                e,
+                basic=req.headers.get("Authorization") is Some(_),
+              )
           }
         } else if req.meth == Post && path == "/revoke" {
           guard req.headers

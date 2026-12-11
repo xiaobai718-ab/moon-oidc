@@ -242,7 +242,8 @@ def scenario(base, password):
     assert set(metadata['grant_types_supported']) == {'authorization_code', 'refresh_token',
         'client_credentials', 'urn:ietf:params:oauth:grant-type:device_code',
         'urn:openid:params:grant-type:ciba',
-        'urn:ietf:params:oauth:grant-type:token-exchange'}, metadata['grant_types_supported']
+        'urn:ietf:params:oauth:grant-type:token-exchange',
+        'urn:ietf:params:oauth:grant-type:pre-authorized_code'}, metadata['grant_types_supported']
     assert metadata['backchannel_token_delivery_modes_supported'] == ['poll']
     assert metadata['backchannel_authentication_endpoint'] == base + '/bc-authorize'
     status, body, _ = client.request('/jwks')

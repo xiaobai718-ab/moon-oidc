@@ -358,6 +358,39 @@ pub fn load_config(
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  // OID4VCI: the credentials this deployment can issue.
+  let credentials = match fields.get("credentials") {
+    Some(Array(items)) => {
+      let parsed : Array[CredentialConfiguration] = []
+      for item in items {
+        let entry = match item {
+          Object(entry) => entry
+          _ =>
+            return Err(InvalidConfig("credentials must be an array of objects"))
+        }
+        let id = match require_string(entry, "id") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        let vct = match require_string(entry, "vct") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        let scope = match require_string(entry, "scope") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        let claims = match optional_string_array(entry, "claims") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        parsed.push({ id, vct, scope, claims, })
+      }
+      parsed
+    }
+    Some(_) => return Err(InvalidConfig("credentials must be an array"))
+    None => []
+  }
   let clients = match parse_clients(fields) {
     Ok(clients) => clients
     Err(error) => return Err(error)
@@ -377,6 +410,7 @@ pub fn load_config(
       session_bound_tokens~,
       fapi~,
       ciba_delivery_modes~,
+      credentials~,
       resources~,
     ) {
     Ok(provider) => provider

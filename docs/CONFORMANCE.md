@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 授权流程 | authorization code + PKCE（仅 S256） | 唯一受支持的授权类型组合 |
 | hybrid | `code id_token`、`code token`、`code id_token token` | 响应模式 fragment（默认）/ form_post / query（仅纯 code） |
-| grant | authorization_code、refresh_token、client_credentials、device_code、CIBA、token exchange | 无 pre-authorized_code |
+| grant | authorization_code、refresh_token、client_credentials、device_code、CIBA、token exchange、pre-authorized_code | 无 authorization_code 的 VCI 变体 |
 | 客户端认证 | none、client_secret_basic、client_secret_post、client_secret_jwt、private_key_jwt、tls_client_auth | 见 `client_auth_wbtest.mbt` |
 | 令牌 | ID Token = RS256 JWT；Access Token = RS256 JWT；Refresh Token = 不透明且每次轮换 | DPoP（ES256）可绑定 |
 | 扩展 | PAR（RFC 9126）、JAR（RFC 9101）、JARM、动态注册（RFC 7591/7592）、device（RFC 8628）、撤销/内省、RP 发起退出、back-channel logout、DPoP（RFC 9449）、mTLS 绑定、资源指示符（RFC 8707）、加密 ID Token | 无（JWE 已接入） |
@@ -252,6 +252,16 @@
 | — | Discovery 发布可用算法 | 同上（`id_token_encryption_*_values_supported`） | ✅ |
 | — | 动态注册的客户端可声明加密 ID Token（`id_token_encrypted_response_alg`/`_enc` + `jwks`），响应元数据回显 | `a registered client can ask for an encrypted ID Token`（`s5_wbtest.mbt`） | ✅ |
 
+
+### 2.6e OID4VCI（pre-authorized code + JWT-VC）
+
+| 条款 | 要求 | 证据 | 状态 |
+| --- | --- | --- | --- |
+| §11.2 | `/.well-known/openid-credential-issuer` 发布 `credential_issuer`/`credential_endpoint`/`credential_configurations_supported` | `a pre-authorized code buys a JWT-VC once the wallet proves its key`（`s26_wbtest.mbt`） | ✅ |
+| §6.1 | `pre-authorized_code` 单次使用、过期即失效，换取带 `c_nonce` 的 access token | `a pre-authorized code is single use and expires` | ✅ |
+| §7.2 | 凭证请求必须带 `proof`（`jwt`）：内联 JWK 签名、`aud` 为本 issuer、`nonce` 为未用过的 `c_nonce`；nonce 用过即废 | `a proof is bound to the issuer and to one nonce` | ✅ |
+| §8.2 | 签发 JWT-VC：`iss`/`sub`/`iat`/`jti` 加 `vc.type`（`VerifiableCredential` + vct）与 `credentialSubject`（`id` + 账号声明） | `a pre-authorized code buys a JWT-VC once the wallet proves its key` | ✅ |
+| — | 未知配置、未知 subject、令牌 scope 不含该凭证的 scope 都拒绝 | `an unknown credential configuration is refused` | ✅ |
 ## 3. 关键负向用例清单
 
 按“攻击面 → 期望结论 → 证据”排列。每一条都在 `moon test --target native --deny-warn` 内执行，不依赖外部进程。
@@ -344,6 +354,12 @@
 | 注册入口设置了 initial access token 但请求不带/带错凭据 | 401，不入库 | `the registration endpoint is closed once an initial access token is set`（`cmd/server`） |
 | 退出时使用未登记的 `post_logout_redirect_uri`，或只给客户端/只给地址 | 拒绝（400），不重定向 | `a post_logout_redirect_uri must be one the client registered`（`cmd/server`） |
 
+
+| 凭证请求用错 issuer 作为 `aud`、或用未发放/已用过的 `c_nonce` | `invalid_proof` | `a proof is bound to the issuer and to one nonce` |
+| 凭证请求不带 `proof` / `proof_type` 不是 `jwt` | `invalid_proof` | 同上 |
+| 重复使用 pre-authorized code | `invalid_grant` | `a pre-authorized code is single use and expires` |
+| 过期的 pre-authorized code | `invalid_grant` | 同上 |
+| 请求未配置或不存在的 credential configuration | `invalid_request` | `an unknown credential configuration is refused` |
 ## 4. 未覆盖项与原因
 
 | 未覆盖项 | 原因 | 后续 |
@@ -351,6 +367,7 @@
 | JWE ID Token（`id_token_encrypted_response_alg`） | 已实现（S16/S19，见 §2.14）：`RSA-OAEP(-256)` 配 `A256GCM` 或 CBC-HMAC 三档 | — |
 | JARM（`response_mode=jwt`） | 未要求客户端预注册 `authorization_signed_response_alg`，请求即声明支持 | 与上游的已知差异 |
 | CIBA 的 `ping`/`push` 交付的**投递** | 引擎已能产生要送的东西（`CibaDelivery`），但送出去属于宿主：参考宿主默认 `ciba_delivery_modes=["poll"]`，开启 ping/push 的部署必须自己实现带通知令牌的 POST（含重试/超时） | 宿主实现 |
+| OID4VCI 的 authorization_code 变体、`credential_offer_uri`、deferred issuance、SD-JWT/mdoc 格式 | 本实现只做 pre-authorized code + `jwt_vc_json`；其余需要额外的授权码流程、延迟签发存储或 CBOR 格式 | 可扩展 |
 | token exchange 的 `actor_token`/委托链、JWT subject token | 本 profile 只做同一客户端持有的 access token 缩窄交换，委托语义需要单独的主体链模型 | 可扩展 |
 | FAPI 的一致性认证 | `fapi` 开关只实现了引擎能自行判定的三条规则；PAR-only、响应模式限制、证书绑定 refresh token 属宿主策略；审计与认证需 OIDF 套件（Docker + Node） | 需外部流程 |
 | 第三方一致性认证 | 没有 OIDF 认证；未运行 conformance suite | 见 §5 |
@@ -362,7 +379,7 @@
 ```sh
 moon fmt --check
 moon check --target native --deny-warn
-moon test --target native --deny-warn   # 195 项，含本文引用的全部断言
+moon test --target native --deny-warn   # 199 项，含本文引用的全部断言
 moon build --target native --deny-warn
 ```
 

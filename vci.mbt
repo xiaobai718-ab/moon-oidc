@@ -1,0 +1,450 @@
+///|
+/// OID4VCI: a minimal, honest subset. A deployment lists the credentials it can
+/// issue; the host hands a wallet a pre-authorized code; the wallet exchanges that
+/// code for an access token carrying a `c_nonce`; and the credential endpoint
+/// issues a JWT-VC once the wallet proves possession of a key with that nonce.
+///
+/// This is not the whole of OID4VCI: the authorization-code flow, deferred
+/// issuance, `credential_offer_uri`, SD-JWT and mdoc formats are not here, and the
+/// docs say so rather than implying coverage.
+
+///|
+pub let grant_type_pre_authorized_code : String = "urn:ietf:params:oauth:grant-type:pre-authorized_code"
+
+///|
+pub let credential_format_jwt_vc : String = "jwt_vc_json"
+
+///|
+/// How long a `c_nonce` and a pre-authorized code stay usable.
+pub let vci_nonce_lifetime : Int64 = 300L
+
+///|
+/// A pre-authorized code: short-lived, single use, never written into the snapshot.
+priv struct PreAuthorizedGrant {
+  subject : String
+  configuration : String
+  expires : Int64
+}
+
+///|
+fn pre_authorized_key(code : String) -> String {
+  store_key("preauth", code)
+}
+
+///|
+fn pre_authorized_entry(grant : PreAuthorizedGrant) -> Json {
+  {
+    "subject": Json::string(grant.subject),
+    "configuration": Json::string(grant.configuration),
+    "expires": Json::number(grant.expires.to_double()),
+  }
+}
+
+///|
+fn pre_authorized_restore(json : Json) -> PreAuthorizedGrant? {
+  guard json
+    is {
+      "subject": String(subject),
+      "configuration": String(configuration),
+      "expires": Number(expires, ..),
+      ..
+    } else {
+    return None
+  }
+  Some({ subject, configuration, expires: expires.to_int64(), })
+}
+
+///|
+/// The credential configuration with this id, if this deployment issues it.
+pub fn Provider::credential(
+  self : Provider,
+  id : String,
+) -> CredentialConfiguration? {
+  for credential in self.credentials {
+    if credential.id == id {
+      return Some(credential)
+    }
+  }
+  None
+}
+
+///|
+/// What a wallet needs to discover this deployment as a credential issuer
+/// (OID4VCI 1.0 §11.2).
+pub fn Provider::credential_issuer_metadata(self : Provider) -> Json {
+  let supported : Map[String, Json] = Map([])
+  for credential in self.credentials {
+    supported[credential.id] = {
+      "format": Json::string(credential_format_jwt_vc),
+      "vct": Json::string(credential.vct),
+      "scope": Json::string(credential.scope),
+    }
+  }
+  {
+    "credential_issuer": Json::string(self.issuer),
+    "credential_endpoint": Json::string(self.issuer + "/credential"),
+    "token_endpoint": Json::string(self.issuer + "/token"),
+    "credential_configurations_supported": Json::object(supported),
+  }
+}
+
+///|
+fn AuthorizationServer::issue_vci_nonce(self : AuthorizationServer) -> String {
+  let nonce = (self.random)()
+  (self.store.put)(
+    store_key("cnonce", nonce),
+    Json::number(((self.clock)() + vci_nonce_lifetime).to_double()),
+  )
+  nonce
+}
+
+///|
+/// Spend a `c_nonce`: it is valid once, and only while it has not expired.
+fn AuthorizationServer::consume_vci_nonce(
+  self : AuthorizationServer,
+  nonce : String,
+) -> Bool {
+  let expires = match (self.store.get)(store_key("cnonce", nonce)) {
+    Some(Number(value, ..)) => value.to_int64()
+    _ => 0L
+  }
+  if expires <= (self.clock)() {
+    return false
+  }
+  (self.store.delete)(store_key("cnonce", nonce))
+  true
+}
+
+///|
+/// Hand a wallet a pre-authorized code for one credential of one subject. A host
+/// calls this when it decides a user should receive a credential; the returned
+/// document is the OID4VCI credential offer.
+pub fn AuthorizationServer::credential_offer(
+  self : AuthorizationServer,
+  configuration_id : String,
+  subject : String,
+  expires~ : Int64 = 120L,
+) -> Result[Json, OAuthError] {
+  let configuration = match self.provider.credential(configuration_id) {
+    Some(configuration) => configuration
+    None =>
+      return Err(
+        oauth_error("invalid_request", "Unknown credential configuration"),
+      )
+  }
+  guard expires > 0L else {
+    return Err(oauth_error("invalid_request", "expires must be positive"))
+  }
+  guard self.accounts.account(subject) is Some(_) else {
+    return Err(oauth_error("invalid_request", "Unknown subject"))
+  }
+  guard self.store.count("preauth") < 4096 else {
+    return Err(
+      oauth_error("temporarily_unavailable", "Too many pre-authorized codes"),
+    )
+  }
+  let code = (self.random)()
+  (self.store.put)(
+    pre_authorized_key(code),
+    pre_authorized_entry({
+      subject,
+      configuration: configuration.id,
+      expires: (self.clock)() + expires,
+    }),
+  )
+  let grants : Map[String, Json] = Map([])
+  grants[grant_type_pre_authorized_code] = Json::object({
+    "pre-authorized_code": Json::string(code),
+  })
+  Ok({
+    "credential_issuer": Json::string(self.provider.issuer),
+    "credential_configuration_ids": Json::array([Json::string(configuration.id)]),
+    "grants": Json::object(grants),
+  })
+}
+
+///|
+/// Exchange a pre-authorized code for an access token that can fetch one
+/// credential, plus the `c_nonce` the credential request must echo (OID4VCI §6.1).
+pub fn AuthorizationServer::pre_authorized_code_token(
+  self : AuthorizationServer,
+  pre_authorized_code : String,
+  client_id : String,
+  client_secret~ : String? = None,
+  client_assertion~ : String? = None,
+  client_assertion_type~ : String? = None,
+  tls_client_subject~ : String? = None,
+  dpop_jkt~ : String? = None,
+  mtls_cert~ : String? = None,
+) -> Result[Json, OAuthError] {
+  match
+    self.provider.authenticate_client(
+      client_id,
+      secret=client_secret,
+      assertion=client_assertion,
+      assertion_type=client_assertion_type,
+      tls_subject=tls_client_subject,
+      audience=self.provider.issuer() + "/token",
+      now=(self.clock)(),
+    ) {
+    Ok(_) => ()
+    Err(error) => return Err(error)
+  }
+  let grant = match (self.store.get)(pre_authorized_key(pre_authorized_code)) {
+    Some(record) =>
+      match pre_authorized_restore(record) {
+        Some(grant) => grant
+        None =>
+          return Err(
+            oauth_error("invalid_grant", "Unknown pre-authorized code"),
+          )
+      }
+    None =>
+      return Err(oauth_error("invalid_grant", "Unknown pre-authorized code"))
+  }
+  // Single use: a second redemption is a replay, whatever the outcome.
+  (self.store.delete)(pre_authorized_key(pre_authorized_code))
+  guard grant.expires > (self.clock)() else {
+    return Err(
+      oauth_error("invalid_grant", "The pre-authorized code has expired"),
+    )
+  }
+  let configuration = match self.provider.credential(grant.configuration) {
+    Some(configuration) => configuration
+    None =>
+      return Err(
+        oauth_error(
+          "invalid_grant", "The offered credential is no longer issued",
+        ),
+      )
+  }
+  let cert = self.bound_cert(mtls_cert)
+  match self.require_sender_constraint(dpop_jkt, cert) {
+    Ok(_) => ()
+    Err(error) => return Err(error)
+  }
+  guard self.store.count("access") < 4096 else {
+    return Err(oauth_error("temporarily_unavailable", "Too many active grants"))
+  }
+  let request : ValidatedAuthorization = {
+    client_id,
+    redirect_uri: "",
+    response_type: "code",
+    response_mode: response_mode_query,
+    scopes: [configuration.scope],
+    code_challenge: "",
+    state: None,
+    nonce: None,
+    prompt: [],
+    max_age: None,
+    resources: [],
+  }
+  let access_token = self.issue_access_token(
+    request,
+    grant.subject,
+    (self.clock)(),
+    None,
+    dpop_jkt,
+    cert~,
+  )
+  let nonce = self.issue_vci_nonce()
+  Ok({
+    "access_token": Json::string(access_token),
+    "token_type": Json::string(
+      if dpop_jkt is Some(_) {
+        "DPoP"
+      } else {
+        "Bearer"
+      },
+    ),
+    "expires_in": Json::number(600.0),
+    "scope": Json::string(configuration.scope),
+    "c_nonce": Json::string(nonce),
+    "c_nonce_expires_in": Json::number(vci_nonce_lifetime.to_double()),
+  })
+}
+
+///|
+/// Check the wallet's proof of possession: an inline-JWK JWS over the request,
+/// with this issuer as the audience and a live `c_nonce`. The nonce is spent.
+fn AuthorizationServer::check_credential_proof(
+  self : AuthorizationServer,
+  jwt : String,
+) -> Result[Unit, OAuthError] {
+  let parts = jwt.split(".").collect()
+  guard parts.length() == 3 else {
+    return Err(oauth_error("invalid_proof", "The proof is not a JWS"))
+  }
+  let header_bytes = decode_dpop_part(parts[0]) catch {
+    _ => return Err(oauth_error("invalid_proof", "Malformed proof header"))
+  }
+  let header_text = @utf8.decode(header_bytes) catch {
+    _ => return Err(oauth_error("invalid_proof", "Malformed proof header"))
+  }
+  let header = @json.parse(header_text) catch {
+    _ => return Err(oauth_error("invalid_proof", "Malformed proof header"))
+  }
+  let claims_bytes = decode_dpop_part(parts[1]) catch {
+    _ => return Err(oauth_error("invalid_proof", "Malformed proof claims"))
+  }
+  let claims_text = @utf8.decode(claims_bytes) catch {
+    _ => return Err(oauth_error("invalid_proof", "Malformed proof claims"))
+  }
+  let claims = @json.parse(claims_text) catch {
+    _ => return Err(oauth_error("invalid_proof", "Malformed proof claims"))
+  }
+  let (jwk, alg) = match header {
+    Object(fields) => {
+      let jwk = match fields.get("jwk") {
+        Some(Object(jwk)) => jwk
+        _ =>
+          return Err(
+            oauth_error("invalid_proof", "The proof must carry a jwk header"),
+          )
+      }
+      let alg = match fields.get("alg") {
+        Some(String(value)) => value
+        _ => return Err(oauth_error("invalid_proof", "The proof has no alg"))
+      }
+      (jwk, alg)
+    }
+    _ => return Err(oauth_error("invalid_proof", "Malformed proof header"))
+  }
+  let signature = decode_dpop_part(parts[2]) catch {
+    _ => return Err(oauth_error("invalid_proof", "Malformed proof signature"))
+  }
+  let input = @utf8.encode(parts[0].to_owned() + "." + parts[1].to_owned())
+  ignore(
+    verify_dpop_signature(jwk, alg, input, signature) catch {
+      _ =>
+        return Err(
+          oauth_error("invalid_proof", "The proof signature does not verify"),
+        )
+    },
+  )
+  let audience = match claims {
+    { "aud": String(value), .. } => value
+    _ => ""
+  }
+  guard audience == self.provider.issuer else {
+    return Err(
+      oauth_error(
+        "invalid_proof", "The proof audience must be this credential issuer",
+      ),
+    )
+  }
+  let nonce = match claims {
+    { "nonce": String(value), .. } => value
+    _ =>
+      return Err(oauth_error("invalid_proof", "The proof carries no c_nonce"))
+  }
+  guard self.consume_vci_nonce(nonce) else {
+    return Err(oauth_error("invalid_proof", "Unknown or expired c_nonce"))
+  }
+  Ok(())
+}
+
+///|
+/// Issue one JWT-VC (OID4VCI §8) after checking the token, the scope and the
+/// wallet's proof. A fresh `c_nonce` comes back for the next request.
+pub fn AuthorizationServer::issue_credential(
+  self : AuthorizationServer,
+  token : String,
+  request : Json,
+  dpop_jkt~ : String? = None,
+  mtls_cert~ : String? = None,
+) -> Result[Json, OAuthError] {
+  let grant = match self.live_access_grant(token) {
+    Some(grant) => grant
+    None =>
+      return Err(
+        oauth_error("invalid_token", "Invalid or expired access token"),
+      )
+  }
+  if grant.jkt is Some(expected) && dpop_jkt != Some(expected) {
+    return Err(
+      oauth_error("invalid_token", "A matching DPoP proof is required"),
+    )
+  }
+  if grant.cert is Some(expected) &&
+    self.bound_cert(mtls_cert) != Some(expected) {
+    return Err(
+      oauth_error("invalid_token", "A matching client certificate is required"),
+    )
+  }
+  let configuration_id = match request {
+    { "credential_configuration_id": String(value), .. } => value
+    _ =>
+      return Err(
+        oauth_error(
+          "invalid_request", "credential_configuration_id is required",
+        ),
+      )
+  }
+  let configuration = match self.provider.credential(configuration_id) {
+    Some(configuration) => configuration
+    None =>
+      return Err(
+        oauth_error("invalid_request", "Unknown credential configuration"),
+      )
+  }
+  guard grant.request.scopes.contains(configuration.scope) else {
+    return Err(
+      oauth_error(
+        "insufficient_scope", "This token does not grant that credential",
+      ),
+    )
+  }
+  let proof = match request {
+    { "proof": Object(fields), .. } => fields
+    _ => return Err(oauth_error("invalid_proof", "A proof is required"))
+  }
+  let proof_type = match proof.get("proof_type") {
+    Some(String(value)) => value
+    _ => ""
+  }
+  guard proof_type == "jwt" else {
+    return Err(oauth_error("invalid_proof", "Only jwt proofs are supported"))
+  }
+  let jwt = match proof.get("jwt") {
+    Some(String(value)) => value
+    _ => return Err(oauth_error("invalid_proof", "The proof jwt is missing"))
+  }
+  match self.check_credential_proof(jwt) {
+    Ok(_) => ()
+    Err(error) => return Err(error)
+  }
+  let claims = match self.accounts.claims(grant.subject, configuration.claims) {
+    Some(claims) => claims
+    None => return Err(oauth_error("invalid_token", "Unknown subject"))
+  }
+  let subject_claims : Map[String, Json] = Map([])
+  for entry in claims {
+    subject_claims[entry.0] = entry.1
+  }
+  subject_claims["id"] = Json::string(grant.subject)
+  let now = (self.clock)()
+  let types : Array[Json] = [
+    Json::string("VerifiableCredential"),
+    Json::string(configuration.vct),
+  ]
+  let vc : Map[String, Json] = {
+    "type": Json::array(types),
+    "credentialSubject": Json::object(subject_claims),
+  }
+  let document : Map[String, Json] = {
+    "iss": Json::string(self.provider.issuer),
+    "sub": Json::string(grant.subject),
+    "iat": Json::number(now.to_double()),
+    "jti": Json::string((self.random)()),
+    "vc": Json::object(vc),
+  }
+  let credential = (self.sign)(Json::object(document))
+  let nonce = self.issue_vci_nonce()
+  Ok({
+    "format": Json::string(credential_format_jwt_vc),
+    "credential": Json::string(credential),
+    "c_nonce": Json::string(nonce),
+    "c_nonce_expires_in": Json::number(vci_nonce_lifetime.to_double()),
+  })
+}
