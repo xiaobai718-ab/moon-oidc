@@ -589,6 +589,95 @@ fn valid_resource_uri(value : String) -> Bool {
 }
 
 ///|
+/// RFC 8707 §2: one request may name more than one resource server. The list is
+/// deduplicated in request order, and every entry must be an absolute URI this
+/// deployment registered — one unknown entry rejects the whole request rather
+/// than quietly minting a narrower token than the client asked for.
+fn normalize_resources(
+  provider : Provider,
+  values : Array[String],
+) -> Result[Array[String], OAuthError] {
+  for value in values {
+    guard valid_resource_uri(value) && provider.accepts_resource(value) else {
+      return Err(
+        oauth_error(
+          "invalid_target", "Unsupported or malformed resource indicator",
+        ),
+      )
+    }
+  }
+  Ok(unique_resources(values))
+}
+
+///|
+/// A resource list with duplicates and request order removed, which is the set a
+/// grant actually names.
+fn unique_resources(values : Array[String]) -> Array[String] {
+  let unique : Array[String] = []
+  for value in values {
+    if !unique.contains(value) {
+      unique.push(value)
+    }
+  }
+  unique
+}
+
+///|
+/// Whether two resource lists name the same set of resource servers, whatever
+/// order the requests spelled them in and however often a client repeated one.
+fn same_resource_set(a : Array[String], b : Array[String]) -> Bool {
+  let left = unique_resources(a)
+  let right = unique_resources(b)
+  left.length() == right.length() && left.all(item => right.contains(item))
+}
+
+///|
+/// The `aud` member of a token minted for these resources (RFC 7519 §4.1.3): the
+/// client itself is the audience when the grant names no resource server, a
+/// string when it names one, and an array of strings when it names several.
+fn audience_claim(resources : Array[String], fallback : String) -> Json {
+  match resources {
+    [] => Json::string(fallback)
+    [only] => Json::string(only)
+    several => Json::array(several.map(Json::string))
+  }
+}
+
+///|
+/// Write a resource list into a snapshot or store record. One resource stays a
+/// string so documents written before multi-resource support restore unchanged.
+fn write_resources(
+  fields : Map[String, Json],
+  resources : Array[String],
+) -> Unit {
+  match resources {
+    [] => ()
+    [only] => fields["resource"] = Json::string(only)
+    several => fields["resource"] = Json::array(several.map(Json::string))
+  }
+}
+
+///|
+/// Read a resource list back from a snapshot or store record, accepting both the
+/// single string older documents carry and the array a multi-resource grant
+/// writes. A malformed member yields no resources, matching how this field has
+/// always been tolerated.
+fn read_resources(json : Json) -> Array[String] {
+  match json {
+    { "resource": String(value), .. } => [value]
+    { "resource": Array(items), .. } => {
+      let values : Array[String] = []
+      for item in items {
+        guard item is String(value) else { return [] }
+        values.push(value)
+      }
+      values
+    }
+    _ => []
+  }
+}
+
+///|
 /// OIDC Core 5.2: an encrypted ID Token needs an algorithm this build can seal
 /// with and a registered asymmetric key to seal it to. `RSA1_5` is refused on
 /// purpose: its padding oracle is the reason `RSA-OAEP` exists.

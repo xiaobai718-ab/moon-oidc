@@ -35,7 +35,7 @@ fn valid_request() -> AuthorizationRequest {
     nonce: Some("caller-nonce"),
     prompt: None,
     max_age: None,
-    resource: None,
+    resources: [],
   }
 }
 

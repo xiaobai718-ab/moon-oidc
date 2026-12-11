@@ -24,7 +24,7 @@ priv struct DeviceGrant {
   status : String
   subject : String?
   auth_time : Int64?
-  resource : String?
+  resources : Array[String]
 }
 
 ///|
@@ -64,9 +64,7 @@ fn device_entry(grant : DeviceGrant) -> Json {
   if grant.auth_time is Some(auth_time) {
     fields["auth_time"] = Json::number(auth_time.to_double())
   }
-  if grant.resource is Some(resource) {
-    fields["resource"] = Json::string(resource)
-  }
+  write_resources(fields, grant.resources)
   Json::object(fields)
 }
 
@@ -98,10 +96,7 @@ fn device_restore(json : Json) -> DeviceGrant? {
     { "auth_time": Number(value, ..), .. } => Some(value.to_int64())
     _ => None
   }
-  let resource = match json {
-    { "resource": String(value), .. } => Some(value)
-    _ => None
-  }
+  let resources = read_resources(json)
   Some({
     client_id,
     user_code,
@@ -112,7 +107,7 @@ fn device_restore(json : Json) -> DeviceGrant? {
     status,
     subject,
     auth_time,
-    resource,
+    resources,
   })
 }
 
@@ -241,7 +236,7 @@ fn oauth_scopes(
 fn synthetic_authorization(
   client_id : String,
   scopes : Array[String],
-  resource : String?,
+  resources : Array[String],
 ) -> ValidatedAuthorization {
   {
     client_id,
@@ -254,7 +249,7 @@ fn synthetic_authorization(
     nonce: None,
     prompt: [],
     max_age: None,
-    resource,
+    resources,
   }
 }
 
@@ -265,7 +260,7 @@ pub fn AuthorizationServer::device_authorize(
   self : AuthorizationServer,
   client_id : String,
   scope : String?,
-  resource~ : String? = None,
+  resources~ : Array[String] = [],
 ) -> Result[Json, OAuthError] {
   let client = match self.provider.client(client_id) {
     Some(client) => client
@@ -276,17 +271,10 @@ pub fn AuthorizationServer::device_authorize(
     Err(error) => return Err(error)
   }
   // RFC 8707 applies to the device grant too: the audience is chosen here and
-  // only a registered resource is accepted.
-  let resource = match resource {
-    Some(value) => {
-      guard self.provider.accepts_resource(value) else {
-        return Err(
-          oauth_error("invalid_target", "Unsupported resource indicator"),
-        )
-      }
-      Some(value)
-    }
-    None => None
+  // only registered resources are accepted.
+  let resources = match normalize_resources(self.provider, resources) {
+    Ok(resources) => resources
+    Err(error) => return Err(error)
   }
   self.cleanup_device()
   guard self.store.count("device") < 1024 else {
@@ -306,7 +294,7 @@ pub fn AuthorizationServer::device_authorize(
     status: "pending",
     subject: None,
     auth_time: None,
-    resource,
+    resources,
   }
   (self.store.put)(device_key(device_code), device_entry(grant))
   (self.store.put)(user_code_key(user_code), Json::string(device_code))
@@ -392,13 +380,13 @@ fn AuthorizationServer::issue_device_tokens(
   scopes : Array[String],
   jkt : String?,
   cert : String?,
-  resource : String?,
+  resources : Array[String],
 ) -> Result[Json, OAuthError] {
   guard self.store.count("access") < 4096 else {
     return Err(oauth_error("temporarily_unavailable", "Too many active grants"))
   }
   let now = (self.clock)()
-  let request = synthetic_authorization(client_id, scopes.copy(), resource)
+  let request = synthetic_authorization(client_id, scopes.copy(), resources)
   let access_token = self.issue_access_token(
     request,
     subject,
@@ -419,7 +407,7 @@ fn AuthorizationServer::issue_device_tokens(
     sid: None,
     jkt,
     cert,
-    resource: None,
+    resources: resources.copy(),
     used: false,
   }
   (self.store.put)(store_key("family", access_token), Json::string(family))
@@ -536,7 +524,7 @@ pub fn AuthorizationServer::device_token(
         current.scopes,
         dpop_jkt,
         self.bound_cert(mtls_cert),
-        current.resource,
+        current.resources,
       )
     }
     _ => Err(oauth_error("invalid_grant", "Invalid device authorization"))
@@ -556,7 +544,7 @@ pub fn AuthorizationServer::client_credentials(
   tls_client_subject~ : String? = None,
   dpop_jkt~ : String? = None,
   mtls_cert~ : String? = None,
-  resource~ : String? = None,
+  resources~ : Array[String] = [],
 ) -> Result[Json, OAuthError] {
   let client = match
     self.provider.authenticate_client(
@@ -582,24 +570,17 @@ pub fn AuthorizationServer::client_credentials(
     Ok(scopes) => scopes
     Err(error) => return Err(error)
   }
-  // RFC 8707: client_credentials names its resource server here; the audience is
-  // only ever a resource this deployment registered.
-  let resource = match resource {
-    Some(value) => {
-      guard self.provider.accepts_resource(value) else {
-        return Err(
-          oauth_error("invalid_target", "Unsupported resource indicator"),
-        )
-      }
-      Some(value)
-    }
-    None => None
+  // RFC 8707: client_credentials names its resource servers here; the audience
+  // is only ever a resource this deployment registered.
+  let resources = match normalize_resources(self.provider, resources) {
+    Ok(resources) => resources
+    Err(error) => return Err(error)
   }
   guard self.store.count("access") < 4096 else {
     return Err(oauth_error("temporarily_unavailable", "Too many active grants"))
   }
   let now = (self.clock)()
-  let request = synthetic_authorization(client_id, scopes.copy(), resource)
+  let request = synthetic_authorization(client_id, scopes.copy(), resources)
   let access_token = self.issue_access_token(
     request,
     client_id,

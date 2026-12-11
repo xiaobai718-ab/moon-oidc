@@ -291,7 +291,10 @@ async fn main {
           }
           let fields = parse_form(read_body(conn))
           let cookies = parse_cookies(req.headers.get("Cookie").unwrap_or(""))
-          let cookie_value = required(cookies, "moon_oidc")
+          let cookie_value = required_value(
+            cookies.get("moon_oidc"),
+            "moon_oidc",
+          )
           let decision = fields.get("consent") == Some("yes")
           let consent_only = fields.get("mode") == Some("consent")
           let browser_part = cookie_value
@@ -353,7 +356,7 @@ async fn main {
           let params = if query.length() == 2 {
             parse_form(query[1].to_owned())
           } else {
-            Map([])
+            empty_form()
           }
           let cookies = parse_cookies(req.headers.get("Cookie").unwrap_or(""))
           let sid = match cookies.get("moon_oidc") {
@@ -554,7 +557,7 @@ async fn main {
                     tls_client_subject~,
                     dpop_jkt~,
                     mtls_cert~,
-                    resource=fields.get("resource"),
+                    resources=fields.resources,
                   ) {
                   Ok(tokens) => {
                     persist_state(engine, state_path)
@@ -590,7 +593,7 @@ async fn main {
               tls_client_subject=tls_subject,
               dpop_jkt~,
               mtls_cert~,
-              resource=fields.get("resource"),
+              resources=fields.resources,
               scope=fields.get("scope"),
             )
             // Rotation changed durable state whether or not it succeeded (a
@@ -661,7 +664,7 @@ async fn main {
               tls_client_subject=tls_subject,
               dpop_jkt~,
               mtls_cert~,
-              resource=fields.get("resource"),
+              resources=fields.resources,
             )
             persist_state(engine, state_path)
             match result {
@@ -711,7 +714,7 @@ async fn main {
                 engine.device_authorize(
                   client.client_id,
                   fields.get("scope"),
-                  resource=fields.get("resource"),
+                  resources=fields.resources,
                 ) {
                 Ok(document) => respond(conn, 200, document)
                 Err(e) =>
@@ -733,7 +736,7 @@ async fn main {
           let params = if query.length() == 2 {
             parse_form(query[1].to_owned())
           } else {
-            Map([])
+            empty_form()
           }
           let raw_code = params.get("user_code").unwrap_or("")
           let session = request_session(req, engine)
@@ -788,7 +791,7 @@ async fn main {
           let params = if query.length() == 2 {
             parse_form(query[1].to_owned())
           } else {
-            Map([])
+            empty_form()
           }
           let auth = req.headers.get("Authorization").unwrap_or("")
           let token = if auth.has_prefix("Bearer ") {
@@ -1183,7 +1186,7 @@ async fn complete_device_approval(
   engine : @oidc.AuthorizationServer,
   accounts : @oidc.AccountStore,
   info : @oidc.DeviceAuthorization,
-  fields : Map[String, String],
+  fields : Form,
   session : @oidc.Session?,
 ) -> Unit {
   let decision = fields.get("consent") == Some("yes")
@@ -1236,7 +1239,7 @@ async fn complete_device_approval(
 ///|
 fn authorization_request_from_fields(
   client_id : String,
-  fields : Map[String, String],
+  fields : Form,
 ) -> @oidc.AuthorizationRequest raise BadInput {
   {
     client_id,
@@ -1250,7 +1253,7 @@ fn authorization_request_from_fields(
     nonce: fields.get("nonce"),
     prompt: fields.get("prompt"),
     max_age: parse_max_age(fields.get("max_age")),
-    resource: fields.get("resource"),
+    resources: fields.resources,
   }
 }
 
@@ -1258,7 +1261,7 @@ fn authorization_request_from_fields(
 fn request_from_par_fields(
   client : @oidc.Client,
   provider : @oidc.Provider,
-  fields : Map[String, String],
+  fields : Form,
   now : Int64,
 ) -> @oidc.AuthorizationRequest raise BadInput {
   match fields.get("request") {
@@ -1286,7 +1289,7 @@ fn request_from_par_fields(
 fn resolve_authorization_request(
   engine : @oidc.AuthorizationServer,
   provider : @oidc.Provider,
-  fields : Map[String, String],
+  fields : Form,
   now : Int64,
 ) -> @oidc.AuthorizationRequest raise BadInput {
   match fields.get("request_uri") {
@@ -1347,7 +1350,7 @@ fn resolve_authorization_request(
 /// taken from the assertion subject (which the Provider verifies afterwards).
 fn resolve_client(
   authorization : String,
-  fields : Map[String, String],
+  fields : Form,
   tls_subject : String?,
 ) -> (String, String?, String?, String?, String?) raise BadInput {
   let basic = if authorization.has_prefix("Basic ") {
@@ -1464,14 +1467,16 @@ async fn read_body(conn : @http.ServerConnection) -> String {
 }
 
 ///|
-fn required(
-  fields : Map[String, String],
-  name : String,
-) -> String raise BadInput {
-  guard fields.get(name) is Some(value) && !value.is_empty() else {
+fn required_value(value : String?, name : String) -> String raise BadInput {
+  guard value is Some(value) && !value.is_empty() else {
     raise BadInput("Missing " + name)
   }
   value
+}
+
+///|
+fn required(fields : Form, name : String) -> String raise BadInput {
+  required_value(fields.get(name), name)
 }
 
 ///|
@@ -1489,17 +1494,42 @@ fn parse_cookies(raw : String) -> Map[String, String] raise BadInput {
 }
 
 ///|
-fn parse_form(raw : String) -> Map[String, String] raise {
+/// Parsed request parameters, from a form body or a query string. Every name is
+/// single-valued (RFC 6749 §3.1) except `resource`, which RFC 8707 §2 lets a
+/// client repeat to name several resource servers.
+struct Form {
+  values : Map[String, String]
+  resources : Array[String]
+}
+
+///|
+fn Form::get(self : Form, name : String) -> String? {
+  self.values.get(name)
+}
+
+///|
+fn empty_form() -> Form {
+  { values: Map([]), resources: [], }
+}
+
+///|
+fn parse_form(raw : String) -> Form raise {
   guard raw.length() <= 8192 else { raise BadInput("Parameters exceed 8 KiB") }
-  let fields : Map[String, String] = Map([])
+  let values : Map[String, String] = Map([])
+  let resources : Array[String] = []
   for part in raw.split("&") {
     let pair = part.split("=").collect()
     guard pair.length() == 2 else { raise BadInput("Malformed parameters") }
     let key = form_decode(pair[0].to_owned())
-    guard !fields.contains(key) else { raise BadInput("Duplicate parameter") }
-    fields[key] = form_decode(pair[1].to_owned())
+    let value = form_decode(pair[1].to_owned())
+    if key == "resource" {
+      resources.push(value)
+      continue
+    }
+    guard !values.contains(key) else { raise BadInput("Duplicate parameter") }
+    values[key] = value
   }
-  fields
+  { values, resources, }
 }
 
 ///|

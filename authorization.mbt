@@ -13,7 +13,7 @@ pub(all) struct AuthorizationRequest {
   nonce : String?
   prompt : String?
   max_age : Int64?
-  resource : String?
+  resources : Array[String]
 }
 
 ///|
@@ -30,7 +30,7 @@ pub(all) struct ValidatedAuthorization {
   nonce : String?
   prompt : Array[String]
   max_age : Int64?
-  resource : String?
+  resources : Array[String]
 }
 
 ///|
@@ -240,19 +240,10 @@ fn Provider::validate_authorization_params(
       oauth_error("invalid_request", "A valid S256 challenge is required"),
     )
   }
-  // RFC 8707: the audience is only ever a resource this deployment registered.
-  let resource = match request.resource {
-    Some(value) => {
-      guard valid_resource_uri(value) && self.accepts_resource(value) else {
-        return Err(
-          oauth_error(
-            "invalid_target", "Unsupported or malformed resource indicator",
-          ),
-        )
-      }
-      Some(value)
-    }
-    None => None
+  // RFC 8707: every audience is only ever a resource this deployment registered.
+  let resources = match normalize_resources(self, request.resources) {
+    Ok(resources) => resources
+    Err(error) => return Err(error)
   }
   Ok({
     client_id: request.client_id,
@@ -265,7 +256,7 @@ fn Provider::validate_authorization_params(
     nonce: request.nonce,
     prompt,
     max_age,
-    resource,
+    resources,
   })
 }
 

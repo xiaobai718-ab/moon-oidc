@@ -50,7 +50,7 @@ priv struct RefreshGrant {
   sid : String?
   jkt : String?
   cert : String?
-  resource : String?
+  resources : Array[String]
   mut used : Bool
 }
 
@@ -376,16 +376,12 @@ fn AuthorizationServer::issue_access_token(
   cert~ : String? = None,
 ) -> String {
   let now = (self.clock)()
-  // RFC 8707: a token minted for a resource server names that server, otherwise
-  // the client itself is the only audience.
-  let audience = match request.resource {
-    Some(resource) => resource
-    None => request.client_id
-  }
+  // RFC 8707: a token minted for resource servers names them, otherwise the
+  // client itself is the only audience.
   let claims : Map[String, Json] = {
     "iss": Json::string(self.provider.issuer),
     "sub": Json::string(subject),
-    "aud": Json::string(audience),
+    "aud": audience_claim(request.resources, request.client_id),
     "client_id": Json::string(request.client_id),
     "scope": Json::string(request.scopes.join(" ")),
     "iat": Json::number(now.to_double()),
@@ -883,7 +879,7 @@ pub(all) struct CodeTicket {
   auth_time : Int64
   expires : Int64
   sid : String?
-  resource : String?
+  resources : Array[String]
 }
 
 ///|
@@ -912,9 +908,7 @@ fn grant_snapshot(grant : CodeGrant) -> Json {
   if grant.cert is Some(cert) {
     fields["cert"] = Json::string(cert)
   }
-  if grant.request.resource is Some(resource) {
-    fields["resource"] = Json::string(resource)
-  }
+  write_resources(fields, grant.request.resources)
   Json::object(fields)
 }
 
@@ -954,10 +948,7 @@ fn grant_restore(json : Json) -> CodeGrant? {
     { "cert": String(value), .. } => Some(value)
     _ => None
   }
-  let resource = match json {
-    { "resource": String(value), .. } => Some(value)
-    _ => None
-  }
+  let resources = read_resources(json)
   Some({
     request: {
       client_id,
@@ -970,7 +961,7 @@ fn grant_restore(json : Json) -> CodeGrant? {
       nonce,
       prompt: [],
       max_age: None,
-      resource,
+      resources,
     },
     subject,
     auth_time: auth_time.to_int64(),
@@ -1038,10 +1029,7 @@ fn refresh_restore(json : Json) -> RefreshGrant? {
     { "cert": String(value), .. } => Some(value)
     _ => None
   }
-  let resource = match json {
-    { "resource": String(value), .. } => Some(value)
-    _ => None
-  }
+  let resources = read_resources(json)
   Some({
     family,
     client_id,
@@ -1052,7 +1040,7 @@ fn refresh_restore(json : Json) -> RefreshGrant? {
     sid,
     jkt,
     cert,
-    resource,
+    resources,
     used,
   })
 }
@@ -1090,9 +1078,7 @@ fn refresh_entry(token : String, grant : RefreshGrant) -> Json {
   if grant.cert is Some(cert) {
     fields["cert"] = Json::string(cert)
   }
-  if grant.resource is Some(resource) {
-    fields["resource"] = Json::string(resource)
-  }
+  write_resources(fields, grant.resources)
   Json::object(fields)
 }
 
@@ -1290,7 +1276,7 @@ fn CodeGrant::ticket(self : CodeGrant, code : String) -> CodeTicket {
     auth_time: self.auth_time,
     expires: self.expires,
     sid: self.sid,
-    resource: self.request.resource,
+    resources: self.request.resources,
   }
 }
 
@@ -1308,7 +1294,7 @@ fn CodeTicket::grant(self : CodeTicket) -> CodeGrant {
       nonce: self.nonce,
       prompt: [],
       max_age: None,
-      resource: self.resource,
+      resources: self.resources,
     },
     subject: self.subject,
     auth_time: self.auth_time,
@@ -1362,7 +1348,7 @@ pub fn AuthorizationServer::redeem(
   tls_client_subject~ : String? = None,
   dpop_jkt~ : String? = None,
   mtls_cert~ : String? = None,
-  resource~ : String? = None,
+  resources~ : Array[String] = [],
 ) -> Result[Json, OAuthError] {
   match
     self.provider.authenticate_client(
@@ -1390,8 +1376,8 @@ pub fn AuthorizationServer::redeem(
   }
   // RFC 8707 §2.2: the token request may repeat the audience the user approved,
   // but it may not substitute a different one.
-  if resource is Some(requested) &&
-    ticket.grant().request.resource != Some(requested) {
+  if !resources.is_empty() &&
+    !same_resource_set(resources, ticket.grant().request.resources) {
     return Err(
       oauth_error("invalid_target", "Token request changed the resource"),
     )
@@ -1443,7 +1429,7 @@ pub fn AuthorizationServer::redeem(
     sid: ticket.sid,
     jkt: dpop_jkt,
     cert,
-    resource: ticket.grant().request.resource,
+    resources: ticket.grant().request.resources,
     used: false,
   }
   (self.store.put)(store_key("family", access_token), Json::string(family))
@@ -1478,7 +1464,7 @@ pub fn AuthorizationServer::exchange(
   tls_client_subject~ : String? = None,
   dpop_jkt~ : String? = None,
   mtls_cert~ : String? = None,
-  resource~ : String? = None,
+  resources~ : Array[String] = [],
 ) -> Result[Json, OAuthError] {
   match self.consume(code) {
     Some(ticket) =>
@@ -1493,7 +1479,7 @@ pub fn AuthorizationServer::exchange(
         tls_client_subject~,
         dpop_jkt~,
         mtls_cert~,
-        resource~,
+        resources~,
       )
     None =>
       Err(
@@ -1547,7 +1533,7 @@ pub fn AuthorizationServer::refresh(
   tls_client_subject~ : String? = None,
   dpop_jkt~ : String? = None,
   mtls_cert~ : String? = None,
-  resource~ : String? = None,
+  resources~ : Array[String] = [],
   scope~ : String? = None,
 ) -> Result[Json, OAuthError] {
   match
@@ -1599,7 +1585,7 @@ pub fn AuthorizationServer::refresh(
     }
   }
   // RFC 8707 §2.2: a resource-bound refresh keeps its audience.
-  if resource is Some(requested) && grant.resource != Some(requested) {
+  if !resources.is_empty() && !same_resource_set(resources, grant.resources) {
     return Err(
       oauth_error("invalid_target", "Refresh asked for a different resource"),
     )
@@ -1660,7 +1646,7 @@ pub fn AuthorizationServer::refresh(
     nonce: None,
     prompt: [],
     max_age: None,
-    resource: grant.resource,
+    resources: grant.resources,
   }
   let access_token = self.issue_access_token(
     request,
@@ -1690,7 +1676,7 @@ pub fn AuthorizationServer::refresh(
     sid: grant.sid,
     jkt,
     cert,
-    resource: grant.resource,
+    resources: grant.resources,
     used: false,
   }
   (self.store.put)(
@@ -1771,8 +1757,11 @@ pub fn AuthorizationServer::introspect(
             if confirmation(grant.jkt, grant.cert) is Some(cnf) {
               response["cnf"] = cnf
             }
-            if grant.request.resource is Some(resource) {
-              response["aud"] = Json::string(resource)
+            if !grant.request.resources.is_empty() {
+              response["aud"] = audience_claim(
+                grant.request.resources,
+                client_id,
+              )
             }
             return Json::object(response)
           }
@@ -1797,8 +1786,8 @@ pub fn AuthorizationServer::introspect(
             if confirmation(grant.jkt, grant.cert) is Some(cnf) {
               response["cnf"] = cnf
             }
-            if grant.resource is Some(resource) {
-              response["aud"] = Json::string(resource)
+            if !grant.resources.is_empty() {
+              response["aud"] = audience_claim(grant.resources, client_id)
             }
             return Json::object(response)
           }
@@ -1843,7 +1832,7 @@ pub fn AuthorizationServer::userinfo(
   // so only a token issued with the `openid` scope may reach it.
   // RFC 8707: a token minted for a resource server is not an identity token,
   // so it cannot be used at UserInfo whatever its scopes say.
-  guard grant.request.resource is None else {
+  guard grant.request.resources.is_empty() else {
     return Err(
       oauth_error(
         "invalid_token", "Token audience prevents accessing the userinfo endpoint",

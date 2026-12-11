@@ -13,7 +13,7 @@
 | 令牌 | ID Token = RS256 JWT；Access Token = RS256 JWT；Refresh Token = 不透明且每次轮换 | DPoP（ES256）可绑定 |
 | 扩展 | PAR（RFC 9126）、JAR（RFC 9101）、JARM、动态注册（RFC 7591/7592）、device（RFC 8628）、撤销/内省、RP 发起退出、back-channel logout、DPoP（RFC 9449）、mTLS 绑定、资源指示符（RFC 8707）、加密 ID Token | 无（JWE 已接入） |
 
-**不做（本期边界）**：implicit 单独响应类型、CIBA、VCI/credential 端点、JWE ID Token、resource indicators。`prompt` 支持 `none`/`login`/`consent`，并把 `select_account` 按重新认证处理（没有账号选择页）；`max_age` 支持强制重认证；开启 `certificate_bound_access_tokens` 时 access/refresh token 会绑定到代理转发的客户端证书；JARM 的四种签名响应模式均已实现。逐条原因见 §4。
+**不做（本期边界）**：implicit 单独响应类型、CIBA、VCI/credential 端点。`prompt` 支持 `none`/`login`/`consent`，并把 `select_account` 按重新认证处理（没有账号选择页）；`max_age` 支持强制重认证；开启 `certificate_bound_access_tokens` 时 access/refresh token 会绑定到代理转发的客户端证书；JARM 的四种签名响应模式均已实现。逐条原因见 §4。
 
 ## 2. 规范条款 → 测试
 
@@ -70,7 +70,7 @@
 | 3.1.3.6 | ID Token 必需 claims（`iss`/`sub`/`aud`/`iat`/`exp`/`auth_time`） | `the ID Token carries the claim set OIDC Core 3.1.3.6 requires`（`s8_wbtest.mbt`） | ✅ |
 | 3.1.3.6 | `nonce` 回显 | `hybrid responses carry the requested front-channel artifacts`、上条 | ✅ |
 | 3.1.3.6 | `c_hash` 绑定授权码 | `hybrid responses carry the requested front-channel artifacts` | ✅ |
-| 3.1.3.6 | 单 audience 时不发 `azp` | 上条 s8 测试 | ◐（仅单 `aud` 场景；无多 audience） |
+| 3.1.3.6 | 单 audience 时不发 `azp` | 上条 s8 测试 | ◐（本 profile 的 ID Token 恒只有 `client_id` 一个 audience——资源 audience 只出现在 access token，因此永远走“不发 `azp`”这条分支，没有多 audience 场景可测） |
 | 3.2.2.9 | `at_hash` 绑定前通道 access token | `hybrid responses carry the requested front-channel artifacts` | ✅ |
 | 3.1.2.1 | 不在 profile 内的 `response_type` 拒绝 | `implicit response type is outside this code flow profile` | ✅ |
 | 3.1.2.1 | hybrid 响应类型无序集合 | `hybrid response types are order independent and modes are checked` | ✅ |
@@ -196,7 +196,11 @@
 | §2.2 | 刷新与轮换保留 audience；`client_credentials` 可在 token 请求里指定资源 | `an authorized resource becomes the access token audience`、`client_credentials names its resource server` | ✅ |
 | — | `aud` 为资源的令牌不能用于 `/userinfo`（它是资源令牌，不是身份令牌） | `an authorized resource becomes the access token audience` | ✅ |
 | §2.2 | device 流也接受 `resource`（`/device_authorization`），未登记同样 `invalid_target` | `the device grant carries its resource into the access token`（`s15_wbtest.mbt`） | ✅ |
-| — | 同一令牌只支持单一 audience（数组 `aud` 未做） | 未实现（需数组 audience） | ◐ |
+| §2 | 一个请求可以点名多个资源；重复同一个 URI 只算一次 | `a repeated resource is one audience`（`s15_wbtest.mbt`） | ✅ |
+| §2.2 | 多资源令牌的 `aud` 是数组（RFC 7519 §4.1.3）；单资源仍是字符串，与旧行为一致 | `a grant for two resources carries both in aud`、`client_credentials can name several resources` | ✅ |
+| §2.2 | token 请求重复的资源集合必须与授权时一致（顺序无关）；只重复一部分也是另一种 audience | `the token request repeats the granted resource set` | ✅ |
+| §2.2 | 多资源 audience 随刷新轮换保留（含 device 流签发的 refresh），并进入内省响应 | `a grant for two resources carries both in aud`、`the device grant carries its resource into the access token` | ✅ |
+| — | 资源列表的快照编码兼容旧的单一字符串形式 | `a resource list round-trips through a store record` | ✅ |
 
 ### 2.14 加密 ID Token（OIDC Core 5.2 / RFC 7516）
 
@@ -273,6 +277,9 @@
 | token 请求换成另一个资源 | `invalid_target` | `the token request cannot substitute another resource` |
 | 刷新换成另一个资源 | `invalid_target`，且不消耗刷新令牌 | `a refresh cannot move to another resource` |
 | 用资源令牌调 `/userinfo` | `invalid_token` | `an authorized resource becomes the access token audience` |
+| token 请求只重复了多资源授权的一部分 | `invalid_target` | `the token request repeats the granted resource set` |
+| 多资源授权里有一个未登记的资源 | `invalid_target`（整单拒绝，不静默缩窄） | `client_credentials can name several resources` |
+| 表单里重复 `resource` 以外的参数 | 400 参数错误 | `parse_form accepts repeated resource parameters only`（`cmd/server`） |
 | device 授权请求未登记的资源 | `invalid_target` | `the device grant carries its resource into the access token` |
 | `claims` 要求无法提供的 essential claim | `invalid_request` | `userinfo returns only the claims the caller asked for` |
 | `claims` 不是对象 / `userinfo` 不是对象 / 条目不是 null 或对象 | `invalid_request` | 同上 |
@@ -294,7 +301,7 @@
 ```sh
 moon fmt --check
 moon check --target native --deny-warn
-moon test --target native --deny-warn   # 164 项，含本文引用的全部断言
+moon test --target native --deny-warn   # 170 项，含本文引用的全部断言
 moon build --target native --deny-warn
 ```
 

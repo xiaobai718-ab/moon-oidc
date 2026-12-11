@@ -16,10 +16,10 @@ fn assertion_with_subject(subject : String) -> String {
 ///|
 test "resolve_client reads JWT assertion fields and derives client_id" {
   let assertion = assertion_with_subject("jwt-app")
-  let fields : Map[String, String] = {
+  let fields = form_of({
     "client_assertion": assertion,
     "client_assertion_type": @oidc.client_assertion_type_jwt,
-  }
+  })
   let (client_id, secret, parsed, assertion_type, tls) = resolve_client(
     "",
     fields,
@@ -35,11 +35,11 @@ test "resolve_client reads JWT assertion fields and derives client_id" {
 ///|
 test "resolve_client refuses two credential kinds at once" {
   let assertion = assertion_with_subject("jwt-app")
-  let fields : Map[String, String] = {
+  let fields = form_of({
     "client_id": "jwt-app",
     "client_secret": "secret",
     "client_assertion": assertion,
-  }
+  })
   let rejected = Ref(false)
   (resolve_client("", fields, None) |> ignore) catch {
     BadInput(_) => rejected.val = true
@@ -139,18 +139,18 @@ test "request_uri parameters cannot be tampered with at authorize" {
     nonce: Some("nonce"),
     prompt: None,
     max_age: None,
-    resource: None,
+    resources: [],
   }
   let pushed = engine.push_authorization(original, "demo-web").unwrap()
   guard pushed is { "request_uri": String(request_uri), .. } else {
     fail("expected a request_uri")
   }
-  let fields : Map[String, String] = {
+  let fields = form_of({
     "request_uri": request_uri,
     "client_id": "demo-web",
     "scope": "openid profile email",
     "redirect_uri": "https://evil.example/callback",
-  }
+  })
   let request = resolve_authorization_request(engine, provider, fields, 1000L)
   assert_eq(request.scope, "openid profile")
   assert_eq(request.redirect_uri, "http://127.0.0.1:8080/callback")
@@ -586,4 +586,29 @@ fn dpop_rsa_header(alg : String, key : @rsa.PrivateKey) -> Json {
   let n = @base64.encode(public.modulus(), padding=false, url_safe=true)
   let e = @base64.encode(public.exponent(), padding=false, url_safe=true)
   { "typ": "dpop+jwt", "alg": alg, "jwk": { "kty": "RSA", "n": n, "e": e } }
+}
+
+///|
+/// A parsed-parameter record with no resource indicators, which is what every
+/// request that does not name a resource server carries.
+fn form_of(values : Map[String, String]) -> Form {
+  { values, resources: [], }
+}
+
+///|
+test "parse_form accepts repeated resource parameters only" {
+  // RFC 8707 §2 lets `resource` appear more than once; every other name stays
+  // single-valued, so a duplicate is still a request error.
+  let parsed = parse_form(
+    "client_id=demo-web&resource=https%3A%2F%2Fapi.example.com&resource=https%3A%2F%2Fb.example.com",
+  )
+  assert_eq(parsed.get("client_id"), Some("demo-web"))
+  assert_eq(parsed.resources, [
+    "https://api.example.com", "https://b.example.com",
+  ])
+  let duplicate = Ref(false)
+  (parse_form("a=1&a=2") |> ignore) catch {
+    _ => duplicate.val = true
+  }
+  assert_true(duplicate.val)
 }

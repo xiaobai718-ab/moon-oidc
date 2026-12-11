@@ -7,6 +7,7 @@ package "xiaobai718-ab/moon-oidc/cmd/server"
 type BadInput
 
 // Types and methods
+type Form
 
 // Type aliases
 

@@ -179,6 +179,16 @@
 - OIDC Core 5.5 的 UserInfo `claims` 参数：只返回 `userinfo` 成员里点名的 claim（`sub` 总是返回），`essential` 且无法提供时 `invalid_request`，形状错误同样拒绝；
 - 已完成（2026-12-09）：3 条新断言（`s5`/`s14`/`s15`），合计 164 项测试。CONFORMANCE §4 只剩“数组 audience”与明确不做的项目。
 
+### S18 多资源指示符（RFC 8707 数组 audience）
+
+- 请求模型从单个 `resource : String?` 改为 `resources : Array[String]`，授权请求（含 PAR/JAR）、device 授权、`client_credentials`、过滤后的 `ValidatedAuthorization` 与 code/refresh/device 记录全部跟随；
+- 新增共享助手（`config.mbt`）：`normalize_resources`（按请求顺序去重，任一条不合法或未登记即整单 `invalid_target`）、`audience_claim`（0 个 → client_id 字符串，1 个 → 字符串，多个 → 数组）、`same_resource_set`（顺序无关集合比较）、`write_resources`/`read_resources`（快照里单资源仍写字符串，多资源写数组，读取两者都接受）；
+- `aud` 变为数组时仍遵循 RFC 7519 §4.1.3；ID Token 的 `aud` 不变（恒为 client_id），资源 audience 只出现在 access token；
+- token 请求与刷新请求重复的资源集合必须与授权时一致，只重复一部分也是“换成另一个 audience”（`invalid_target`）；集合比较忽略顺序与重复；
+- 顺带修掉一个 S17 遗留 bug：device 流签发的 refresh token 过去没有携带资源，轮换后 access token 的 `aud` 会退回 client_id；现在 refresh grant 复制 device 授权的资源列表；
+- HTTP 层：`parse_form` 返回 `Form`（值 + 资源列表），`resource` 是唯一允许重复的参数（RFC 8707 §2），其余参数重复仍是 400；
+- 已完成（2026-12-09）：6 条新断言（`s15_wbtest.mbt` 与 `cmd/server`），合计 170 项测试。CONFORMANCE §4 只剩 JWE 的 CBC-HS `enc` 族与明确不做的项目。
+
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。

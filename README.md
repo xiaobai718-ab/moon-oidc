@@ -55,7 +55,7 @@ python scripts/client_demo.py --report docs/mvp-example.json
 - `token_endpoint_auth_method` 可为 `none`（默认，public client）、`client_secret_basic`、`client_secret_post`、`client_secret_jwt`、`private_key_jwt` 或 `tls_client_auth`。凭据必须与方法匹配：basic/post 用 `client_secret_hash`（PBKDF2）；`client_secret_jwt` 用 `client_secret_jwt_key`（HS256 共享密钥，配置里是明文，必须像任何客户端密钥一样保护）；`private_key_jwt` 用 `client_jwks`（内联 RSA `{kid,n,e}` 公钥，不含私钥）；`tls_client_auth` 用 `tls_client_auth_subject`，并且顶层必须显式设置 `"trust_proxy_client_cert": true`，服务只信任可信代理写入的 `X-Client-Cert-Subject`。凭据缺失、多套并用或不匹配都会返回 401，不会退化成无认证。
 - 顶层 `"certificate_bound_access_tokens": true`（需同时开启 `trust_proxy_client_cert`）让签发的 access/refresh token 绑定到客户端证书：代理转发 base64 DER 的 `X-Client-Cert`，服务自己算 SHA-256，写入 `cnf["x5t#S256"]`；绑定的令牌后续调用 `/userinfo` 或刷新时必须给出相同证书，`/introspect` 会返回 `cnf`。
 - 顶层 `"require_dpop_nonce": true` 要求带 DPoP proof 的请求使用服务当前发布的 nonce：缺失或过期时返回 `use_dpop_nonce` 并在 `DPoP-Nonce` 头里给出新值，客户端重试即可。
-- 顶层 `"resources": ["https://api.example.com"]` 列出愿意为之签发令牌的资源（RFC 8707）：授权请求或 token 请求带 `resource` 时，access token 的 `aud` 是该资源，未登记的资源返回 `invalid_target`；这类令牌不能用于 `/userinfo`。
+- 顶层 `"resources": ["https://api.example.com"]` 列出愿意为之签发令牌的资源（RFC 8707）：授权请求或 token 请求带 `resource`（可重复）时，access token 的 `aud` 是该资源；点名多个资源时 `aud` 是数组，重复同一个 URI 只算一次。请求里只要有一个未登记的资源，整单返回 `invalid_target`；这类令牌不能用于 `/userinfo`。
 - 客户端可用 `"id_token_encrypted_response_alg": "RSA-OAEP-256"`（与 `"id_token_encrypted_response_enc": "A256GCM"`、公钥放在 `client_jwks`）要求加密 ID Token：签发的 ID Token 以 JWE 返回，所有随机量由服务熵源生成；`RSA1_5` 与其它 `enc` 在配置阶段拒绝。
 - JWT 客户端断言的 `aud` 接受当前端点 URL、issuer 或 `/token`；断言必须带非空 `jti`，验证成功后同一条断言不能再次使用。客户端认证失败返回 401，和授权码绑定错误（400）区分；只有请求带 `Authorization` 头时才附带 `Basic` challenge。
 - `/authorize` 支持 `code`、`code id_token`、`code token`、`code id_token token`。纯 `code` 默认 `query`，hybrid 默认 `fragment`，也可以显式使用 `form_post`；hybrid 不允许 `query`。hybrid 的 ID Token 带 `c_hash`（有 code 时）和 `at_hash`（有 access token 时）。
@@ -160,7 +160,7 @@ GitHub Actions 在 main 推送、PR 和手动触发时，使用固定的 MoonBit
 | GET /jwks | RSA 公钥，不含私钥 |
 | GET /authorize | 按客户端校验回调与 scope；code 与三种 hybrid；`query`/`fragment`/`form_post`；支持 `request_uri`（PAR）与 `request`（JAR）；`prompt=none`/`login`/`consent` 与 `max_age`；参数错误经可信 `redirect_uri` 返回（带 `state`）；JARM 签名响应（`query.jwt`/`fragment.jwt`/`form_post.jwt`）；创建浏览器绑定的登录交互 |
 | POST /login | 账号适配器校验 PBKDF2 密码；明确允许/拒绝授权；检查 interaction、HttpOnly cookie 与 Origin |
-| POST /token | 四种授权类型：authorization_code、refresh_token、client_credentials、device_code；六种客户端认证方式；Access Token 为 RS256 JWT，可带 ES256 DPoP 绑定（`cnf.jkt`）；`resource` 指示符决定 `aud`（RFC 8707） |
+| POST /token | 四种授权类型：authorization_code、refresh_token、client_credentials、device_code；六种客户端认证方式；Access Token 为 RS256 JWT，可带 ES256 DPoP 绑定（`cnf.jkt`）；`resource` 指示符决定 `aud`（RFC 8707，可重复，多个资源时是数组） |
 | POST /revoke | RFC 7009 撤销，需客户端认证；只能撤销自己名下的令牌，未知令牌也返回 200 |
 | POST /introspect | RFC 7662 内省，需 confidential 客户端认证，只回应自己名下的令牌 |
 | POST /par | RFC 9126 推送授权请求；客户端认证后返回 90 秒一次性 `request_uri` |
@@ -172,7 +172,7 @@ GitHub Actions 在 main 推送、PR 和手动触发时，使用固定的 MoonBit
 
 登录交互有效 300 秒，授权码 60 秒，Access Token 600 秒（RS256 JWT，含 `aud`/`scope`/`client_id`/`jti`，会话流带 `sid`），Refresh Token 30 天且每次刷新轮换，浏览器会话 8 小时；PAR 的 `request_uri` 90 秒一次性，device code 10 分钟。同一浏览器登录一次后，后续授权请求复用会话：已记住同意的客户端直接发码，未记住的只显示同意页（不再要密码）。退出只结束浏览器会话，不会让已签发的 JWT 立即失效。交互/code/access/refresh 均使用 OS 256-bit 随机数，熵源失败即停止；授权码重放会撤销关联 Access Token，Refresh Token 重放会撤销整个 token family。DPoP（ES256）绑定写入 `cnf.jkt`，绑定的 access/refresh 令牌必须带匹配 proof，proof 重放被拒绝。登录最多 5 次密码尝试；请求读取有大小与超时限制，重复参数被拒绝，状态设有数量上限及过期清理。服务不记录密码或凭据。
 
-单元测试（164 项）覆盖 RFC 7636 附录 B 哈希向量、RFC 7914 的 PBKDF2-HMAC-SHA256 向量、配置解析与冲突、账号认证与 scope 资料映射、交互/code/access 过期、一次性消费、重试限制、scope 和 NumericDate 数字编码、ID Token claims 集与 `c_hash`/`at_hash`、hybrid 与响应模式、六种客户端认证、PAR/JAR、动态注册、device 四态、会话与 back-channel logout、DPoP、快照/恢复与换 Store 实现，以及已消费码不复活、已用码墓标、密钥记录重生成与轮换窗口；规范条款与测试的对应关系见 `docs/CONFORMANCE.md`。独立 HTTP 客户端另验证 state/nonce、公钥验签、issuer/audience/exp、UserInfo、错误密码、跨浏览器/Origin、错误 verifier、客户端/回调绑定、拒绝授权、篡改 JWT、重复参数、重放，以及多账号 sub/资料、第二客户端 scope 隔离、跨客户端换码、confidential client 认证与 401 语义。scripts/smoke.py 为同一客户端验证的兼容入口。
+单元测试（170 项）覆盖 RFC 7636 附录 B 哈希向量、RFC 7914 的 PBKDF2-HMAC-SHA256 向量、配置解析与冲突、账号认证与 scope 资料映射、交互/code/access 过期、一次性消费、重试限制、scope 和 NumericDate 数字编码、ID Token claims 集与 `c_hash`/`at_hash`、hybrid 与响应模式、六种客户端认证、PAR/JAR、动态注册、device 四态、会话与 back-channel logout、DPoP、快照/恢复与换 Store 实现，以及已消费码不复活、已用码墓标、密钥记录重生成与轮换窗口；规范条款与测试的对应关系见 `docs/CONFORMANCE.md`。独立 HTTP 客户端另验证 state/nonce、公钥验签、issuer/audience/exp、UserInfo、错误密码、跨浏览器/Origin、错误 verifier、客户端/回调绑定、拒绝授权、篡改 JWT、重复参数、重放，以及多账号 sub/资料、第二客户端 scope 隔离、跨客户端换码、confidential client 认证与 401 语义。scripts/smoke.py 为同一客户端验证的兼容入口。
 
 ## 当前边界与后续工作
 
@@ -182,7 +182,7 @@ GitHub Actions 在 main 推送、PR 和手动触发时，使用固定的 MoonBit
 
 | 范围 | 证据 | 位置 |
 | --- | --- | --- |
-| 密码与配置解析 | RFC 7914 PBKDF2 向量、配置冲突用例（164 项单元测试） | `moon test --target native --deny-warn` |
+| 密码与配置解析 | RFC 7914 PBKDF2 向量、配置冲突用例（170 项单元测试） | `moon test --target native --deny-warn` |
 | 授权码 / PKCE / RS256 / UserInfo | 独立客户端 16 项 HTTP 检查 + 独立公钥验签 | `scripts/client_demo.py` |
 | 多账号 / 多客户端 / confidential 认证 | 8 项 HTTP 检查 | 同上（`scenario_m2`） |
 | Refresh 轮换 / 重放撤销 / 撤销 | 6 项 HTTP 检查 | 同上（`scenario_m4`） |

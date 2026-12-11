@@ -166,10 +166,18 @@ pub fn authorization_request_from_request_object(
     Some(_) => return Err(request_object_error())
     None => None
   }
-  let resource = match fields.get("resource") {
-    Some(String(value)) => Some(value)
+  let resources = match fields.get("resource") {
+    Some(String(value)) => [value]
+    Some(Array(items)) => {
+      let values : Array[String] = []
+      for item in items {
+        guard item is String(value) else { return Err(request_object_error()) }
+        values.push(value)
+      }
+      values
+    }
     Some(_) => return Err(request_object_error())
-    None => None
+    None => []
   }
   Ok({
     client_id: client.client_id,
@@ -183,6 +191,6 @@ pub fn authorization_request_from_request_object(
     nonce,
     prompt,
     max_age,
-    resource,
+    resources,
   })
 }
