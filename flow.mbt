@@ -8,6 +8,9 @@ pub struct AuthorizationServer {
   random : () -> String
   sign : JwtSigner
   priv mut sign_response : JwtSigner
+  /// Opens an encrypted request object (a JWE compact value) into the signed JWT
+  /// it wraps. Absent when the deployment publishes no encryption key.
+  priv request_decrypt : ((String) -> Result[String, String])?
   pending : Map[String, Interaction]
   store : Store
 }
@@ -72,6 +75,7 @@ pub fn AuthorizationServer::new(
   random~ : () -> String,
   sign~ : JwtSigner,
   store~ : Store = memory_store(),
+  request_decrypt~ : ((String) -> Result[String, String])? = None,
 ) -> AuthorizationServer {
   {
     provider,
@@ -80,6 +84,7 @@ pub fn AuthorizationServer::new(
     random,
     sign,
     sign_response: sign,
+    request_decrypt,
     pending: Map([]),
     store,
   }

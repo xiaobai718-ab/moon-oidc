@@ -62,7 +62,7 @@ python scripts/client_demo.py --report docs/mvp-example.json
 - JWT 客户端断言的 `aud` 接受当前端点 URL、issuer 或 `/token`；断言必须带非空 `jti`，验证成功后同一条断言不能再次使用。客户端认证失败返回 401，和授权码绑定错误（400）区分；只有请求带 `Authorization` 头时才附带 `Basic` challenge。
 - `/authorize` 支持 `code`、`code id_token`、`code token`、`code id_token token`。纯 `code` 默认 `query`，hybrid 默认 `fragment`，也可以显式使用 `form_post`；hybrid 不允许 `query`。hybrid 的 ID Token 带 `c_hash`（有 code 时）和 `at_hash`（有 access token 时）。
 - `/token` 还支持 `client_credentials`（仅 confidential，`sub=client_id`，不签发 ID token）、RFC 8628 `device_code`、CIBA `poll` 与 RFC 8693 token exchange。交换只能变窄：`scope` 必须是原令牌的子集，`audience` 必须是登记过的资源，新令牌不附 refresh token。设备流先 POST `/device_authorization`，用户在 `/device` 输入代码并批准/拒绝；轮询返回 `authorization_pending`、`slow_down`、`access_denied` 或 `expired_token`。设备授权是 10 分钟短期状态，不写入状态快照。
-- `POST /par` 支持 RFC 9126 pushed authorization request，返回 90 秒一次性 `request_uri`；`/authorize?request_uri=` 忽略其他查询参数并使用推送时保存的请求。JAR `request` 对象使用客户端 HS256 或 RS256 密钥验签，校验 `iss`/`aud`/`exp` 与 `client_id`。
+- `POST /par` 支持 RFC 9126 pushed authorization request，返回 90 秒一次性 `request_uri`；`/authorize?request_uri=` 忽略其他查询参数并使用推送时保存的请求。JAR `request` 对象使用客户端 HS256 或 RS256 密钥验签，校验 `iss`/`aud`/`exp` 与 `client_id`。 顶层 `"request_object_encryption": true` 时，本部署在 JWKS 里额外发布一把 `use:"enc"` 的 RSA 公钥，并接受用 `RSA-OAEP-256` + `A256GCM` 加密的 `request`（RFC 9101 §5.3）：先解密再验签；未启用时收到加密对象返回 `invalid_request`。
 - `POST /register` 支持 RFC 7591 动态注册，`GET/PUT/DELETE /register/:id` 用 registration access token 管理；注册时校验 redirect_uris、grant_types、response_types 和认证方式的一致性。设置 `MOON_OIDC_INITIAL_ACCESS_TOKEN` 后，注册入口要求相同的 Bearer token。动态注册表是进程内状态，服务重启后不保留。
 - 注册可以只用 `jwks_uri` / `sector_identifier_uri` 引用外部文档：宿主先按 https 拉取（不跟随跳转、上限 64 KiB），引擎只读字节并在注册阶段校验——`jwks_uri` 必须是含合法 RSA 公钥的 `{"keys":[...]}`，`sector_identifier_uri` 的数组必须列出该客户端的每个 `redirect_uri`；文档拉不到即注册失败，不会静默注册成没有密钥的客户端。
 - 浏览器会话的 `sid` 会写入授权码/刷新流程签发的 ID Token；`/end_session` 支持 `id_token_hint` 验签、issuer/expiry/client 绑定校验，并向配置了 `backchannel_logout_uri` 的客户端发送带 `sid`/`sub`/`events` 的 back-channel logout token，随后关闭会话。
@@ -178,7 +178,7 @@ GitHub Actions 在 main 推送、PR 和手动触发时，使用固定的 MoonBit
 
 登录交互有效 300 秒，授权码 60 秒，Access Token 600 秒（RS256 JWT，含 `aud`/`scope`/`client_id`/`jti`，会话流带 `sid`），Refresh Token 30 天且每次刷新轮换，浏览器会话 8 小时；PAR 的 `request_uri` 90 秒一次性，device code 10 分钟。同一浏览器登录一次后，后续授权请求复用会话：已记住同意的客户端直接发码，未记住的只显示同意页（不再要密码）。退出只结束浏览器会话，不会让已签发的 JWT 立即失效。交互/code/access/refresh 均使用 OS 256-bit 随机数，熵源失败即停止；授权码重放会撤销关联 Access Token，Refresh Token 重放会撤销整个 token family。DPoP（ES256）绑定写入 `cnf.jkt`，绑定的 access/refresh 令牌必须带匹配 proof，proof 重放被拒绝。登录最多 5 次密码尝试；请求读取有大小与超时限制，重复参数被拒绝，状态设有数量上限及过期清理。服务不记录密码或凭据。
 
-单元测试（203 项）覆盖 RFC 7636 附录 B 哈希向量、RFC 7914 的 PBKDF2-HMAC-SHA256 向量、配置解析与冲突、账号认证与 scope 资料映射、交互/code/access 过期、一次性消费、重试限制、scope 和 NumericDate 数字编码、ID Token claims 集与 `c_hash`/`at_hash`、hybrid 与响应模式、六种客户端认证、PAR/JAR、动态注册、device 四态、会话与 back-channel logout、DPoP、快照/恢复与换 Store 实现，以及已消费码不复活、已用码墓标、密钥记录重生成与轮换窗口；规范条款与测试的对应关系见 `docs/CONFORMANCE.md`。独立 HTTP 客户端另验证 state/nonce、公钥验签、issuer/audience/exp、UserInfo、错误密码、跨浏览器/Origin、错误 verifier、客户端/回调绑定、拒绝授权、篡改 JWT、重复参数、重放，以及多账号 sub/资料、第二客户端 scope 隔离、跨客户端换码、confidential client 认证与 401 语义。scripts/smoke.py 为同一客户端验证的兼容入口。
+单元测试（206 项）覆盖 RFC 7636 附录 B 哈希向量、RFC 7914 的 PBKDF2-HMAC-SHA256 向量、配置解析与冲突、账号认证与 scope 资料映射、交互/code/access 过期、一次性消费、重试限制、scope 和 NumericDate 数字编码、ID Token claims 集与 `c_hash`/`at_hash`、hybrid 与响应模式、六种客户端认证、PAR/JAR、动态注册、device 四态、会话与 back-channel logout、DPoP、快照/恢复与换 Store 实现，以及已消费码不复活、已用码墓标、密钥记录重生成与轮换窗口；规范条款与测试的对应关系见 `docs/CONFORMANCE.md`。独立 HTTP 客户端另验证 state/nonce、公钥验签、issuer/audience/exp、UserInfo、错误密码、跨浏览器/Origin、错误 verifier、客户端/回调绑定、拒绝授权、篡改 JWT、重复参数、重放，以及多账号 sub/资料、第二客户端 scope 隔离、跨客户端换码、confidential client 认证与 401 语义。scripts/smoke.py 为同一客户端验证的兼容入口。
 
 ## 当前边界与后续工作
 
@@ -188,7 +188,7 @@ GitHub Actions 在 main 推送、PR 和手动触发时，使用固定的 MoonBit
 
 | 范围 | 证据 | 位置 |
 | --- | --- | --- |
-| 密码与配置解析 | RFC 7914 PBKDF2 向量、配置冲突用例（203 项单元测试） | `moon test --target native --deny-warn` |
+| 密码与配置解析 | RFC 7914 PBKDF2 向量、配置冲突用例（206 项单元测试） | `moon test --target native --deny-warn` |
 | 授权码 / PKCE / RS256 / UserInfo | 独立客户端 16 项 HTTP 检查 + 独立公钥验签 | `scripts/client_demo.py` |
 | 多账号 / 多客户端 / confidential 认证 | 8 项 HTTP 检查 | 同上（`scenario_m2`） |
 | Refresh 轮换 / 重放撤销 / 撤销 | 6 项 HTTP 检查 | 同上（`scenario_m4`） |

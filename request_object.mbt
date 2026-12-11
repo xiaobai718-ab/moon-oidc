@@ -1,4 +1,38 @@
 ///|
+/// Turn the `request` parameter into the signed JWT the rest of JAR reads. A
+/// five-part value is an encrypted request object (RFC 9101 §5.3): it is opened
+/// with the deployment's decryption key, and a deployment without one refuses it
+/// rather than pretending the parameter is malformed.
+pub fn AuthorizationServer::open_request_object(
+  self : AuthorizationServer,
+  value : String,
+) -> Result[String, OAuthError] {
+  let parts = value.split(".").collect()
+  match parts.length() {
+    3 => Ok(value)
+    5 => {
+      let decrypt = match self.request_decrypt {
+        Some(decrypt) => decrypt
+        None =>
+          return Err(
+            oauth_error(
+              "invalid_request", "Encrypted request objects are not enabled on this deployment",
+            ),
+          )
+      }
+      match decrypt(value) {
+        Ok(jwt) => Ok(jwt)
+        Err(_) =>
+          return Err(
+            oauth_error("invalid_request", "Cannot decrypt the request object"),
+          )
+      }
+    }
+    _ => Err(request_object_error())
+  }
+}
+
+///|
 /// Select the client named by a signed request object before its signature is
 /// checked. Prefer an explicit `client_id`, otherwise `iss` (RFC 9101).
 pub fn request_object_client_id(jwt : String) -> String? {

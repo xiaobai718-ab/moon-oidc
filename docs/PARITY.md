@@ -264,6 +264,14 @@
 - 签发的令牌 `sub` 仍是原主体，`act.sub` 是行动方；再次委托时链路下移一层（`act.act`），所以多跳委托读起来就是一段嵌套；
 - `CodeGrant`/`RefreshGrant` 新增 `act`，随快照与 store 记录持久化，刷新时保留，内省时如实返回；
 - 已完成（2026-12-09）：4 条新断言（`s23_wbtest.mbt`），合计 203 项测试。已知限制：只接受本部署签发的 access token 作为主体/行动方，不接受外部 JWT。
+
+### S29 加密的 request object（RFC 9101 §5.3）
+
+- 引擎新增解密端口 `request_decrypt`：五段式的 `request` 先交给宿主解开，内层签名 JWT 再走原有验签；未接端口时返回 `invalid_request`（而不是把加密值当畸形参数）；
+- `open_request_object` 统一处理两种形态，`/authorize` 与 `/par` 两条入口都先经过它；
+- 参考宿主把加密密钥单独存在 `data/enc.json`（不参与签名密钥轮换），在 JWKS 里以 `use:"enc"` + `alg:"RSA-OAEP-256"` 发布，并用 `RSA-OAEP-256`/`A256GCM` 解密；
+- Provider 选项 `request_object_encryption`（配置同名键）控制 Discovery 是否发布两行 `request_object_encryption_*_values_supported`；
+- 已完成（2026-12-09）：3 条新断言（`s27_wbtest.mbt`，含真实 JWE 的封装→解密→验签），合计 206 项测试。已知限制：只做 `RSA-OAEP-256` + `A256GCM`，不支持 ECDH-ES。
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。

@@ -345,6 +345,13 @@ pub fn load_config(
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  // Request objects may be encrypted to this deployment (RFC 9101 §5.3), which
+  // needs an encryption key the host publishes.
+  let request_object_encryption = match
+    require_bool(fields, "request_object_encryption", default=false) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
   // CIBA §10: which ways this deployment can tell a client that a backchannel
   // request finished.
   let ciba_delivery_modes = match
@@ -409,6 +416,7 @@ pub fn load_config(
       require_dpop_nonce~,
       session_bound_tokens~,
       fapi~,
+      request_object_encryption~,
       ciba_delivery_modes~,
       credentials~,
       resources~,

@@ -58,6 +58,7 @@ pub struct Provider {
   priv require_dpop_nonce : Bool
   priv session_bound_tokens : Bool
   priv fapi : Bool
+  priv request_object_encryption : Bool
   priv ciba_delivery_modes : Array[String]
   priv credentials : Array[CredentialConfiguration]
   priv resources : Array[String]
@@ -99,6 +100,7 @@ pub fn Provider::new(
   require_dpop_nonce~ : Bool = false,
   session_bound_tokens~ : Bool = false,
   fapi~ : Bool = false,
+  request_object_encryption~ : Bool = false,
   ciba_delivery_modes~ : Array[String] = ["poll"],
   credentials~ : Array[CredentialConfiguration] = [],
   resources~ : Array[String] = [],
@@ -206,6 +208,7 @@ pub fn Provider::new(
     require_dpop_nonce,
     session_bound_tokens,
     fapi,
+    request_object_encryption,
     ciba_delivery_modes: ciba_delivery_modes.copy(),
     credentials: credentials.copy(),
     resources: resources.copy(),
@@ -295,6 +298,15 @@ pub fn Provider::metadata(self : Provider) -> Json {
     "claims_supported": [
       "sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "name", "email", "email_verified",
     ],
+  }
+  if self.request_object_encryption {
+    // RFC 9101 §5.3: a client may encrypt the request object to this deployment.
+    fields["request_object_encryption_alg_values_supported"] = Json::array([
+      Json::string("RSA-OAEP-256"),
+    ])
+    fields["request_object_encryption_enc_values_supported"] = Json::array([
+      Json::string("A256GCM"),
+    ])
   }
   if methods.contains(client_auth_secret_jwt) ||
     methods.contains(client_auth_private_key_jwt) {

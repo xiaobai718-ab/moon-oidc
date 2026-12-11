@@ -83,13 +83,71 @@ async fn main {
   let signing_key = active_key.private_key() catch {
     _ => abort("Cannot restore the signing key from " + keys_path)
   }
-  let jwks : Json = @oidc.jwks_for(keys, now())
+  // RFC 9101 §5.3: a client may encrypt its request object to this deployment, so
+  // it needs a published encryption key whose private half stays here. It lives in
+  // its own file so the signing-key rotation never retires it.
+  let enc_path = data_dir + "/enc.json"
+  let enc_text = @fs.read_text(enc_path) catch { _ => "" }
+  let enc_key = match enc_text {
+    "" => {
+      println("Generating RSA-2048 request encryption key...")
+      let record = @oidc.generate_key(
+        "enc-" + random_id()[:12].to_owned(),
+        now(),
+      ) catch {
+        _ => abort("Request encryption key generation failed")
+      }
+      @fs.write_text(enc_path, @oidc.keys_to_json([record]).stringify()) catch {
+        _ => abort("Cannot write key file " + enc_path)
+      }
+      record
+    }
+    text =>
+      match
+        @oidc.keys_from_json(@json.parse(text) catch { _ => Json::null() }) {
+        Ok([record, ..]) => record
+        _ => abort("Invalid key file " + enc_path)
+      }
+  }
+  let enc_private = enc_key.private_key() catch {
+    _ => abort("Cannot restore the request encryption key from " + enc_path)
+  }
+  let jwks : Json = match @oidc.jwks_for(keys, now()) {
+    Object(fields) => {
+      let entries : Array[Json] = match fields.get("keys") {
+        Some(Array(items)) => items.copy()
+        _ => []
+      }
+      entries.push({
+        "kty": Json::string("RSA"),
+        "use": Json::string("enc"),
+        "alg": Json::string("RSA-OAEP-256"),
+        "kid": Json::string(enc_key.kid),
+        "n": Json::string(enc_key.n),
+        "e": Json::string(enc_key.e),
+      })
+      Json::object({ "keys": Json::array(entries) })
+    }
+    other => other
+  }
   let engine = @oidc.AuthorizationServer::new(
     provider,
     accounts~,
     clock=now,
     random=random_id,
     sign=claims => sign_jwt(signing_key, active_key.kid, "JWT", claims),
+    request_decrypt=Some(value => {
+      let plain = @jwe.decrypt(
+        value,
+        key=@jwe.Identity::Rsa(enc_private),
+        alg=@jwe.Alg::of("RSA-OAEP-256"),
+        enc=@jwe.A256Gcm,
+      ) catch {
+        _ => return Err("Cannot open the request object")
+      }
+      let text = @utf8.decode(plain) catch { _ => return Err("Not UTF-8") }
+      Ok(text)
+    }),
   )
   engine.set_response_signer(claims => {
     sign_jwt(signing_key, active_key.kid, "oauth-authz-resp+jwt", claims)
@@ -263,6 +321,7 @@ async fn main {
             ) {
             Ok(client) => {
               let request = request_from_par_fields(
+                engine,
                 client,
                 provider,
                 fields,
@@ -1498,13 +1557,18 @@ fn authorization_request_from_fields(
 
 ///|
 fn request_from_par_fields(
+  engine : @oidc.AuthorizationServer,
   client : @oidc.Client,
   provider : @oidc.Provider,
   fields : Form,
   now : Int64,
 ) -> @oidc.AuthorizationRequest raise BadInput {
   match fields.get("request") {
-    Some(jwt) =>
+    Some(value) => {
+      let jwt = match engine.open_request_object(value) {
+        Ok(jwt) => jwt
+        Err(_) => raise BadInput("Invalid request object")
+      }
       match
         @oidc.authorization_request_from_request_object(
           client,
@@ -1515,6 +1579,7 @@ fn request_from_par_fields(
         Ok(request) => request
         Err(error) => raise BadInput(error.error_description)
       }
+    }
     None => {
       if fields.get("client_id") is Some(body_id) && body_id != client.client_id {
         raise BadInput("client_id mismatch")
@@ -1547,7 +1612,11 @@ fn resolve_authorization_request(
     }
     None =>
       match fields.get("request") {
-        Some(jwt) => {
+        Some(value) => {
+          let jwt = match engine.open_request_object(value) {
+            Ok(jwt) => jwt
+            Err(_) => raise BadInput("Invalid request object")
+          }
           let client_id = match fields.get("client_id") {
             Some(client_id) => client_id
             None =>

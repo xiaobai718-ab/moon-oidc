@@ -158,6 +158,8 @@
 | JAR §5 | `request` 验签、`iss`/`aud`/`exp`/`client_id` 校验 | `request objects verify signatures audience and client binding` | ✅ |
 | JAR §5 | HS256 共享密钥客户端 | `client_secret_jwt clients can sign request objects with HS256` | ✅ |
 | PAR + JAR | 已验证的 request object 可推送并消费 | `a verified request object can be pushed and consumed` | ✅ |
+| JAR §5.3 | 加密的 request object：五段式 JWE 用本部署的解密密钥打开，内层签名 JWT 再按原规则验证；未启用时返回 `invalid_request` 而不是当成畸形参数 | `an encrypted request object opens into the signed JWT it wraps`（`s27_wbtest.mbt`） | ✅ |
+| JAR §5.3 | Discovery 只在具备加密密钥时发布 `request_object_encryption_alg_values_supported`（`RSA-OAEP-256`）与 `_enc_values_supported`（`A256GCM`） | `the deployment advertises request object encryption only when it can` | ✅ |
 
 ### 2.8 动态注册（RFC 7591 / RFC 7592）
 
@@ -295,6 +297,8 @@
 | device code 被其他客户端兑换 | `invalid_grant` | `device token is bound to the client that requested it` |
 | `request_uri` 重复使用 / 换客户端 / 过期 / 篡改参数 | `invalid_request` | `pushed authorization requests are one-time and preserve the request`、`pushed authorization is bound to its client and expires`、`request_uri parameters cannot be tampered with at authorize` |
 | request object 签名错误 / `aud` 不符 / 过期 | `invalid_request` | `request objects verify signatures audience and client binding` |
+| 向未启用加密的部署发送加密 request object | `invalid_request` | `an encrypted request object needs a deployment key` |
+| 加密 request object 无法用部署密钥打开 | `invalid_request` | 同上 |
 | 注册元数据自相矛盾 | 拒绝并说明字段 | `dynamic registration rejects inconsistent metadata` |
 | `id_token_hint` 签名错误 / issuer 不符 / 已过期 | 拒绝退出 | `id_token_hint verifies signature issuer and expiry` |
 | UserInfo 用无 `openid` scope 的令牌 | `insufficient_scope`，HTTP 403 | `userinfo requires a token issued with the openid scope`、`userinfo maps scope failures to 403 and malformed requests to 400` |
@@ -371,6 +375,7 @@
 | 未覆盖项 | 原因 | 后续 |
 | --- | --- | --- |
 | JWE ID Token（`id_token_encrypted_response_alg`） | 已实现（S16/S19，见 §2.14）：`RSA-OAEP(-256)` 配 `A256GCM` 或 CBC-HMAC 三档 | — |
+| JAR 的 ECDH-ES 密钥协商（`alg`=ECDH-ES…） | 只接受 `RSA-OAEP-256` 加密；ECDH-ES 需要客户端与服务端的临时密钥协商 | 可扩展 |
 | JARM（`response_mode=jwt`） | 未要求客户端预注册 `authorization_signed_response_alg`，请求即声明支持 | 与上游的已知差异 |
 | CIBA 的 `ping`/`push` 交付的**投递** | 引擎已能产生要送的东西（`CibaDelivery`），但送出去属于宿主：参考宿主默认 `ciba_delivery_modes=["poll"]`，开启 ping/push 的部署必须自己实现带通知令牌的 POST（含重试/超时） | 宿主实现 |
 | OID4VCI 的 authorization_code 变体、`credential_offer_uri`、deferred issuance、SD-JWT/mdoc 格式 | 本实现只做 pre-authorized code + `jwt_vc_json`；其余需要额外的授权码流程、延迟签发存储或 CBOR 格式 | 可扩展 |
@@ -385,7 +390,7 @@
 ```sh
 moon fmt --check
 moon check --target native --deny-warn
-moon test --target native --deny-warn   # 203 项，含本文引用的全部断言
+moon test --target native --deny-warn   # 206 项，含本文引用的全部断言
 moon build --target native --deny-warn
 ```
 
