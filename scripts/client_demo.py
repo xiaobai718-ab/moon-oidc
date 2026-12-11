@@ -141,9 +141,14 @@ def scenario_m2(base):
     params = dict(client_id=app[0], redirect_uri=app[1], response_type='code',
         scope='openid profile email', code_challenge=b64(hashlib.sha256(verifier.encode()).digest()),
         code_challenge_method='S256')
-    status, body, _ = client.request('/authorize?' + urllib.parse.urlencode(params))
-    assert status == 400 and 'invalid_scope' in body, (status, body)
-    checks.append('unregistered scope refused per client')
+    status, _, headers = client.request('/authorize?' + urllib.parse.urlencode(params))
+    # RFC 6749 §4.1.2.1: a trusted client learns about a parameter error through
+    # its own redirect_uri, so the answer is a redirect and not a local 400.
+    location = urllib.parse.urlparse(headers['Location'])
+    assert status == 302 and (location.netloc, location.path) == ('127.0.0.1:8081', '/callback'), (status, location)
+    error = urllib.parse.parse_qs(location.query)
+    assert error['error'] == ['invalid_scope'] and 'code' not in error, error
+    checks.append('unregistered scope refused per client through its redirect')
     client = Client(base)
     status, html, _, verifier = client.start_for(web[0], web[1], 'openid profile')
     interaction = re.search("name='interaction' value='([^']+)'", html).group(1)
