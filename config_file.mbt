@@ -312,6 +312,11 @@ pub fn load_config(
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  // RFC 8707: the audiences this deployment is willing to mint tokens for.
+  let resources = match optional_string_array(fields, "resources") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
   let clients = match parse_clients(fields) {
     Ok(clients) => clients
     Err(error) => return Err(error)
@@ -328,6 +333,7 @@ pub fn load_config(
       trust_proxy_client_cert~,
       certificate_bound_access_tokens~,
       require_dpop_nonce~,
+      resources~,
     ) {
     Ok(provider) => provider
     Err(error) => return Err(error)

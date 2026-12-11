@@ -40,6 +40,9 @@ fn authorization_request_entry(request : AuthorizationRequest) -> Json {
   if request.max_age is Some(max_age) {
     fields["max_age"] = Json::number(max_age.to_double())
   }
+  if request.resource is Some(resource) {
+    fields["resource"] = Json::string(resource)
+  }
   Json::object(fields)
 }
 
@@ -77,6 +80,10 @@ fn authorization_request_restore(json : Json) -> AuthorizationRequest? {
     { "max_age": Number(value, ..), .. } => Some(value.to_int64())
     _ => None
   }
+  let resource = match json {
+    { "resource": String(value), .. } => Some(value)
+    _ => None
+  }
   Some({
     client_id,
     redirect_uri,
@@ -89,6 +96,7 @@ fn authorization_request_restore(json : Json) -> AuthorizationRequest? {
     nonce,
     prompt,
     max_age,
+    resource,
   })
 }
 

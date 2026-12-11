@@ -554,6 +554,7 @@ async fn main {
                     tls_client_subject~,
                     dpop_jkt~,
                     mtls_cert~,
+                    resource=fields.get("resource"),
                   ) {
                   Ok(tokens) => {
                     persist_state(engine, state_path)
@@ -589,6 +590,7 @@ async fn main {
               tls_client_subject=tls_subject,
               dpop_jkt~,
               mtls_cert~,
+              resource=fields.get("resource"),
               scope=fields.get("scope"),
             )
             // Rotation changed durable state whether or not it succeeded (a
@@ -659,6 +661,7 @@ async fn main {
               tls_client_subject=tls_subject,
               dpop_jkt~,
               mtls_cert~,
+              resource=fields.get("resource"),
             )
             persist_state(engine, state_path)
             match result {
@@ -1242,6 +1245,7 @@ fn authorization_request_from_fields(
     nonce: fields.get("nonce"),
     prompt: fields.get("prompt"),
     max_age: parse_max_age(fields.get("max_age")),
+    resource: fields.get("resource"),
   }
 }
 

@@ -232,6 +232,7 @@ fn oauth_scopes(
 fn synthetic_authorization(
   client_id : String,
   scopes : Array[String],
+  resource : String?,
 ) -> ValidatedAuthorization {
   {
     client_id,
@@ -244,6 +245,7 @@ fn synthetic_authorization(
     nonce: None,
     prompt: [],
     max_age: None,
+    resource,
   }
 }
 
@@ -371,7 +373,7 @@ fn AuthorizationServer::issue_device_tokens(
     return Err(oauth_error("temporarily_unavailable", "Too many active grants"))
   }
   let now = (self.clock)()
-  let request = synthetic_authorization(client_id, scopes.copy())
+  let request = synthetic_authorization(client_id, scopes.copy(), None)
   let access_token = self.issue_access_token(
     request,
     subject,
@@ -392,6 +394,7 @@ fn AuthorizationServer::issue_device_tokens(
     sid: None,
     jkt,
     cert,
+    resource: None,
     used: false,
   }
   (self.store.put)(store_key("family", access_token), Json::string(family))
@@ -522,6 +525,7 @@ pub fn AuthorizationServer::client_credentials(
   tls_client_subject~ : String? = None,
   dpop_jkt~ : String? = None,
   mtls_cert~ : String? = None,
+  resource~ : String? = None,
 ) -> Result[Json, OAuthError] {
   let client = match
     self.provider.authenticate_client(
@@ -547,11 +551,24 @@ pub fn AuthorizationServer::client_credentials(
     Ok(scopes) => scopes
     Err(error) => return Err(error)
   }
+  // RFC 8707: client_credentials names its resource server here; the audience is
+  // only ever a resource this deployment registered.
+  let resource = match resource {
+    Some(value) => {
+      guard self.provider.accepts_resource(value) else {
+        return Err(
+          oauth_error("invalid_target", "Unsupported resource indicator"),
+        )
+      }
+      Some(value)
+    }
+    None => None
+  }
   guard self.store.count("access") < 4096 else {
     return Err(oauth_error("temporarily_unavailable", "Too many active grants"))
   }
   let now = (self.clock)()
-  let request = synthetic_authorization(client_id, scopes.copy())
+  let request = synthetic_authorization(client_id, scopes.copy(), resource)
   let access_token = self.issue_access_token(
     request,
     client_id,

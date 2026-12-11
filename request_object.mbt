@@ -166,6 +166,11 @@ pub fn authorization_request_from_request_object(
     Some(_) => return Err(request_object_error())
     None => None
   }
+  let resource = match fields.get("resource") {
+    Some(String(value)) => Some(value)
+    Some(_) => return Err(request_object_error())
+    None => None
+  }
   Ok({
     client_id: client.client_id,
     redirect_uri,
@@ -178,5 +183,6 @@ pub fn authorization_request_from_request_object(
     nonce,
     prompt,
     max_age,
+    resource,
   })
 }

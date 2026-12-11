@@ -1,0 +1,200 @@
+///|
+/// S15: RFC 8707 resource indicators. A token is only ever minted for a resource
+/// this deployment registered, and that resource becomes the token audience.
+
+///|
+fn resource_engine(
+  now : Ref[Int64],
+  signed : Array[Json],
+) -> AuthorizationServer {
+  let count = Ref(0)
+  let provider = Provider::new(
+    "https://id.example.com",
+    [demo_client(), confidential_client()],
+    resources=["https://api.example.com"],
+  ).unwrap()
+  AuthorizationServer::new(
+    provider,
+    accounts=test_accounts(),
+    clock=() => now.val,
+    random=() => {
+      count.val += 1
+      "s15-id-" + count.val.to_string()
+    },
+    sign=claims => {
+      signed.push(claims)
+      claims.stringify()
+    },
+  )
+}
+
+///|
+/// The audience of the last signed access token.
+fn access_audience(signed : Array[Json]) -> String? {
+  let mut audience : String? = None
+  for claims in signed {
+    if claims is { "jti": String(_), "aud": String(value), .. } {
+      audience = Some(value)
+    }
+  }
+  audience
+}
+
+///|
+fn resource_request(resource : String) -> AuthorizationRequest {
+  { ..valid_request(), resource: Some(resource), }
+}
+
+///|
+test "an authorized resource becomes the access token audience" {
+  let signed : Array[Json] = []
+  let engine = resource_engine(Ref(1000L), signed)
+  let id = engine
+    .begin(resource_request("https://api.example.com"), "browser")
+    .unwrap()
+  let response = engine
+    .login(id, "browser", Some("demo-user"), consent=true)
+    .unwrap()
+  let code = response.parameter("code").unwrap()
+  let tokens = engine
+    .exchange(code, "demo-web", valid_request().redirect_uri, verifier)
+    .unwrap()
+  guard tokens is { "access_token": String(_), .. } else {
+    fail("expected an access token")
+  }
+  assert_eq(access_audience(signed), Some("https://api.example.com"))
+  guard tokens is { "refresh_token": String(refresh), .. } else {
+    fail("expected a refresh token")
+  }
+  // The binding survives rotation and is visible to introspection.
+  let rotated = engine.refresh(refresh, "demo-web").unwrap()
+  guard rotated is { "access_token": String(next), .. } else {
+    fail("expected a rotated token")
+  }
+  assert_eq(access_audience(signed), Some("https://api.example.com"))
+  assert_true(
+    engine.introspect(next, "demo-web")
+    is { "aud": String("https://api.example.com"), .. },
+  )
+  // A resource-audience token is not an identity token.
+  assert_true(engine.userinfo(next) is Err({ error: "invalid_token", .. }))
+}
+
+///|
+test "an unregistered or malformed resource is invalid_target" {
+  let signed : Array[Json] = []
+  let engine = resource_engine(Ref(1000L), signed)
+  for
+    resource in [
+      "https://evil.example.com", "https://api.example.com#frag", "http://api.example.com",
+      "api.example.com",
+    ] {
+    let outcome = engine.authorize(resource_request(resource), "browser", None)
+    guard outcome is Err(Reported(response, error)) else {
+      fail("expected a reported error for " + resource)
+    }
+    assert_eq(error.error, "invalid_target")
+    assert_eq(response.parameter("error"), Some("invalid_target"))
+  }
+  // Without a resource the client itself is the audience, as before.
+  assert_eq(access_audience(signed), None)
+}
+
+///|
+test "the token request cannot substitute another resource" {
+  let signed : Array[Json] = []
+  let engine = resource_engine(Ref(1000L), signed)
+  let id = engine
+    .begin(resource_request("https://api.example.com"), "browser")
+    .unwrap()
+  let response = engine
+    .login(id, "browser", Some("demo-user"), consent=true)
+    .unwrap()
+  let code = response.parameter("code").unwrap()
+  assert_true(
+    engine.exchange(
+      code,
+      "demo-web",
+      valid_request().redirect_uri,
+      verifier,
+      resource=Some("https://other.example.com"),
+    )
+    is Err({ error: "invalid_target", .. }),
+  )
+}
+
+///|
+test "client_credentials names its resource server" {
+  let signed : Array[Json] = []
+  let engine = resource_engine(Ref(1000L), signed)
+  let tokens = engine
+    .client_credentials(
+      "confidential-app",
+      Some("openid profile"),
+      client_secret=Some("client-secret"),
+      resource=Some("https://api.example.com"),
+    )
+    .unwrap()
+  guard tokens is { "access_token": String(access), .. } else {
+    fail("expected an access token")
+  }
+  assert_eq(access_audience(signed), Some("https://api.example.com"))
+  assert_true(
+    engine.introspect(access, "confidential-app")
+    is { "aud": String("https://api.example.com"), .. },
+  )
+  assert_true(
+    engine.client_credentials(
+      "confidential-app",
+      Some("openid"),
+      client_secret=Some("client-secret"),
+      resource=Some("https://other.example.com"),
+    )
+    is Err({ error: "invalid_target", .. }),
+  )
+}
+
+///|
+test "a refresh cannot move to another resource" {
+  let signed : Array[Json] = []
+  let engine = resource_engine(Ref(1000L), signed)
+  let id = engine
+    .begin(resource_request("https://api.example.com"), "browser")
+    .unwrap()
+  let response = engine
+    .login(id, "browser", Some("demo-user"), consent=true)
+    .unwrap()
+  let code = response.parameter("code").unwrap()
+  let tokens = engine
+    .exchange(code, "demo-web", valid_request().redirect_uri, verifier)
+    .unwrap()
+  guard tokens is { "refresh_token": String(refresh), .. } else {
+    fail("expected a refresh token")
+  }
+  assert_true(
+    engine.refresh(
+      refresh,
+      "demo-web",
+      resource=Some("https://other.example.com"),
+    )
+    is Err({ error: "invalid_target", .. }),
+  )
+  // The rejected attempt must not have spent the token.
+  assert_true(engine.refresh(refresh, "demo-web") is Ok(_))
+}
+
+///|
+test "the configuration lists the accepted resources" {
+  let provider = Provider::new("https://id.example.com", [demo_client()], resources=[
+    "https://api.example.com",
+  ]).unwrap()
+  assert_true(provider.accepts_resource("https://api.example.com"))
+  assert_false(provider.accepts_resource("https://other.example.com"))
+  // A resource indicator has to be an absolute URI without a fragment.
+  assert_true(
+    Provider::new("https://id.example.com", [demo_client()], resources=[
+      "https://api.example.com#frag",
+    ])
+    is Err(InvalidConfig(_)),
+  )
+}

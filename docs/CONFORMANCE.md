@@ -11,7 +11,7 @@
 | grant | authorization_code、refresh_token、client_credentials、device_code | 无 CIBA、无 pre-authorized_code、无 token exchange |
 | 客户端认证 | none、client_secret_basic、client_secret_post、client_secret_jwt、private_key_jwt、tls_client_auth | 见 `client_auth_wbtest.mbt` |
 | 令牌 | ID Token = RS256 JWT；Access Token = RS256 JWT；Refresh Token = 不透明且每次轮换 | DPoP（ES256）可绑定 |
-| 扩展 | PAR（RFC 9126）、JAR（RFC 9101）、JARM、动态注册（RFC 7591/7592）、device（RFC 8628）、撤销/内省、RP 发起退出、back-channel logout、DPoP（RFC 9449）、mTLS 绑定 | JWE ID Token、RFC 8707 未实现 |
+| 扩展 | PAR（RFC 9126）、JAR（RFC 9101）、JARM、动态注册（RFC 7591/7592）、device（RFC 8628）、撤销/内省、RP 发起退出、back-channel logout、DPoP（RFC 9449）、mTLS 绑定、资源指示符（RFC 8707） | JWE ID Token 未实现 |
 
 **不做（本期边界）**：implicit 单独响应类型、CIBA、VCI/credential 端点、JWE ID Token、resource indicators。`prompt` 支持 `none`/`login`/`consent`，并把 `select_account` 按重新认证处理（没有账号选择页）；`max_age` 支持强制重认证；开启 `certificate_bound_access_tokens` 时 access/refresh token 会绑定到代理转发的客户端证书；JARM 的四种签名响应模式均已实现。逐条原因见 §4。
 
@@ -185,6 +185,18 @@
 | §2.2 | `query.jwt` 不得用于 hybrid；非法模式回落到该响应类型的签名默认 | `query.jwt is refused for a hybrid response type` | ✅ |
 | — | 不要求客户端预注册 `authorization_signed_response_alg`（上游按该元数据启用）；请求即声明支持 | 同上（与上游的差异） | ◐ |
 
+### 2.13 资源指示符（RFC 8707）
+
+| 条款 | 要求 | 证据 | 状态 |
+| --- | --- | --- | --- |
+| §2 | `resource` 必须是绝对 URI 且无 fragment；只能指向本部署登记过的资源 | `an unregistered or malformed resource is invalid_target`、`the configuration lists the accepted resources`（`s15_wbtest.mbt`） | ✅ |
+| §2.2 | 令牌的 `aud` 是资源，而非 client_id | `an authorized resource becomes the access token audience` | ✅ |
+| §2.2 | 无效/未登记的资源 → `invalid_target`（参数错误仍经可信 `redirect_uri` 返回） | `an unregistered or malformed resource is invalid_target` | ✅ |
+| §2.2 | token 请求可以重中已授予的资源，但不得换成另一个 | `the token request cannot substitute another resource`、`a refresh cannot move to another resource` | ✅ |
+| §2.2 | 刷新与轮换保留 audience；`client_credentials` 可在 token 请求里指定资源 | `an authorized resource becomes the access token audience`、`client_credentials names its resource server` | ✅ |
+| — | `aud` 为资源的令牌不能用于 `/userinfo`（它是资源令牌，不是身份令牌） | `an authorized resource becomes the access token audience` | ✅ |
+| — | device 流暂不接受 `resource`；同一令牌只支持单一 audience | 未实现（需扩展 device grant 与数组 audience） | ◐ |
+
 ## 3. 关键负向用例清单
 
 按“攻击面 → 期望结论 → 证据”排列。每一条都在 `moon test --target native --deny-warn` 内执行，不依赖外部进程。
@@ -244,6 +256,10 @@
 | 请求 `query.jwt` 但响应类型是 hybrid | `invalid_request`，且仍以 `fragment.jwt` 封装 | `query.jwt is refused for a hybrid response type` |
 | 拒绝同意（JARM 请求） | `access_denied` 封在签名响应里，带 `state` | `a denied consent is sealed too` |
 | 参数错误（JARM 请求） | `invalid_scope` 封在签名响应里 | `a rejection keeps the JARM channel when the mode was illegal` |
+| 请求未登记的资源指示符 / 畸形资源 | `invalid_target`，经 `redirect_uri` 返回 | `an unregistered or malformed resource is invalid_target` |
+| token 请求换成另一个资源 | `invalid_target` | `the token request cannot substitute another resource` |
+| 刷新换成另一个资源 | `invalid_target`，且不消耗刷新令牌 | `a refresh cannot move to another resource` |
+| 用资源令牌调 `/userinfo` | `invalid_token` | `an authorized resource becomes the access token audience` |
 | 篡改的快照文档 | 拒绝恢复而不是静默重置 | `a corrupt state document is rejected instead of silently reset` |
 
 ## 4. 未覆盖项与原因
@@ -253,7 +269,6 @@
 | JWE ID Token（`id_token_encrypted_response_alg`） | MoonBit 侧没有 JWE 封装（mooncrypt 提供 AES-GCM，但缺 `enc` 算法族与 JWK 密钥管理的组合实现） | 需要先补 JWE 算法包并记录来源与许可证 |
 | DPoP proof 的 `RS256`/`PS256` 签名 | 只实现 ES256（mooncrypt 的 ECDSA 可用，RSA 验签已存在，但 proof 用 RSA 尚未接入） | 需要的话可以按 `dpop_signing_alg_values_supported` 扩展 |
 | JARM（`response_mode=jwt`） | 未要求客户端预注册 `authorization_signed_response_alg`，请求即声明支持 | 与上游的已知差异 |
-| RFC 8707 resource indicators | AT 的 `aud` 恒为 `client_id`；UserInfo 不做 audience 限制 | 需要资源注册模型 |
 | UserInfo `claims` 请求参数 | 只按令牌/`scope` 返回 claims，不支持逐项 `essential`/`voluntary` 请求 | 需要 claims 请求模型 |
 | CIBA、VCI/credential、token exchange、implicit | 明确不在 profile 内 | 不做 |
 | 第三方一致性认证 | 没有 OIDF 认证；未运行 conformance suite | 见 §5 |
@@ -265,7 +280,7 @@
 ```sh
 moon fmt --check
 moon check --target native --deny-warn
-moon test --target native --deny-warn   # 148 项，含本文引用的全部断言
+moon test --target native --deny-warn   # 155 项，含本文引用的全部断言
 moon build --target native --deny-warn
 ```
 

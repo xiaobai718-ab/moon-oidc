@@ -37,6 +37,7 @@ pub struct Provider {
   priv trust_proxy_client_cert : Bool
   priv certificate_bound_access_tokens : Bool
   priv require_dpop_nonce : Bool
+  priv resources : Array[String]
   priv assertion_replays : Map[String, Int64]
 }
 
@@ -73,9 +74,17 @@ pub fn Provider::new(
   trust_proxy_client_cert~ : Bool = false,
   certificate_bound_access_tokens~ : Bool = false,
   require_dpop_nonce~ : Bool = false,
+  resources~ : Array[String] = [],
 ) -> Result[Provider, ConfigError] {
   guard valid_origin(issuer, allow_loopback_http~) else {
     return Err(InvalidIssuer)
+  }
+  // RFC 8707: a resource indicator must be an absolute URI and is only accepted
+  // when this deployment is willing to mint an audience for it.
+  for resource in resources {
+    guard valid_resource_uri(resource) else {
+      return Err(InvalidConfig("Invalid resource indicator: " + resource))
+    }
   }
   // Binding a token to a certificate header only means something when that
   // header comes from a proxy this deployment explicitly trusts.
@@ -133,8 +142,16 @@ pub fn Provider::new(
     trust_proxy_client_cert,
     certificate_bound_access_tokens,
     require_dpop_nonce,
+    resources: resources.copy(),
     assertion_replays: Map([]),
   })
+}
+
+///|
+/// Whether this deployment accepts a resource indicator (RFC 8707). Tokens are
+/// only minted for audiences the operator listed.
+pub fn Provider::accepts_resource(self : Provider, resource : String) -> Bool {
+  self.resources.contains(resource)
 }
 
 ///|
@@ -545,4 +562,18 @@ fn valid_redirect_uri(uri : String) -> Bool {
     parts[0].to_owned() + "//" + parts[2].to_owned(),
     allow_loopback_http=true,
   )
+}
+
+///|
+/// RFC 8707 §2: a resource indicator is an absolute URI without a fragment. This
+/// profile accepts `https` URLs and `urn:` URNs, which is what resource servers
+/// in front of an OIDC deployment actually publish.
+fn valid_resource_uri(value : String) -> Bool {
+  guard !value.is_empty() && !value.contains("#") else { return false }
+  guard !value.contains(" ") && !value.contains("\t") else { return false }
+  if value.has_prefix("urn:") {
+    value.length() > 4
+  } else {
+    value.has_prefix("https://") && value.length() > 8
+  }
 }

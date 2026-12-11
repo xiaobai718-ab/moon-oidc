@@ -155,6 +155,14 @@
 - 宿主在 `/userinfo` 解析查询串的 `scope` 并传入；403 的 `WWW-Authenticate` 改为通用挑战（具体缺失项在 JSON 描述里）；
 - 已完成（2026-12-09）：3 条新断言（`s14_wbtest.mbt`）与宿主错误映射断言更新，合计 148 项测试。仍未做：`claims` 请求参数。
 
+### S15 资源指示符（RFC 8707）
+
+- 新增 provider 选项 `resources`（配置文件同名数组），列出本部署愿意为之签发令牌的资源；启动时逐个校验为绝对 URI 且无 fragment；
+- `resource` 经授权请求（含 PAR/JAR）传递：无效或未登记 → `invalid_target`，仍经可信 `redirect_uri` 返回；令牌的 `aud` 改为该资源（未指定时仍是 client_id）；
+- token 请求可以重中已授予的资源但不得换成另一个（`invalid_target`）；刷新保留 audience，同样禁止换资源；`client_credentials` 直接在 token 请求里指定；
+- 资源令牌不是身份令牌：`/userinfo` 直接拒绝；`/introspect` 返回 `aud`；绑定随 snapshot 持久化；
+- 已完成（2026-12-09）：6 条新断言（`s15_wbtest.mbt` 与配置解析），合计 155 项测试。已知限制：device 流暂不接受 `resource`，单一 audience（不支持数组 `aud`）。
+
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析在 MoonBit 生态尚不完整，S7 可能被迫先实现算法，属于最大不确定项。

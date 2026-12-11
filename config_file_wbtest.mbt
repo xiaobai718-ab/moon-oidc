@@ -167,3 +167,23 @@ test "configuration parses the sender-constraint options" {
   assert_false(plain.cert_bound_tokens())
   assert_false(plain.require_dpop_nonce())
 }
+
+///|
+test "configuration lists accepted resource indicators" {
+  let json =
+    #|{"issuer": "https://id.example.com",
+    #| "resources": ["https://api.example.com"],
+    #| "clients": [],
+    #| "users": []}
+  let provider = load_config(json, None).unwrap().provider()
+  assert_true(provider.accepts_resource("https://api.example.com"))
+  assert_false(provider.accepts_resource("https://other.example.com"))
+  // A resource with a fragment is refused while loading, not at request time.
+  assert_true(
+    load_config(
+      "{\"issuer\": \"https://id.example.com\", \"resources\": [\"https://api.example.com#x\"], \"clients\": [], \"users\": []}",
+      None,
+    )
+    is Err(InvalidConfig(_)),
+  )
+}

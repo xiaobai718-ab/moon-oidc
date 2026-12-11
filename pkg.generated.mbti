@@ -149,6 +149,7 @@ pub(all) struct AuthorizationRequest {
   nonce : String?
   prompt : String?
   max_age : Int64?
+  resource : String?
 }
 
 pub(all) struct AuthorizationResponse {
@@ -172,7 +173,7 @@ pub fn AuthorizationServer::approve(Self, String, String, consent~ : Bool) -> Re
 pub fn AuthorizationServer::authorize(Self, AuthorizationRequest, String, String?) -> Result[AuthorizationOutcome, AuthorizationFailure]
 pub fn AuthorizationServer::begin(Self, AuthorizationRequest, String) -> Result[String, OAuthError]
 pub fn AuthorizationServer::begin_session(Self, AuthorizationRequest, String, String?) -> Result[AuthorizationOutcome, OAuthError]
-pub fn AuthorizationServer::client_credentials(Self, String, String?, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, dpop_jkt? : String?, mtls_cert? : String?) -> Result[@json.Json, OAuthError]
+pub fn AuthorizationServer::client_credentials(Self, String, String?, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, dpop_jkt? : String?, mtls_cert? : String?, resource? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::close_session(Self, String) -> Unit
 pub fn AuthorizationServer::consume(Self, String) -> CodeTicket?
 pub fn AuthorizationServer::consume_pushed_authorization(Self, String, String?) -> Result[AuthorizationRequest, OAuthError]
@@ -180,15 +181,15 @@ pub fn AuthorizationServer::device_approve(Self, String, String, Int64, consent~
 pub fn AuthorizationServer::device_authorize(Self, String, String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::device_info(Self, String) -> DeviceAuthorization?
 pub fn AuthorizationServer::device_token(Self, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, dpop_jkt? : String?, mtls_cert? : String?) -> Result[@json.Json, OAuthError]
-pub fn AuthorizationServer::exchange(Self, String, String, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, dpop_jkt? : String?, mtls_cert? : String?) -> Result[@json.Json, OAuthError]
+pub fn AuthorizationServer::exchange(Self, String, String, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, dpop_jkt? : String?, mtls_cert? : String?, resource? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::introspect(Self, String, String) -> @json.Json
 pub fn AuthorizationServer::login(Self, String, String, String?, consent~ : Bool, session_id? : String?) -> Result[AuthorizationResponse, OAuthError]
 pub fn AuthorizationServer::logout_token(Self, String, String, String) -> Result[String, OAuthError]
 pub fn AuthorizationServer::new(Provider, accounts~ : AccountStore, clock~ : () -> Int64, random~ : () -> String, sign~ : (@json.Json) -> String, store? : Store) -> Self
 pub fn AuthorizationServer::open_session(Self, String) -> Session
 pub fn AuthorizationServer::push_authorization(Self, AuthorizationRequest, String) -> Result[@json.Json, OAuthError]
-pub fn AuthorizationServer::redeem(Self, CodeTicket, String, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, dpop_jkt? : String?, mtls_cert? : String?) -> Result[@json.Json, OAuthError]
-pub fn AuthorizationServer::refresh(Self, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, dpop_jkt? : String?, mtls_cert? : String?, scope? : String?) -> Result[@json.Json, OAuthError]
+pub fn AuthorizationServer::redeem(Self, CodeTicket, String, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, dpop_jkt? : String?, mtls_cert? : String?, resource? : String?) -> Result[@json.Json, OAuthError]
+pub fn AuthorizationServer::refresh(Self, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, dpop_jkt? : String?, mtls_cert? : String?, resource? : String?, scope? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::restore(Self, @json.Json) -> Result[Unit, String]
 pub fn AuthorizationServer::revoke(Self, String, String) -> Unit
 pub fn AuthorizationServer::session(Self, String) -> Session?
@@ -226,6 +227,7 @@ pub(all) struct CodeTicket {
   auth_time : Int64
   expires : Int64
   sid : String?
+  resource : String?
 }
 
 #derive(Eq, @debug.Debug)
@@ -275,6 +277,7 @@ pub(all) struct OAuthError {
 pub struct Provider {
   // private fields
 }
+pub fn Provider::accepts_resource(Self, String) -> Bool
 pub fn Provider::authenticate_client(Self, String, secret? : String?, assertion? : String?, assertion_type? : String?, tls_subject? : String?, audience? : String, now? : Int64) -> Result[Client, OAuthError]
 pub fn Provider::cert_bound_tokens(Self) -> Bool
 pub fn Provider::client(Self, String) -> Client?
@@ -283,7 +286,7 @@ pub fn Provider::client_ids(Self) -> Array[String]
 pub fn Provider::delete_dynamic_client(Self, String) -> Bool
 pub fn Provider::issuer(Self) -> String
 pub fn Provider::metadata(Self) -> @json.Json
-pub fn Provider::new(String, Array[Client], allow_loopback_http? : Bool, trust_proxy_client_cert? : Bool, certificate_bound_access_tokens? : Bool, require_dpop_nonce? : Bool) -> Result[Self, ConfigError]
+pub fn Provider::new(String, Array[Client], allow_loopback_http? : Bool, trust_proxy_client_cert? : Bool, certificate_bound_access_tokens? : Bool, require_dpop_nonce? : Bool, resources? : Array[String]) -> Result[Self, ConfigError]
 pub fn Provider::register_dynamic_client(Self, ClientRegistration, String) -> Result[Unit, ConfigError]
 pub fn Provider::registration_metadata(Self, String) -> @json.Json?
 pub fn Provider::require_dpop_nonce(Self) -> Bool
@@ -321,6 +324,7 @@ pub(all) struct ValidatedAuthorization {
   nonce : String?
   prompt : Array[String]
   max_age : Int64?
+  resource : String?
 }
 
 // Type aliases

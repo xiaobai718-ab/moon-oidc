@@ -137,6 +137,7 @@ test "request_uri parameters cannot be tampered with at authorize" {
     nonce: Some("nonce"),
     prompt: None,
     max_age: None,
+    resource: None,
   }
   let pushed = engine.push_authorization(original, "demo-web").unwrap()
   guard pushed is { "request_uri": String(request_uri), .. } else {

@@ -13,6 +13,7 @@ pub(all) struct AuthorizationRequest {
   nonce : String?
   prompt : String?
   max_age : Int64?
+  resource : String?
 }
 
 ///|
@@ -29,6 +30,7 @@ pub(all) struct ValidatedAuthorization {
   nonce : String?
   prompt : Array[String]
   max_age : Int64?
+  resource : String?
 }
 
 ///|
@@ -121,13 +123,13 @@ pub fn Provider::validate_authorization(
     Ok(trusted) => trusted
     Err(error) => return Err(error)
   }
-  validate_authorization_params(trusted, request)
-}
-
-///|
+  self.validate_authorization_params(trusted, request)
+} ///|
 /// First validation phase: the client and its redirect_uri, and nothing else.
 /// Once these are trusted, a later failure may be reported back to the client
 /// instead of shown locally (RFC 6749 §4.1.2.1).
+
+///|
 fn Provider::validate_client_and_redirect(
   self : Provider,
   request : AuthorizationRequest,
@@ -157,7 +159,8 @@ fn Provider::validate_client_and_redirect(
 ///|
 /// Second validation phase: everything after the trusted pair, so the caller can
 /// tell a request it may answer from one it must not.
-fn validate_authorization_params(
+fn Provider::validate_authorization_params(
+  self : Provider,
   trusted : AuthorizedClient,
   request : AuthorizationRequest,
 ) -> Result[ValidatedAuthorization, OAuthError] {
@@ -237,6 +240,20 @@ fn validate_authorization_params(
       oauth_error("invalid_request", "A valid S256 challenge is required"),
     )
   }
+  // RFC 8707: the audience is only ever a resource this deployment registered.
+  let resource = match request.resource {
+    Some(value) => {
+      guard valid_resource_uri(value) && self.accepts_resource(value) else {
+        return Err(
+          oauth_error(
+            "invalid_target", "Unsupported or malformed resource indicator",
+          ),
+        )
+      }
+      Some(value)
+    }
+    None => None
+  }
   Ok({
     client_id: request.client_id,
     redirect_uri: request.redirect_uri,
@@ -248,6 +265,7 @@ fn validate_authorization_params(
     nonce: request.nonce,
     prompt,
     max_age,
+    resource,
   })
 }
 
