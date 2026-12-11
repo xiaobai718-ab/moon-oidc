@@ -69,7 +69,19 @@ jobs:
         run: moon build --target native --deny-warn
 
       - name: Verify login, PKCE, RS256 and UserInfo over HTTP
-        run: python scripts/client_demo.py --report _build/ci/mvp-example.json
+        shell: bash
+        run: |
+          set -o pipefail
+          python scripts/client_demo.py --report _build/ci/mvp-example.json 2>&1 | tee client-demo.log
+
+      # A failing step's output lives in the run log, which needs admin rights to
+      # download. Re-emitting the tail as a check annotation makes the reason
+      # readable from the commit's check run, without a token.
+      - name: Surface the client demo failure
+        if: failure()
+        shell: bash
+        run: |
+          python -c "t=open('client-demo.log',errors='replace').read()[-3800:];print('::error title=client_demo::'+t.replace('%','%25').replace(chr(13),'').replace(chr(10),'%0A'))"
 
       - name: Verify restart, key continuity and code consumption
         run: python scripts/restart_check.py
