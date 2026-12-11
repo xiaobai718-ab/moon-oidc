@@ -392,16 +392,7 @@ async fn main {
             None => hint_client
           }
           let target = params.get("post_logout_redirect_uri")
-          let allowed = match (client_id, target) {
-            (Some(cid), Some(uri)) =>
-              match provider.client(cid) {
-                Some(client) => client.post_logout_redirect_uris.contains(uri)
-                None => false
-              }
-            (None, None) => true
-            _ => false
-          }
-          guard allowed else {
+          guard post_logout_target_allowed(provider, client_id, target) else {
             raise BadInput("Unregistered post_logout_redirect_uri")
           }
           let hint_sid = match hint {
@@ -1233,6 +1224,27 @@ async fn complete_device_approval(
     }
     Err(error) =>
       send_html_page(conn, device_code_page(error.error_description))
+  }
+}
+
+///|
+/// RP-Initiated Logout §2: a `post_logout_redirect_uri` is honoured only when the
+/// client it belongs to registered exactly that value. A redirect without a
+/// client, or a client with a redirect it never registered, is refused — and so
+/// is naming only one of the two.
+fn post_logout_target_allowed(
+  provider : @oidc.Provider,
+  client_id : String?,
+  target : String?,
+) -> Bool {
+  match (client_id, target) {
+    (Some(cid), Some(uri)) =>
+      match provider.client(cid) {
+        Some(client) => client.post_logout_redirect_uris.contains(uri)
+        None => false
+      }
+    (None, None) => true
+    _ => false
   }
 }
 

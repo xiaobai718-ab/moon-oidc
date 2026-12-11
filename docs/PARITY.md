@@ -196,6 +196,13 @@
 - Discovery 的 `id_token_encryption_enc_values_supported` 发布四档；`RSA1_5` 与其它 `enc` 仍在配置阶段拒绝；
 - 已完成（2026-12-09）：1 条新断言（`s16_wbtest.mbt` 三档 CBC 各解一次），合计 171 项测试。
 
+
+### S20 补齐矩阵最后两处未覆盖行
+
+- 注册入口的 `initial access token`（RFC 7591 §3）从读环境变量的内联判断抽成 `initial_access_ok`，可断言：未设置/空值不限制，设置后只接受完全相同的 bearer；
+- RP-Initiated Logout 的 `post_logout_redirect_uri` 校验抽成 `post_logout_target_allowed`：登记值放行，未登记值、未知客户端、只给其中一项都拒绝；
+- 之所以要抽出来：这两条以前只有 HTTP 路径，`docs/CONFORMANCE.md` 里是 ✗；现在它们是可单测的纯函数，矩阵不再有未覆盖行；
+- 已完成（2026-12-09）：2 条新断言（`cmd/server`），合计 173 项测试。
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。

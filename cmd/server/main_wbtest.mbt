@@ -612,3 +612,77 @@ test "parse_form accepts repeated resource parameters only" {
   }
   assert_true(duplicate.val)
 }
+
+///|
+/// A client that registered one post-logout redirect, for the logout tests.
+fn logout_client() -> @oidc.Client {
+  {
+    client_id: "demo-web",
+    redirect_uris: ["http://127.0.0.1:8080/callback"],
+    scopes: ["openid", "profile"],
+    auth_method: @oidc.client_auth_none,
+    secret_hash: None,
+    jwt_secret: None,
+    jwks: [],
+    tls_client_subject: None,
+    backchannel_logout_uri: None,
+    post_logout_redirect_uris: ["http://127.0.0.1:8080/after-logout"],
+    id_token_encrypted_response_alg: None,
+    id_token_encrypted_response_enc: None,
+  }
+}
+
+///|
+test "the registration endpoint is closed once an initial access token is set" {
+  // Unset or empty keeps the endpoint open, which is the demo default.
+  assert_true(initial_access_ok(None, ""))
+  assert_true(initial_access_ok(Some(""), "Bearer anything"))
+  // Set: only the exact bearer credential gets through.
+  assert_true(
+    initial_access_ok(Some("registry-secret"), "Bearer registry-secret"),
+  )
+  assert_false(initial_access_ok(Some("registry-secret"), "Bearer other"))
+  assert_false(initial_access_ok(Some("registry-secret"), ""))
+  assert_false(
+    initial_access_ok(Some("registry-secret"), "Basic registry-secret"),
+  )
+}
+
+///|
+test "a post_logout_redirect_uri must be one the client registered" {
+  let provider = @oidc.Provider::new("https://id.example.com", [logout_client()]).unwrap()
+  // The registered value is honoured.
+  assert_true(
+    post_logout_target_allowed(
+      provider,
+      Some("demo-web"),
+      Some("http://127.0.0.1:8080/after-logout"),
+    ),
+  )
+  // Anything else is refused: an unregistered value, an unknown client, a
+  // redirect with no client, and a client with no redirect.
+  assert_false(
+    post_logout_target_allowed(
+      provider,
+      Some("demo-web"),
+      Some("https://evil.example/after-logout"),
+    ),
+  )
+  assert_false(
+    post_logout_target_allowed(
+      provider,
+      Some("other"),
+      Some("http://127.0.0.1:8080/after-logout"),
+    ),
+  )
+  assert_false(
+    post_logout_target_allowed(
+      provider,
+      None,
+      Some("http://127.0.0.1:8080/after-logout"),
+    ),
+  )
+  assert_false(post_logout_target_allowed(provider, Some("demo-web"), None))
+  // Ending a session without a redirect needs neither.
+  assert_true(post_logout_target_allowed(provider, None, None))
+}

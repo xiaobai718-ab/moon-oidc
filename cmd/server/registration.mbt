@@ -2,13 +2,19 @@
 /// Dynamic client registration and management (RFC 7591/7592). The runtime
 /// registry lives in the Provider; this file only handles HTTP, secrets and the
 /// registration access token.
-fn bearer_token(req : @http.RequestHeader) -> String? {
-  let auth = req.headers.get("Authorization").unwrap_or("")
-  if auth.has_prefix("Bearer ") {
-    Some(auth[7:].to_owned())
+///
+/// The bearer credential of an `Authorization` header, or nothing.
+fn bearer_of(authorization : String) -> String? {
+  if authorization.has_prefix("Bearer ") {
+    Some(authorization[7:].to_owned())
   } else {
     None
   }
+}
+
+///|
+fn bearer_token(req : @http.RequestHeader) -> String? {
+  bearer_of(req.headers.get("Authorization").unwrap_or(""))
 }
 
 ///|
@@ -118,12 +124,22 @@ fn registration_response(
 }
 
 ///|
-fn registration_initial_access_ok(req : @http.RequestHeader) -> Bool {
-  match @env.get_env_var("MOON_OIDC_INITIAL_ACCESS_TOKEN") {
-    Some(expected) if !expected.is_empty() =>
-      bearer_token(req) == Some(expected)
+/// RFC 7591 §3: a registration endpoint may be closed behind an initial access
+/// token. An unset (or empty) value leaves it open, which is why the protection
+/// is opt-in; once it is set, only that exact bearer credential gets through.
+fn initial_access_ok(expected : String?, authorization : String) -> Bool {
+  match expected {
+    Some(token) if !token.is_empty() => bearer_of(authorization) == Some(token)
     _ => true
   }
+}
+
+///|
+fn registration_initial_access_ok(req : @http.RequestHeader) -> Bool {
+  initial_access_ok(
+    @env.get_env_var("MOON_OIDC_INITIAL_ACCESS_TOKEN"),
+    req.headers.get("Authorization").unwrap_or(""),
+  )
 }
 
 ///|

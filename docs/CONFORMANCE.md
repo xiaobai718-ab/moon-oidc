@@ -130,7 +130,7 @@
 | RFC 7591 §2 | 只注册 refresh_token 的客户端拒绝 | `refresh_token-only registration is rejected` | ✅ |
 | RFC 7592 §2 | 注册后可读取、更新、删除 | `dynamic registry supports register use read update and delete` | ✅ |
 | RFC 7591 §3 | 响应不改变已存元数据 | `registration responses do not mutate stored metadata`（`cmd/server`） | ✅ |
-| RFC 7591 §3 | `initial access token` 保护注册入口 | — | ✗（仅 HTTP 路径，无断言） |
+| RFC 7591 §3 | `initial access token` 保护注册入口：设置后只接受该 bearer，未设置/空值时不限制 | `the registration endpoint is closed once an initial access token is set`（`cmd/server`） | ✅ |
 
 ### 2.9 会话、退出与 back-channel logout
 
@@ -140,7 +140,7 @@
 | Back-Channel Logout §2.4 | logout token 含 `iss`/`aud`/`sub`/`sid`/`events` | `backchannel logout token carries the session and ends it` | ✅ |
 | Back-Channel Logout §2.6 | 注销后会话失效 | 同测试 | ✅ |
 | RP-Initiated Logout §2 | `id_token_hint` 验签、issuer、过期 | `id_token_hint verifies signature issuer and expiry`（`cmd/server`） | ✅ |
-| RP-Initiated Logout §2 | `post_logout_redirect_uri` 必须已登记 | — | ✗（仅 HTTP 路径；`scripts/rp_flow_check.py` 为唯一端到端证据） |
+| RP-Initiated Logout §2 | `post_logout_redirect_uri` 必须已登记：未登记的值、未知客户端、只给出其中一项都拒绝 | `a post_logout_redirect_uri must be one the client registered`（`cmd/server`） | ✅ |
 | — | 会话/同意跨重启保留 | `sessions and consents survive a restart` | ✅ |
 
 ### 2.10 JWT 客户端认证（RFC 7519 / RFC 7523）与 mTLS
@@ -285,6 +285,8 @@
 | `claims` 要求无法提供的 essential claim | `invalid_request` | `userinfo returns only the claims the caller asked for` |
 | `claims` 不是对象 / `userinfo` 不是对象 / 条目不是 null 或对象 | `invalid_request` | 同上 |
 | 篡改的快照文档 | 拒绝恢复而不是静默重置 | `a corrupt state document is rejected instead of silently reset` |
+| 注册入口设置了 initial access token 但请求不带/带错凭据 | 401，不入库 | `the registration endpoint is closed once an initial access token is set`（`cmd/server`） |
+| 退出时使用未登记的 `post_logout_redirect_uri`，或只给客户端/只给地址 | 拒绝（400），不重定向 | `a post_logout_redirect_uri must be one the client registered`（`cmd/server`） |
 
 ## 4. 未覆盖项与原因
 
@@ -302,7 +304,7 @@
 ```sh
 moon fmt --check
 moon check --target native --deny-warn
-moon test --target native --deny-warn   # 171 项，含本文引用的全部断言
+moon test --target native --deny-warn   # 173 项，含本文引用的全部断言
 moon build --target native --deny-warn
 ```
 
