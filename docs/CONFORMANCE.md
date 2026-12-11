@@ -208,7 +208,8 @@
 | --- | --- | --- | --- |
 | 5.2 | 客户端注册 `id_token_encrypted_response_alg` 后 ID Token 以 JWE 返回（签名 JWT 作为明文） | `the token endpoint returns an encrypted ID Token when asked`（`s16_wbtest.mbt`） | ✅ |
 | 5.2 | hybrid 的前通道 ID Token 同样封装（含 `c_hash`） | `a hybrid response encrypts the front-channel ID Token too` | ✅ |
-| RFC 7518 | 密钥管理 `RSA-OAEP`/`RSA-OAEP-256`，内容加密 `A256GCM`；`RSA1_5` 拒绝 | `encrypted ID Tokens need a key and a supported algorithm` | ✅ |
+| RFC 7518 | 密钥管理 `RSA-OAEP`/`RSA-OAEP-256`；内容加密 `A256GCM` 与 CBC-HMAC 三档；`RSA1_5` 与其它 `enc` 拒绝 | `encrypted ID Tokens need a key and a supported algorithm` | ✅ |
+| RFC 7518 §5.2 | CBC-HMAC 三档（`A128CBC-HS256`/`A192CBC-HS384`/`A256CBC-HS512`）封装的 ID Token 用客户端私钥可解，CEK 与 IV 长度随算法变化 | `the CBC-HMAC content-encryption family seals and opens`（`s16_wbtest.mbt`） | ✅ |
 | — | 未注册该元数据的客户端仍得到普通签名 JWT | `a client without the metadata keeps a plain signed ID Token` | ✅ |
 | — | Discovery 发布可用算法 | 同上（`id_token_encryption_*_values_supported`） | ✅ |
 | — | 动态注册的客户端可声明加密 ID Token（`id_token_encrypted_response_alg`/`_enc` + `jwks`），响应元数据回显 | `a registered client can ask for an encrypted ID Token`（`s5_wbtest.mbt`） | ✅ |
@@ -289,7 +290,7 @@
 
 | 未覆盖项 | 原因 | 后续 |
 | --- | --- | --- |
-| JWE ID Token（`id_token_encrypted_response_alg`） | 已实现（S16，见 §2.14）：仅 `A256GCM` 与 `RSA-OAEP(-256)` | 可扩展 CBC-HS 系列 |
+| JWE ID Token（`id_token_encrypted_response_alg`） | 已实现（S16/S19，见 §2.14）：`RSA-OAEP(-256)` 配 `A256GCM` 或 CBC-HMAC 三档 | — |
 | JARM（`response_mode=jwt`） | 未要求客户端预注册 `authorization_signed_response_alg`，请求即声明支持 | 与上游的已知差异 |
 | CIBA、VCI/credential、token exchange、implicit | 明确不在 profile 内 | 不做 |
 | 第三方一致性认证 | 没有 OIDF 认证；未运行 conformance suite | 见 §5 |
@@ -301,7 +302,7 @@
 ```sh
 moon fmt --check
 moon check --target native --deny-warn
-moon test --target native --deny-warn   # 170 项，含本文引用的全部断言
+moon test --target native --deny-warn   # 171 项，含本文引用的全部断言
 moon build --target native --deny-warn
 ```
 

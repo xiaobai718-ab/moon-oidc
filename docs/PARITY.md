@@ -189,6 +189,13 @@
 - HTTP 层：`parse_form` 返回 `Form`（值 + 资源列表），`resource` 是唯一允许重复的参数（RFC 8707 §2），其余参数重复仍是 400；
 - 已完成（2026-12-09）：6 条新断言（`s15_wbtest.mbt` 与 `cmd/server`），合计 170 项测试。CONFORMANCE §4 只剩 JWE 的 CBC-HS `enc` 族与明确不做的项目。
 
+### S19 JWE 的 CBC-HMAC 内容加密族
+
+- `enc` 从只支持 `A256GCM` 扩到 RFC 7518 的四档：`A256GCM`、`A128CBC-HS256`、`A192CBC-HS384`、`A256CBC-HS512`；依赖 `mooncred/jwe` 已实现的 `cbc_encrypt`/`cbc_tag`，没有新增依赖；
+- 内容密钥与 IV 长度随算法变化（CEK 32/48/64 字节，CBC 族 IV 为一个 128 位块），熵来自引擎自己的熵源：`random_bytes` 把连续的 SHA-256 输出拼接后截取，短密钥不会被截断成弱密钥；
+- Discovery 的 `id_token_encryption_enc_values_supported` 发布四档；`RSA1_5` 与其它 `enc` 仍在配置阶段拒绝；
+- 已完成（2026-12-09）：1 条新断言（`s16_wbtest.mbt` 三档 CBC 各解一次），合计 171 项测试。
+
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。

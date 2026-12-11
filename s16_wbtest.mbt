@@ -43,14 +43,23 @@ fn encrypted_engine(now : Ref[Int64], jwk : Jwk) -> AuthorizationServer {
 }
 
 ///|
-fn open_id_token(token : String, key : @rsa.PrivateKey) -> Json raise {
+fn open_id_token_with(
+  token : String,
+  key : @rsa.PrivateKey,
+  enc : @jwe.Enc,
+) -> Json raise {
   let plain = @jwe.decrypt(
     token,
     key=@jwe.Identity::Rsa(key),
     alg=@jwe.Alg::of("RSA-OAEP-256"),
-    enc=@jwe.A256Gcm,
+    enc~,
   )
   @json.parse(@utf8.decode(plain))
+}
+
+///|
+fn open_id_token(token : String, key : @rsa.PrivateKey) -> Json raise {
+  open_id_token_with(token, key, @jwe.A256Gcm)
 }
 
 ///|
@@ -146,8 +155,70 @@ test "encrypted ID Tokens need a key and a supported algorithm" {
         String("RSA-OAEP"),
         String("RSA-OAEP-256"),
       ],
-      "id_token_encryption_enc_values_supported": [String("A256GCM")],
+      "id_token_encryption_enc_values_supported": [
+        String("A256GCM"),
+        String("A128CBC-HS256"),
+        String("A192CBC-HS384"),
+        String("A256CBC-HS512"),
+      ],
       ..
     },
   )
+}
+
+///|
+/// An engine whose client registers the given metadata, so a test can pick the
+/// content-encryption algorithm it seals with.
+fn encrypted_engine_with(
+  now : Ref[Int64],
+  client : Client,
+) -> AuthorizationServer {
+  let count = Ref(0)
+  let provider = match Provider::new("https://id.example.com", [client]) {
+    Ok(provider) => provider
+    Err(error) => abort("provider rejected the client: " + error.message())
+  }
+  AuthorizationServer::new(
+    provider,
+    accounts=test_accounts(),
+    clock=() => now.val,
+    random=() => {
+      count.val += 1
+      "s16-cbc-" + count.val.to_string()
+    },
+    sign=claims => claims.stringify(),
+  )
+}
+
+///|
+test "the CBC-HMAC content-encryption family seals and opens" {
+  for
+    (enc_name, enc) in [
+      ("A128CBC-HS256", @jwe.A128CbcHs256),
+      ("A192CBC-HS384", @jwe.A192CbcHs384),
+      ("A256CBC-HS512", @jwe.A256CbcHs512),
+    ] {
+    let record = generate_key("cbc-" + enc_name, 1000L)
+    let key = record.private_key()
+    let jwk : Jwk = { kid: record.kid, n: record.n, e: record.e, }
+    let client = {
+      ..encrypted_client(jwk),
+      id_token_encrypted_response_enc: Some(enc_name),
+    }
+    let engine = encrypted_engine_with(Ref(1000L), client)
+    let code = issue_code(engine)
+    let tokens = engine
+      .exchange(code, "demo-web", valid_request().redirect_uri, verifier)
+      .unwrap()
+    guard tokens is { "id_token": String(id_token), .. } else {
+      fail("expected an ID Token sealed with " + enc_name)
+    }
+    assert_eq(id_token.split(".").collect().length(), 5)
+    let claims = open_id_token_with(id_token, key, enc) catch {
+      _ =>
+        fail("the " + enc_name + " ID Token does not open with the client key")
+    }
+    assert_true(claims is { "aud": String("demo-web"), .. })
+    assert_true(claims is { "sub": String("demo-user"), .. })
+  }
 }

@@ -227,7 +227,7 @@ pub fn Provider::metadata(self : Provider) -> Json {
     "subject_types_supported": ["public"],
     "id_token_signing_alg_values_supported": ["RS256"],
     "id_token_encryption_alg_values_supported": ["RSA-OAEP", "RSA-OAEP-256"],
-    "id_token_encryption_enc_values_supported": ["A256GCM"],
+    "id_token_encryption_enc_values_supported": id_token_encryption_enc_values(),
     "dpop_signing_alg_values_supported": ["ES256", "RS256", "PS256"],
     "token_endpoint_auth_methods_supported": methods,
     "code_challenge_methods_supported": ["S256"],
@@ -678,6 +678,14 @@ fn read_resources(json : Json) -> Array[String] {
 }
 
 ///|
+/// The content-encryption algorithms this build seals ID Tokens with. RFC 7518
+/// names four of them; a client that already speaks CBC-HMAC should not be turned
+/// away for want of a second AEAD.
+fn id_token_encryption_enc_values() -> Array[String] {
+  ["A256GCM", "A128CBC-HS256", "A192CBC-HS384", "A256CBC-HS512"]
+}
+
+///|
 /// OIDC Core 5.2: an encrypted ID Token needs an algorithm this build can seal
 /// with and a registered asymmetric key to seal it to. `RSA1_5` is refused on
 /// purpose: its padding oracle is the reason `RSA-OAEP` exists.
@@ -687,7 +695,7 @@ fn valid_id_token_encryption(client : Client) -> Bool {
     Some(alg) => {
       let enc_ok = match client.id_token_encrypted_response_enc {
         None => true
-        Some(enc) => enc == "A256GCM"
+        Some(enc) => id_token_encryption_enc_values().contains(enc)
       }
       (alg == "RSA-OAEP" || alg == "RSA-OAEP-256") &&
       enc_ok &&

@@ -612,15 +612,21 @@ fn AuthorizationServer::seal_id_token(
     _ =>
       return Err(oauth_error("server_error", "Invalid ID Token encryption key"))
   }
-  // Every random value comes from the engine's entropy source.
-  let cek = @sha2.hash(@utf8.encode((self.random)()), kind=Sha256)
-  let iv = @sha2.hash(@utf8.encode((self.random)()), kind=Sha256)[:12].to_owned()
-  let seed = @sha2.hash(@utf8.encode((self.random)()), kind=Sha256)
+  // Every random value comes from the engine's entropy source, sized for the
+  // content-encryption algorithm the client registered.
+  let enc = match client.id_token_encrypted_response_enc {
+    Some(enc) => enc
+    None => "A256GCM"
+  }
+  let cek = self.random_bytes(jwe_cek_len(enc))
+  let iv = self.random_bytes(jwe_iv_len(enc))
+  let seed = self.random_bytes(32)
   let sealed_token = seal_jwe(
     @utf8.encode(token),
     key,
     jwk.kid,
     alg,
+    enc,
     iv,
     cek,
     seed,
@@ -628,6 +634,27 @@ fn AuthorizationServer::seal_id_token(
     _ => return Err(oauth_error("server_error", "Cannot encrypt the ID Token"))
   }
   Ok(sealed_token)
+}
+
+///|
+/// `length` bytes derived from the engine's entropy source. A CBC-HMAC content
+/// key is longer than one SHA-256 output, so successive values are chained and
+/// then trimmed rather than the key being shortened to fit.
+fn AuthorizationServer::random_bytes(
+  self : AuthorizationServer,
+  length : Int32,
+) -> Bytes {
+  let pool : Array[Byte] = []
+  while pool.length() < length {
+    for byte in @sha2.hash(@utf8.encode((self.random)()), kind=Sha256) {
+      pool.push(byte)
+    }
+  }
+  let out : Array[Byte] = []
+  for i in 0..<length {
+    out.push(pool[i])
+  }
+  Bytes::from_array(out)
 }
 
 ///|
