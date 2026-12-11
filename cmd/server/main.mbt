@@ -496,6 +496,10 @@ async fn main {
           }
           let fields = parse_form(read_body(conn))
           let grant_type = fields.get("grant_type").unwrap_or("")
+          let mtls_cert = client_cert_thumbprint(
+            provider.cert_bound_tokens(),
+            req.headers.get("X-Client-Cert"),
+          )
           let dpop_jkt = match req.headers.get("DPoP") {
             Some(proof) =>
               Some(
@@ -551,6 +555,7 @@ async fn main {
                     client_assertion_type~,
                     tls_client_subject~,
                     dpop_jkt~,
+                    mtls_cert~,
                   ) {
                   Ok(tokens) => {
                     persist_state(engine, state_path)
@@ -585,6 +590,7 @@ async fn main {
               client_assertion_type~,
               tls_client_subject=tls_subject,
               dpop_jkt~,
+              mtls_cert~,
               scope=fields.get("scope"),
             )
             // Rotation changed durable state whether or not it succeeded (a
@@ -620,6 +626,7 @@ async fn main {
               client_assertion_type~,
               tls_client_subject=tls_subject,
               dpop_jkt~,
+              mtls_cert~,
             )
             // Approval consumes the device grant and may issue durable tokens.
             persist_state(engine, state_path)
@@ -653,6 +660,7 @@ async fn main {
               client_assertion_type~,
               tls_client_subject=tls_subject,
               dpop_jkt~,
+              mtls_cert~,
             )
             persist_state(engine, state_path)
             match result {
@@ -793,7 +801,11 @@ async fn main {
               )
             None => None
           }
-          match engine.userinfo(token, dpop_jkt~) {
+          let mtls_cert = client_cert_thumbprint(
+            provider.cert_bound_tokens(),
+            req.headers.get("X-Client-Cert"),
+          )
+          match engine.userinfo(token, dpop_jkt~, mtls_cert~) {
             Ok(info) => respond(conn, 200, info)
             Err(e) => {
               let (status, status_text, challenge) = userinfo_error_response(
@@ -1532,4 +1544,30 @@ fn parse_max_age(raw : String?) -> Int64? raise BadInput {
     }
     None => None
   }
+}
+
+///|
+/// RFC 8705 §3.1: the certificate thumbprint is the base64url SHA-256 of the
+/// DER certificate. A terminating proxy forwards the DER (base64) and this
+/// server hashes it, so the binding never depends on the proxy's arithmetic.
+/// Only consulted when the deployment enabled certificate-bound tokens.
+fn client_cert_thumbprint(
+  enabled : Bool,
+  header : String?,
+) -> String? raise BadInput {
+  guard enabled else { return None }
+  let der = match header {
+    Some(value) => {
+      guard !value.trim().is_empty() else {
+        raise BadInput("Empty client certificate header")
+      }
+      @base64.decode(value.trim()) catch {
+        _ => raise BadInput("Malformed client certificate header")
+      }
+    }
+    None => return None
+  }
+  Some(
+    @base64.encode(@sha2.hash(der, kind=Sha256), padding=false, url_safe=true),
+  )
 }

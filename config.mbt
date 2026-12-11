@@ -35,6 +35,7 @@ pub struct Provider {
   priv clients : Map[String, Client]
   priv dynamic_clients : Store
   priv trust_proxy_client_cert : Bool
+  priv certificate_bound_access_tokens : Bool
   priv assertion_replays : Map[String, Int64]
 }
 
@@ -69,9 +70,19 @@ pub fn Provider::new(
   clients : Array[Client],
   allow_loopback_http~ : Bool = false,
   trust_proxy_client_cert~ : Bool = false,
+  certificate_bound_access_tokens~ : Bool = false,
 ) -> Result[Provider, ConfigError] {
   guard valid_origin(issuer, allow_loopback_http~) else {
     return Err(InvalidIssuer)
+  }
+  // Binding a token to a certificate header only means something when that
+  // header comes from a proxy this deployment explicitly trusts.
+  guard !certificate_bound_access_tokens || trust_proxy_client_cert else {
+    return Err(
+      InvalidConfig(
+        "certificate_bound_access_tokens requires trust_proxy_client_cert",
+      ),
+    )
   }
   let registry : Map[String, Client] = Map([])
   for client in clients {
@@ -118,8 +129,16 @@ pub fn Provider::new(
     clients: registry,
     dynamic_clients: memory_store(),
     trust_proxy_client_cert,
+    certificate_bound_access_tokens,
     assertion_replays: Map([]),
   })
+}
+
+///|
+/// Whether issued tokens are bound to the presented client certificate
+/// (RFC 8705 §3.1) when the host forwards one.
+pub fn Provider::cert_bound_tokens(self : Provider) -> Bool {
+  self.certificate_bound_access_tokens
 }
 
 ///|
@@ -183,6 +202,10 @@ pub fn Provider::metadata(self : Provider) -> Json {
       Json::string("HS256"),
       Json::string("RS256"),
     ])
+  }
+  // RFC 8705 §3.3: publish the sender constraint only when it is enforced.
+  if self.certificate_bound_access_tokens {
+    fields["tls_client_certificate_bound_access_tokens"] = Json::boolean(true)
   }
   Json::object(fields)
 }

@@ -391,3 +391,30 @@ test "userinfo maps a scope shortfall to 403 and names the scope" {
     (401, "Unauthorized", "Bearer error=\"invalid_token\""),
   )
 }
+
+///|
+test "the client certificate thumbprint hashes the decoded certificate" {
+  // The header carries base64 DER; the thumbprint is SHA-256 over those bytes.
+  let der : Array[Byte] = [48, 3, 2, 1, 1]
+  let header = @base64.encode(Bytes::from_array(der))
+  let expected = @base64.encode(
+    @sha2.hash(Bytes::from_array(der), kind=Sha256),
+    padding=false,
+    url_safe=true,
+  )
+  assert_eq(client_cert_thumbprint(true, Some(header)), Some(expected))
+  // A different certificate is a different thumbprint.
+  assert_true(
+    client_cert_thumbprint(true, Some(@base64.encode(Bytes::from_array([1]))))
+    is Some(other) &&
+    other != expected,
+  )
+  // Disabled means the header is ignored, and an absent header binds nothing.
+  assert_eq(client_cert_thumbprint(false, Some(header)), None)
+  assert_eq(client_cert_thumbprint(true, None), None)
+  let rejected = Ref(false)
+  (client_cert_thumbprint(true, Some("")) |> ignore) catch {
+    BadInput(_) => rejected.val = true
+  }
+  assert_true(rejected.val)
+}

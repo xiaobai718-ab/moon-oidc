@@ -28,6 +28,7 @@ priv struct CodeGrant {
   expires : Int64
   sid : String?
   jkt : String?
+  cert : String?
 }
 
 ///|
@@ -47,6 +48,7 @@ priv struct RefreshGrant {
   expires : Int64
   sid : String?
   jkt : String?
+  cert : String?
   mut used : Bool
 }
 
@@ -298,7 +300,15 @@ fn AuthorizationServer::insert_code(
 ) -> String {
   let code = (self.random)()
   let expires = (self.clock)() + 60
-  let grant = { request, subject, auth_time, expires, sid, jkt: None, }
+  let grant = {
+    request,
+    subject,
+    auth_time,
+    expires,
+    sid,
+    jkt: None,
+    cert: None,
+  }
   // The store is the single source of truth for issued codes.
   (self.store.put)(store_key("codes", code), grant_entry(grant, "code", code))
   code
@@ -306,7 +316,8 @@ fn AuthorizationServer::insert_code(
 
 ///|
 /// Issue a signed JWT access token and persist its grant. `jkt` binds the token
-/// to a DPoP key; the caller is responsible for having verified the proof.
+/// to a DPoP key and `cert` to a client certificate (RFC 8705 §3.1); the caller
+/// is responsible for having verified both.
 fn AuthorizationServer::issue_access_token(
   self : AuthorizationServer,
   request : ValidatedAuthorization,
@@ -314,6 +325,7 @@ fn AuthorizationServer::issue_access_token(
   auth_time : Int64,
   sid : String?,
   jkt : String?,
+  cert~ : String? = None,
 ) -> String {
   let now = (self.clock)()
   let claims : Map[String, Json] = {
@@ -329,16 +341,45 @@ fn AuthorizationServer::issue_access_token(
   if sid is Some(sid) {
     claims["sid"] = Json::string(sid)
   }
+  // Both sender constraints live in the same `cnf` member (RFC 9449, RFC 8705).
+  let cnf : Map[String, Json] = Map([])
   if jkt is Some(jkt) {
-    claims["cnf"] = Json::object({ "jkt": Json::string(jkt) })
+    cnf["jkt"] = Json::string(jkt)
+  }
+  if cert is Some(cert) {
+    cnf["x5t#S256"] = Json::string(cert)
+  }
+  if !cnf.is_empty() {
+    claims["cnf"] = Json::object(cnf)
   }
   let token = (self.sign)(Json::object(claims))
-  let grant = { request, subject, auth_time, expires: now + 600, sid, jkt, }
+  let grant = {
+    request,
+    subject,
+    auth_time,
+    expires: now + 600,
+    sid,
+    jkt,
+    cert,
+  }
   (self.store.put)(
     store_key("access", token),
     grant_entry(grant, "token", token),
   )
   token
+}
+
+///|
+/// The certificate a token may be bound to: only when the deployment enables
+/// certificate-bound tokens and the host trusted the forwarded certificate.
+fn AuthorizationServer::bound_cert(
+  self : AuthorizationServer,
+  presented : String?,
+) -> String? {
+  match presented {
+    Some(thumbprint) if self.provider.cert_bound_tokens() => Some(thumbprint)
+    _ => None
+  }
 }
 
 ///|
@@ -716,6 +757,9 @@ fn grant_snapshot(grant : CodeGrant) -> Json {
   if grant.jkt is Some(jkt) {
     fields["jkt"] = Json::string(jkt)
   }
+  if grant.cert is Some(cert) {
+    fields["cert"] = Json::string(cert)
+  }
   Json::object(fields)
 }
 
@@ -751,6 +795,10 @@ fn grant_restore(json : Json) -> CodeGrant? {
     { "jkt": String(value), .. } => Some(value)
     _ => None
   }
+  let cert = match json {
+    { "cert": String(value), .. } => Some(value)
+    _ => None
+  }
   Some({
     request: {
       client_id,
@@ -769,6 +817,7 @@ fn grant_restore(json : Json) -> CodeGrant? {
     expires: expires.to_int64(),
     sid,
     jkt,
+    cert,
   })
 }
 
@@ -825,6 +874,10 @@ fn refresh_restore(json : Json) -> RefreshGrant? {
     { "jkt": String(value), .. } => Some(value)
     _ => None
   }
+  let cert = match json {
+    { "cert": String(value), .. } => Some(value)
+    _ => None
+  }
   Some({
     family,
     client_id,
@@ -834,6 +887,7 @@ fn refresh_restore(json : Json) -> RefreshGrant? {
     expires: expires.to_int64(),
     sid,
     jkt,
+    cert,
     used,
   })
 }
@@ -867,6 +921,9 @@ fn refresh_entry(token : String, grant : RefreshGrant) -> Json {
   }
   if grant.jkt is Some(jkt) {
     fields["jkt"] = Json::string(jkt)
+  }
+  if grant.cert is Some(cert) {
+    fields["cert"] = Json::string(cert)
   }
   Json::object(fields)
 }
@@ -1088,6 +1145,7 @@ fn CodeTicket::grant(self : CodeTicket) -> CodeGrant {
     expires: self.expires,
     sid: self.sid,
     jkt: None,
+    cert: None,
   }
 }
 
@@ -1133,6 +1191,7 @@ pub fn AuthorizationServer::redeem(
   client_assertion_type~ : String? = None,
   tls_client_subject~ : String? = None,
   dpop_jkt~ : String? = None,
+  mtls_cert~ : String? = None,
 ) -> Result[Json, OAuthError] {
   match
     self.provider.authenticate_client(
@@ -1163,6 +1222,7 @@ pub fn AuthorizationServer::redeem(
     return Err(oauth_error("temporarily_unavailable", "Too many active grants"))
   }
   let now = (self.clock)()
+  let cert = self.bound_cert(mtls_cert)
   let claims : Map[String, Json] = {
     "iss": Json::string(self.provider.issuer),
     "sub": Json::string(ticket.subject),
@@ -1183,6 +1243,7 @@ pub fn AuthorizationServer::redeem(
     ticket.auth_time,
     ticket.sid,
     dpop_jkt,
+    cert~,
   )
   let id_token = (self.sign)(Json::object(claims))
   (self.store.put)(store_key("used", ticket.code), Json::string(access_token))
@@ -1198,6 +1259,7 @@ pub fn AuthorizationServer::redeem(
     expires: now + refresh_lifetime,
     sid: ticket.sid,
     jkt: dpop_jkt,
+    cert,
     used: false,
   }
   (self.store.put)(store_key("family", access_token), Json::string(family))
@@ -1231,6 +1293,7 @@ pub fn AuthorizationServer::exchange(
   client_assertion_type~ : String? = None,
   tls_client_subject~ : String? = None,
   dpop_jkt~ : String? = None,
+  mtls_cert~ : String? = None,
 ) -> Result[Json, OAuthError] {
   match self.consume(code) {
     Some(ticket) =>
@@ -1244,6 +1307,7 @@ pub fn AuthorizationServer::exchange(
         client_assertion_type~,
         tls_client_subject~,
         dpop_jkt~,
+        mtls_cert~,
       )
     None =>
       Err(
@@ -1296,6 +1360,7 @@ pub fn AuthorizationServer::refresh(
   client_assertion_type~ : String? = None,
   tls_client_subject~ : String? = None,
   dpop_jkt~ : String? = None,
+  mtls_cert~ : String? = None,
   scope~ : String? = None,
 ) -> Result[Json, OAuthError] {
   match
@@ -1359,6 +1424,21 @@ pub fn AuthorizationServer::refresh(
       }
     None => dpop_jkt
   }
+  // A certificate-bound refresh token needs the same certificate that earned
+  // it; a token that was not bound may acquire a binding now.
+  let cert = match grant.cert {
+    Some(expected) =>
+      if self.bound_cert(mtls_cert) == Some(expected) {
+        Some(expected)
+      } else {
+        return Err(
+          oauth_error(
+            "invalid_grant", "Client certificate required for this refresh token",
+          ),
+        )
+      }
+    None => self.bound_cert(mtls_cert)
+  }
   // Rotation: the presented token is spent before the replacement exists.
   grant.used = true
   (self.store.put)(
@@ -1394,6 +1474,7 @@ pub fn AuthorizationServer::refresh(
     grant.auth_time,
     grant.sid,
     jkt,
+    cert~,
   )
   let id_token = (self.sign)(Json::object(claims))
   (self.store.put)(
@@ -1410,6 +1491,7 @@ pub fn AuthorizationServer::refresh(
     expires: now + refresh_lifetime,
     sid: grant.sid,
     jkt,
+    cert,
     used: false,
   }
   (self.store.put)(
@@ -1478,7 +1560,7 @@ pub fn AuthorizationServer::introspect(
       match grant_restore(record) {
         Some(grant) =>
           if grant.expires > now && grant.request.client_id == client_id {
-            return {
+            let response : Map[String, Json] = {
               "active": Json::boolean(true),
               "token_type": Json::string("Bearer"),
               "client_id": Json::string(client_id),
@@ -1487,6 +1569,10 @@ pub fn AuthorizationServer::introspect(
               "exp": Json::number(grant.expires.to_double()),
               "iss": Json::string(self.provider.issuer),
             }
+            if confirmation(grant.jkt, grant.cert) is Some(cnf) {
+              response["cnf"] = cnf
+            }
+            return Json::object(response)
           }
         None => ()
       }
@@ -1497,7 +1583,7 @@ pub fn AuthorizationServer::introspect(
       match refresh_restore(record) {
         Some(grant) =>
           if !grant.used && grant.expires > now && grant.client_id == client_id {
-            return {
+            let response : Map[String, Json] = {
               "active": Json::boolean(true),
               "token_type": Json::string("refresh_token"),
               "client_id": Json::string(client_id),
@@ -1506,6 +1592,10 @@ pub fn AuthorizationServer::introspect(
               "exp": Json::number(grant.expires.to_double()),
               "iss": Json::string(self.provider.issuer),
             }
+            if confirmation(grant.jkt, grant.cert) is Some(cnf) {
+              response["cnf"] = cnf
+            }
+            return Json::object(response)
           }
         None => ()
       }
@@ -1522,6 +1612,7 @@ pub fn AuthorizationServer::userinfo(
   self : AuthorizationServer,
   token : String,
   dpop_jkt~ : String? = None,
+  mtls_cert~ : String? = None,
 ) -> Result[Json, OAuthError] {
   let granted = match (self.store.get)(store_key("access", token)) {
     Some(record) => grant_restore(record)
@@ -1533,6 +1624,12 @@ pub fn AuthorizationServer::userinfo(
   if grant.jkt is Some(expected) && dpop_jkt != Some(expected) {
     return Err(
       oauth_error("invalid_token", "A matching DPoP proof is required"),
+    )
+  }
+  if grant.cert is Some(expected) &&
+    self.bound_cert(mtls_cert) != Some(expected) {
+    return Err(
+      oauth_error("invalid_token", "A matching client certificate is required"),
     )
   }
   // OIDC Core 5.3.1: UserInfo is a protected resource of the identity layer,
@@ -1676,5 +1773,24 @@ fn auth_too_old(auth_time : Int64, max_age : Int64?, now : Int64) -> Bool {
   match max_age {
     Some(max_age) => now - auth_time > max_age
     None => false
+  }
+}
+
+///|
+/// The `cnf` claim members a token is bound by, if any. Both sender constraints
+/// share this member: DPoP keys (RFC 9449) and certificate thumbprints
+/// (RFC 8705 §3.1).
+fn confirmation(jkt : String?, cert : String?) -> Json? {
+  let cnf : Map[String, Json] = Map([])
+  if jkt is Some(jkt) {
+    cnf["jkt"] = Json::string(jkt)
+  }
+  if cert is Some(cert) {
+    cnf["x5t#S256"] = Json::string(cert)
+  }
+  if cnf.is_empty() {
+    None
+  } else {
+    Some(Json::object(cnf))
   }
 }

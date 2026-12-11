@@ -126,6 +126,13 @@
 - 已完成（2026-12-09）：`AuthorizationOutcome` 与 `AuthorizationFailure` 分开“决定”与“拒绝”；`begin_session` 仍把失败折成 `OAuthError` 以兼容既有调用，宙主改用 `authorize`；5 条新断言（`s10_wbtest.mbt`），合计 125 项测试。
 - 同阶段补充：必需参数缺失不再在 HTTP 层提前 400——`client_id`/`redirect_uri` 以空值进引擎并在第一阶段报 `client_id is required`/`redirect_uri is required`（仍本地 400，因为没有可信接收方），`response_type`/`scope`/`code_challenge`/`code_challenge_method` 缺失则报 `invalid_request` 并回跳，与“存在但非法”的 `unsupported_response_type`/`invalid_scope` 区分；合计 128 项测试。
 
+### S11 证书绑定的 access token（RFC 8705 §3.1）
+
+- 新增 provider 选项 `certificate_bound_access_tokens`（要求同时开启 `trust_proxy_client_cert`，否则配置阶段拒绝）；
+- 代理转发 base64 DER 的 `X-Client-Cert`，服务自己算 SHA-256 得到 `x5t#S256`，既不依赖代理算哈希，也不需要解析证书结构；
+- 绑定的 access/refresh token 写入 `cnf["x5t#S256"]`（与 DPoP 的 `jkt` 共用同一个 `cnf`），`/userinfo` 与刷新要求同一证书，`/introspect` 返回 `cnf`，Discovery 发布 `tls_client_certificate_bound_access_tokens`；
+- 已完成（2026-12-09）：6 条新断言（`s11_wbtest.mbt` 与 thumbprint 单测），合计 135 项测试。
+
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析在 MoonBit 生态尚不完整，S7 可能被迫先实现算法，属于最大不确定项。

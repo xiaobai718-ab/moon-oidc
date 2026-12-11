@@ -365,6 +365,7 @@ fn AuthorizationServer::issue_device_tokens(
   auth_time : Int64,
   scopes : Array[String],
   jkt : String?,
+  cert : String?,
 ) -> Result[Json, OAuthError] {
   guard self.store.count("access") < 4096 else {
     return Err(oauth_error("temporarily_unavailable", "Too many active grants"))
@@ -377,6 +378,7 @@ fn AuthorizationServer::issue_device_tokens(
     auth_time,
     None,
     jkt,
+    cert~,
   )
   let family = (self.random)()
   let refresh_token = (self.random)()
@@ -389,6 +391,7 @@ fn AuthorizationServer::issue_device_tokens(
     expires: now + refresh_lifetime,
     sid: None,
     jkt,
+    cert,
     used: false,
   }
   (self.store.put)(store_key("family", access_token), Json::string(family))
@@ -430,6 +433,7 @@ pub fn AuthorizationServer::device_token(
   client_assertion_type~ : String? = None,
   tls_client_subject~ : String? = None,
   dpop_jkt~ : String? = None,
+  mtls_cert~ : String? = None,
 ) -> Result[Json, OAuthError] {
   match
     self.provider.authenticate_client(
@@ -498,6 +502,7 @@ pub fn AuthorizationServer::device_token(
         auth_time,
         current.scopes,
         dpop_jkt,
+        self.bound_cert(mtls_cert),
       )
     }
     _ => Err(oauth_error("invalid_grant", "Invalid device authorization"))
@@ -516,6 +521,7 @@ pub fn AuthorizationServer::client_credentials(
   client_assertion_type~ : String? = None,
   tls_client_subject~ : String? = None,
   dpop_jkt~ : String? = None,
+  mtls_cert~ : String? = None,
 ) -> Result[Json, OAuthError] {
   let client = match
     self.provider.authenticate_client(
@@ -552,6 +558,7 @@ pub fn AuthorizationServer::client_credentials(
     now,
     None,
     dpop_jkt,
+    cert=self.bound_cert(mtls_cert),
   )
   let token_type = if dpop_jkt is Some(_) { "DPoP" } else { "Bearer" }
   Ok({

@@ -302,6 +302,11 @@ pub fn load_config(
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  let certificate_bound_access_tokens = match
+    require_bool(fields, "certificate_bound_access_tokens", default=false) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
   let clients = match parse_clients(fields) {
     Ok(clients) => clients
     Err(error) => return Err(error)
@@ -316,6 +321,7 @@ pub fn load_config(
       clients,
       allow_loopback_http~,
       trust_proxy_client_cert~,
+      certificate_bound_access_tokens~,
     ) {
     Ok(provider) => provider
     Err(error) => return Err(error)

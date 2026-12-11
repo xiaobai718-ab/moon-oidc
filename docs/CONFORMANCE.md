@@ -13,7 +13,7 @@
 | 令牌 | ID Token = RS256 JWT；Access Token = RS256 JWT；Refresh Token = 不透明且每次轮换 | DPoP（ES256）可绑定 |
 | 扩展 | PAR（RFC 9126）、JAR（RFC 9101）、动态注册（RFC 7591/7592）、device（RFC 8628）、撤销/内省、RP 发起退出、back-channel logout、DPoP（RFC 9449） | JWE、JARM、RFC 8707 未实现 |
 
-**不做（本期边界）**：implicit 单独响应类型、CIBA、VCI/credential 端点、JARM、JWE ID Token、mTLS 证书绑定 `cnf`、resource indicators。`prompt` 支持 `none`/`login`/`consent`，并把 `select_account` 按重新认证处理（没有账号选择页）；`max_age` 支持强制重认证。逐条原因见 §4。
+**不做（本期边界）**：implicit 单独响应类型、CIBA、VCI/credential 端点、JARM、JWE ID Token、resource indicators。`prompt` 支持 `none`/`login`/`consent`，并把 `select_account` 按重新认证处理（没有账号选择页）；`max_age` 支持强制重认证；开启 `certificate_bound_access_tokens` 时 access/refresh token 会绑定到代理转发的客户端证书。逐条原因见 §4。
 
 ## 2. 规范条款 → 测试
 
@@ -85,6 +85,7 @@
 | --- | --- | --- | --- |
 | OIDC Discovery §3 | 只发布实际启用的 grant/response_type/scope | `metadata reports configured issuer scopes and only supported grants` | ✅ |
 | OIDC Discovery §3 | `token_endpoint_auth_methods_supported` 反映实际配置 | `metadata advertises only the client authentication methods in use` | ✅ |
+| RFC 8705 §3.3 | 只在启用时发布 `tls_client_certificate_bound_access_tokens` | `metadata publishes certificate-bound tokens only when enforced`（`s11_wbtest.mbt`） | ✅ |
 | RFC 8414 | `dpop_signing_alg_values_supported` | `metadata reports configured issuer scopes and only supported grants`（含该断言） | ✅ |
 | OIDC Discovery §3 | issuer 为 https 且无歧义 | `issuer rejects insecure and ambiguous origins`、`HTTP development requires explicit loopback opt in` | ✅ |
 
@@ -148,7 +149,11 @@
 | RFC 7523 §2.2 | 断言 `iss`/`sub`/`aud`/`exp`/`jti` 与重放拒绝 | 同测试 | ✅ |
 | RFC 7523 §2.2 | `private_key_jwt`（RS256 + 内联 JWKS） | `private_key_jwt verifies RS256 against registered JWKS` | ✅ |
 | RFC 8705 §2 | `tls_client_auth` 仅信任代理头时启用 | `tls_client_auth requires the trusted proxy and a matching subject` | ✅ |
-| RFC 8705 §3 | 证书绑定写入 `cnf.x5t#S256` | — | ✗ |
+| RFC 8705 §3 | 证书绑定写入 `cnf.x5t#S256`（服务自己对转发的 DER 做 SHA-256） | `a certificate-bound token needs the same certificate`、`the client certificate thumbprint hashes the decoded certificate`（`cmd/server`） | ✅ |
+| RFC 8705 §3 | 绑定随 refresh 轮换保留，且后续使用必须同证书 | `a certificate-bound refresh token needs the same certificate` | ✅ |
+| RFC 8705 §2.3 | 内省返回 `cnf`，不启用时不写绑定 | `a certificate-bound token needs the same certificate`、`certificate binding requires the provider option` | ✅ |
+| RFC 9449 + 8705 | 两种发送方约束共用同一个 `cnf` 成员 | `DPoP and certificate bindings share one cnf member` | ✅ |
+| — | 证书绑定必须有受信代理才允许开启 | `certificate binding without a trusted proxy is refused` | ✅ |
 
 ### 2.11 DPoP（RFC 9449）
 
@@ -214,6 +219,9 @@
 | 未登记 `client_id` 或 `redirect_uri` | 本地 400，不重定向 | `an untrusted client or redirect is answered locally` |
 | 缺失 `response_type`/`scope`/`code_challenge`/`code_challenge_method` | `invalid_request`（“is required”），经 `redirect_uri` 返回 | `a missing required parameter is invalid_request, not a local error` |
 | 缺失 `client_id`/`redirect_uri` | 本地 400，不重定向 | `a missing client_id or redirect_uri stays local` |
+| 证书绑定的令牌缺证书 / 换证书 | `invalid_token` | `a certificate-bound token needs the same certificate` |
+| 证书绑定的 refresh 令牌缺证书 | `invalid_grant`，且不消耗令牌 | `a certificate-bound refresh token needs the same certificate` |
+| 开启证书绑定但未信任代理 | 配置阶段拒绝 | `certificate binding without a trusted proxy is refused` |
 | 篡改的快照文档 | 拒绝恢复而不是静默重置 | `a corrupt state document is rejected instead of silently reset` |
 
 ## 4. 未覆盖项与原因
@@ -221,7 +229,6 @@
 | 未覆盖项 | 原因 | 后续 |
 | --- | --- | --- |
 | JWE ID Token（`id_token_encrypted_response_alg`） | MoonBit 侧没有 JWE 封装（mooncrypt 提供 AES-GCM，但缺 `enc` 算法族与 JWK 密钥管理的组合实现） | 需要先补 JWE 算法包并记录来源与许可证 |
-| mTLS `cnf.x5t#S256` | `tls_client_auth` 只做客户端认证，未把证书指纹写进令牌 | 与 JWE 同期评估（需要证书 DER 解析） |
 | DPoP `DPoP-Nonce` 与 `RS256`/`PS256` proof | 当前只实现 ES256 与无 nonce 模式 | 认证套件的 DPoP 计划需要 nonce |
 | JARM（`response_mode=jwt`） | 未实现 JWT 化授权响应 | 非本期 |
 | RFC 8707 resource indicators | AT 的 `aud` 恒为 `client_id`；UserInfo 不做 audience 限制 | 需要资源注册模型 |
@@ -236,7 +243,7 @@
 ```sh
 moon fmt --check
 moon check --target native --deny-warn
-moon test --target native --deny-warn   # 128 项，含本文引用的全部断言
+moon test --target native --deny-warn   # 135 项，含本文引用的全部断言
 moon build --target native --deny-warn
 ```
 
