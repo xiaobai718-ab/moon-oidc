@@ -708,7 +708,11 @@ async fn main {
             ) {
             Ok(client) =>
               match
-                engine.device_authorize(client.client_id, fields.get("scope")) {
+                engine.device_authorize(
+                  client.client_id,
+                  fields.get("scope"),
+                  resource=fields.get("resource"),
+                ) {
                 Ok(document) => respond(conn, 200, document)
                 Err(e) =>
                   respond_error(
@@ -836,6 +840,7 @@ async fn main {
               dpop_jkt~,
               mtls_cert~,
               scope=params.get("scope"),
+              claims=params.get("claims"),
             ) {
             Ok(info) => respond(conn, 200, info)
             Err(e) => {

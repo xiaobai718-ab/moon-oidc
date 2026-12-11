@@ -419,6 +419,18 @@ pub fn parse_client_registration(
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  // OIDC Core 5.2: a client may ask for an encrypted ID Token, which needs its
+  // public key in `jwks`.
+  let id_token_encrypted_response_alg = match
+    registration_optional_string(fields, "id_token_encrypted_response_alg") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let id_token_encrypted_response_enc = match
+    registration_optional_string(fields, "id_token_encrypted_response_enc") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
   let has_code_grant = grant_types.contains("authorization_code")
   let response_types = match fields.get("response_types") {
     Some(Array(items)) =>
@@ -484,12 +496,14 @@ pub fn parse_client_registration(
     tls_client_subject,
     backchannel_logout_uri,
     post_logout_redirect_uris: post_logout_redirect_uris.copy(),
-    // Encrypted ID Tokens are configured, not requested at registration time.
-    id_token_encrypted_response_alg: None,
-    id_token_encrypted_response_enc: None,
+    id_token_encrypted_response_alg,
+    id_token_encrypted_response_enc,
   }
   guard valid_dynamic_client(client, true) else {
     return Err("client metadata does not match the authentication method")
+  }
+  guard valid_id_token_encryption(client) else {
+    return Err("unsupported id_token encrypted response configuration")
   }
   let metadata : Map[String, Json] = {
     "client_id": Json::string(client_id),
@@ -515,6 +529,12 @@ pub fn parse_client_registration(
   }
   if client_name is Some(name) {
     metadata["client_name"] = Json::string(name)
+  }
+  if id_token_encrypted_response_alg is Some(alg) {
+    metadata["id_token_encrypted_response_alg"] = Json::string(alg)
+  }
+  if id_token_encrypted_response_enc is Some(enc) {
+    metadata["id_token_encrypted_response_enc"] = Json::string(enc)
   }
   Ok({ client, metadata: Json::object(metadata), })
 }

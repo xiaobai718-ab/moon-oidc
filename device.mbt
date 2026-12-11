@@ -24,6 +24,7 @@ priv struct DeviceGrant {
   status : String
   subject : String?
   auth_time : Int64?
+  resource : String?
 }
 
 ///|
@@ -63,6 +64,9 @@ fn device_entry(grant : DeviceGrant) -> Json {
   if grant.auth_time is Some(auth_time) {
     fields["auth_time"] = Json::number(auth_time.to_double())
   }
+  if grant.resource is Some(resource) {
+    fields["resource"] = Json::string(resource)
+  }
   Json::object(fields)
 }
 
@@ -94,6 +98,10 @@ fn device_restore(json : Json) -> DeviceGrant? {
     { "auth_time": Number(value, ..), .. } => Some(value.to_int64())
     _ => None
   }
+  let resource = match json {
+    { "resource": String(value), .. } => Some(value)
+    _ => None
+  }
   Some({
     client_id,
     user_code,
@@ -104,6 +112,7 @@ fn device_restore(json : Json) -> DeviceGrant? {
     status,
     subject,
     auth_time,
+    resource,
   })
 }
 
@@ -256,6 +265,7 @@ pub fn AuthorizationServer::device_authorize(
   self : AuthorizationServer,
   client_id : String,
   scope : String?,
+  resource~ : String? = None,
 ) -> Result[Json, OAuthError] {
   let client = match self.provider.client(client_id) {
     Some(client) => client
@@ -264,6 +274,19 @@ pub fn AuthorizationServer::device_authorize(
   let scopes = match oauth_scopes(client, scope) {
     Ok(scopes) => scopes
     Err(error) => return Err(error)
+  }
+  // RFC 8707 applies to the device grant too: the audience is chosen here and
+  // only a registered resource is accepted.
+  let resource = match resource {
+    Some(value) => {
+      guard self.provider.accepts_resource(value) else {
+        return Err(
+          oauth_error("invalid_target", "Unsupported resource indicator"),
+        )
+      }
+      Some(value)
+    }
+    None => None
   }
   self.cleanup_device()
   guard self.store.count("device") < 1024 else {
@@ -283,6 +306,7 @@ pub fn AuthorizationServer::device_authorize(
     status: "pending",
     subject: None,
     auth_time: None,
+    resource,
   }
   (self.store.put)(device_key(device_code), device_entry(grant))
   (self.store.put)(user_code_key(user_code), Json::string(device_code))
@@ -368,12 +392,13 @@ fn AuthorizationServer::issue_device_tokens(
   scopes : Array[String],
   jkt : String?,
   cert : String?,
+  resource : String?,
 ) -> Result[Json, OAuthError] {
   guard self.store.count("access") < 4096 else {
     return Err(oauth_error("temporarily_unavailable", "Too many active grants"))
   }
   let now = (self.clock)()
-  let request = synthetic_authorization(client_id, scopes.copy(), None)
+  let request = synthetic_authorization(client_id, scopes.copy(), resource)
   let access_token = self.issue_access_token(
     request,
     subject,
@@ -511,6 +536,7 @@ pub fn AuthorizationServer::device_token(
         current.scopes,
         dpop_jkt,
         self.bound_cert(mtls_cert),
+        current.resource,
       )
     }
     _ => Err(oauth_error("invalid_grant", "Invalid device authorization"))

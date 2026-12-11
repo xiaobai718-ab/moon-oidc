@@ -196,3 +196,52 @@ test "refresh_token-only registration is rejected" {
     parse_client_registration(refresh_only, "c6", None, None) is Err(_),
   )
 }
+
+///|
+test "a registered client can ask for an encrypted ID Token" {
+  let record = generate_key("reg-enc", 1000L)
+  let jwk : Json = { "kid": record.kid, "n": record.n, "e": record.e }
+  let json : Json = {
+    "redirect_uris": ["http://127.0.0.1:8080/callback"],
+    "grant_types": ["authorization_code"],
+    "scope": "openid profile",
+    "jwks": [jwk],
+    "id_token_encrypted_response_alg": "RSA-OAEP-256",
+    "id_token_encrypted_response_enc": "A256GCM",
+  }
+  let registration = parse_client_registration(json, "dyn-enc", None, None).unwrap()
+  assert_eq(
+    registration.client.id_token_encrypted_response_alg,
+    Some("RSA-OAEP-256"),
+  )
+  assert_eq(
+    registration.client.id_token_encrypted_response_enc,
+    Some("A256GCM"),
+  )
+  // The registered metadata echoes the choice back to the client.
+  assert_true(
+    registration.metadata
+    is {
+      "id_token_encrypted_response_alg": String("RSA-OAEP-256"),
+      "id_token_encrypted_response_enc": String("A256GCM"),
+      ..
+    },
+  )
+  // A weak algorithm, or an algorithm with no key to seal to, is refused.
+  let weak : Json = {
+    "redirect_uris": ["http://127.0.0.1:8080/callback"],
+    "grant_types": ["authorization_code"],
+    "scope": "openid",
+    "jwks": [jwk],
+    "id_token_encrypted_response_alg": "RSA1_5",
+  }
+  let keyless : Json = {
+    "redirect_uris": ["http://127.0.0.1:8080/callback"],
+    "grant_types": ["authorization_code"],
+    "scope": "openid",
+    "id_token_encrypted_response_alg": "RSA-OAEP-256",
+  }
+  for bad in [weak, keyless] {
+    assert_true(parse_client_registration(bad, "dyn-bad", None, None) is Err(_))
+  }
+}

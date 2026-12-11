@@ -66,3 +66,46 @@ test "userinfo rejects a malformed scope parameter" {
   // The token itself must still carry openid, whatever the parameter says.
   assert_true(engine.userinfo(access, scope=Some("profile")) is Ok(_))
 }
+
+///|
+test "userinfo returns only the claims the caller asked for" {
+  let engine = test_engine(Ref(1000L))
+  let access = s14_token(engine)
+  // `sub` always comes back, whatever was requested.
+  let only_sub = engine
+    .userinfo(access, claims=Some("{\"userinfo\":{\"email\":null}}"))
+    .unwrap()
+  guard only_sub is Object(fields) else { fail("expected claims") }
+  assert_eq(fields.get("sub"), Some(Json::string("demo-user")))
+  assert_false(fields.contains("name"))
+  // A claim the token's scopes do not cover is simply absent.
+  assert_false(fields.contains("email"))
+  let name_only = engine
+    .userinfo(
+      access,
+      claims=Some(
+        "{\"userinfo\": {\"name\": {\"essential\": true}}, \"id_token\": {\"email\": null}}",
+      ),
+    )
+    .unwrap()
+  guard name_only is Object(named) else { fail("expected claims") }
+  assert_true(named.contains("name"))
+  assert_true(named.contains("sub"))
+  // An essential claim that cannot be produced is an error, not silence.
+  assert_true(
+    engine.userinfo(
+      access,
+      claims=Some("{\"userinfo\":{\"email\":{\"essential\":true}}}"),
+    )
+    is Err({ error: "invalid_request", .. }),
+  )
+  for
+    malformed in [
+      "not json", "[]", "{\"userinfo\": []}", "{\"userinfo\": {\"name\": 1}}",
+    ] {
+    assert_true(
+      engine.userinfo(access, claims=Some(malformed))
+      is Err({ error: "invalid_request", .. }),
+    )
+  }
+}

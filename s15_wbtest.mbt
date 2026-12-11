@@ -198,3 +198,43 @@ test "the configuration lists the accepted resources" {
     is Err(InvalidConfig(_)),
   )
 }
+
+///|
+test "the device grant carries its resource into the access token" {
+  let signed : Array[Json] = []
+  let engine = resource_engine(Ref(1000L), signed)
+  let start = engine
+    .device_authorize(
+      "demo-web",
+      Some("openid profile"),
+      resource=Some("https://api.example.com"),
+    )
+    .unwrap()
+  guard start
+    is {
+      "device_code": String(device_code),
+      "user_code": String(user_code),
+      ..
+    } else {
+    fail("expected a device authorization")
+  }
+  engine.device_approve(user_code, "demo-user", 1000L, consent=true).unwrap()
+  let tokens = engine.device_token(device_code, "demo-web").unwrap()
+  guard tokens is { "access_token": String(access), .. } else {
+    fail("expected an access token")
+  }
+  assert_eq(access_audience(signed), Some("https://api.example.com"))
+  assert_true(
+    engine.introspect(access, "demo-web")
+    is { "aud": String("https://api.example.com"), .. },
+  )
+  // An unregistered resource is refused before any user code is issued.
+  assert_true(
+    engine.device_authorize(
+      "demo-web",
+      Some("openid"),
+      resource=Some("https://other.example.com"),
+    )
+    is Err({ error: "invalid_target", .. }),
+  )
+}

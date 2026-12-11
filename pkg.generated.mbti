@@ -194,7 +194,7 @@ pub fn AuthorizationServer::close_session(Self, String) -> Unit
 pub fn AuthorizationServer::consume(Self, String) -> CodeTicket?
 pub fn AuthorizationServer::consume_pushed_authorization(Self, String, String?) -> Result[AuthorizationRequest, OAuthError]
 pub fn AuthorizationServer::device_approve(Self, String, String, Int64, consent~ : Bool) -> Result[Unit, OAuthError]
-pub fn AuthorizationServer::device_authorize(Self, String, String?) -> Result[@json.Json, OAuthError]
+pub fn AuthorizationServer::device_authorize(Self, String, String?, resource? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::device_info(Self, String) -> DeviceAuthorization?
 pub fn AuthorizationServer::device_token(Self, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, dpop_jkt? : String?, mtls_cert? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::exchange(Self, String, String, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, dpop_jkt? : String?, mtls_cert? : String?, resource? : String?) -> Result[@json.Json, OAuthError]
@@ -211,7 +211,7 @@ pub fn AuthorizationServer::revoke(Self, String, String) -> Unit
 pub fn AuthorizationServer::session(Self, String) -> Session?
 pub fn AuthorizationServer::set_response_signer(Self, (@json.Json) -> String) -> Unit
 pub fn AuthorizationServer::snapshot(Self) -> @json.Json
-pub fn AuthorizationServer::userinfo(Self, String, dpop_jkt? : String?, mtls_cert? : String?, scope? : String?) -> Result[@json.Json, OAuthError]
+pub fn AuthorizationServer::userinfo(Self, String, dpop_jkt? : String?, mtls_cert? : String?, scope? : String?, claims? : String?) -> Result[@json.Json, OAuthError]
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Client {

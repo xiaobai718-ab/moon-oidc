@@ -172,6 +172,13 @@
 - 顺带放宽：`client.jwks` 是密钥材料（加密、request object）而非凭据，除 `private_key_jwt` 外的认证方式也可携带，但所有公钥都会被校验；
 - 已完成（2026-12-09）：4 条新断言（`s16_wbtest.mbt`，用私钥解开 JWE 后校验 claims），合计 159 项测试。已知限制：动态注册暂不能声明加密 ID Token。
 
+### S17 补齐遗留项（device resource、注册加密声明、UserInfo claims）
+
+- RFC 8707 覆盖 device 流：`/device_authorization` 的 `resource` 存入 device grant，`device_token` 用它做 `aud`，未登记仍为 `invalid_target`；
+- RFC 7591 动态注册接受 `id_token_encrypted_response_alg`/`_enc`（需同时提供 `jwks`），响应元数据回显，弱算法与无密钥仍在注册阶段拒绝；
+- OIDC Core 5.5 的 UserInfo `claims` 参数：只返回 `userinfo` 成员里点名的 claim（`sub` 总是返回），`essential` 且无法提供时 `invalid_request`，形状错误同样拒绝；
+- 已完成（2026-12-09）：3 条新断言（`s5`/`s14`/`s15`），合计 164 项测试。CONFORMANCE §4 只剩“数组 audience”与明确不做的项目。
+
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。

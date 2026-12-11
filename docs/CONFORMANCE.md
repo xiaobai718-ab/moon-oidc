@@ -78,7 +78,7 @@
 | 5.3.1 | UserInfo `scope` 参数收窄返回的 claims；请求未授权的 scope → `insufficient_scope`（403，描述里点名缺失项）；非法字符/空值 → `invalid_request`（400） | `userinfo narrows its claims to the requested scope`、`userinfo rejects a scope the token was not granted`、`userinfo rejects a malformed scope parameter`（`s14_wbtest.mbt`） | ✅ |
 | 5.3.2 | 无效/过期令牌 → `invalid_token` | `valid token grants access until expiry` | ✅ |
 | 5.4 | 按授权 scope 过滤 claims | `userinfo releases only authorized scope claims`、`profile claims follow the granted scopes of that user` | ✅ |
-| — | UserInfo 的 `claims` 请求参数 | — | ✗ |
+| 5.5 | `claims` 请求参数：只返回 `userinfo` 成员里点名的 claim（`sub` 总是返回）；`essential` 且无法提供时 `invalid_request`；形状错误同样 `invalid_request` | `userinfo returns only the claims the caller asked for`（`s14_wbtest.mbt`） | ✅ |
 
 ### 2.4 Discovery / 元数据
 
@@ -195,7 +195,8 @@
 | §2.2 | token 请求可以重中已授予的资源，但不得换成另一个 | `the token request cannot substitute another resource`、`a refresh cannot move to another resource` | ✅ |
 | §2.2 | 刷新与轮换保留 audience；`client_credentials` 可在 token 请求里指定资源 | `an authorized resource becomes the access token audience`、`client_credentials names its resource server` | ✅ |
 | — | `aud` 为资源的令牌不能用于 `/userinfo`（它是资源令牌，不是身份令牌） | `an authorized resource becomes the access token audience` | ✅ |
-| — | device 流暂不接受 `resource`；同一令牌只支持单一 audience | 未实现（需扩展 device grant 与数组 audience） | ◐ |
+| §2.2 | device 流也接受 `resource`（`/device_authorization`），未登记同样 `invalid_target` | `the device grant carries its resource into the access token`（`s15_wbtest.mbt`） | ✅ |
+| — | 同一令牌只支持单一 audience（数组 `aud` 未做） | 未实现（需数组 audience） | ◐ |
 
 ### 2.14 加密 ID Token（OIDC Core 5.2 / RFC 7516）
 
@@ -206,7 +207,7 @@
 | RFC 7518 | 密钥管理 `RSA-OAEP`/`RSA-OAEP-256`，内容加密 `A256GCM`；`RSA1_5` 拒绝 | `encrypted ID Tokens need a key and a supported algorithm` | ✅ |
 | — | 未注册该元数据的客户端仍得到普通签名 JWT | `a client without the metadata keeps a plain signed ID Token` | ✅ |
 | — | Discovery 发布可用算法 | 同上（`id_token_encryption_*_values_supported`） | ✅ |
-| — | 动态注册的客户端暂不支持请求加密 ID Token（只能通过配置文件） | 未实现（需扩展注册元数据与客户端密钥） | ◐ |
+| — | 动态注册的客户端可声明加密 ID Token（`id_token_encrypted_response_alg`/`_enc` + `jwks`），响应元数据回显 | `a registered client can ask for an encrypted ID Token`（`s5_wbtest.mbt`） | ✅ |
 
 ## 3. 关键负向用例清单
 
@@ -272,15 +273,17 @@
 | token 请求换成另一个资源 | `invalid_target` | `the token request cannot substitute another resource` |
 | 刷新换成另一个资源 | `invalid_target`，且不消耗刷新令牌 | `a refresh cannot move to another resource` |
 | 用资源令牌调 `/userinfo` | `invalid_token` | `an authorized resource becomes the access token audience` |
+| device 授权请求未登记的资源 | `invalid_target` | `the device grant carries its resource into the access token` |
+| `claims` 要求无法提供的 essential claim | `invalid_request` | `userinfo returns only the claims the caller asked for` |
+| `claims` 不是对象 / `userinfo` 不是对象 / 条目不是 null 或对象 | `invalid_request` | 同上 |
 | 篡改的快照文档 | 拒绝恢复而不是静默重置 | `a corrupt state document is rejected instead of silently reset` |
 
 ## 4. 未覆盖项与原因
 
 | 未覆盖项 | 原因 | 后续 |
 | --- | --- | --- |
-| JWE ID Token（`id_token_encrypted_response_alg`） | 已实现（S16，见 §2.14）；仅 `A256GCM` 与 `RSA-OAEP(-256)`，动态注册暂不支持 | 可扩展 CBC-HS 系列与注册元数据 |
+| JWE ID Token（`id_token_encrypted_response_alg`） | 已实现（S16，见 §2.14）：仅 `A256GCM` 与 `RSA-OAEP(-256)` | 可扩展 CBC-HS 系列 |
 | JARM（`response_mode=jwt`） | 未要求客户端预注册 `authorization_signed_response_alg`，请求即声明支持 | 与上游的已知差异 |
-| UserInfo `claims` 请求参数 | 只按令牌/`scope` 返回 claims，不支持逐项 `essential`/`voluntary` 请求 | 需要 claims 请求模型 |
 | CIBA、VCI/credential、token exchange、implicit | 明确不在 profile 内 | 不做 |
 | 第三方一致性认证 | 没有 OIDF 认证；未运行 conformance suite | 见 §5 |
 
@@ -291,7 +294,7 @@
 ```sh
 moon fmt --check
 moon check --target native --deny-warn
-moon test --target native --deny-warn   # 161 项，含本文引用的全部断言
+moon test --target native --deny-warn   # 164 项，含本文引用的全部断言
 moon build --target native --deny-warn
 ```
 
