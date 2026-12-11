@@ -190,6 +190,15 @@ fn Provider::validate_authorization_params(
         ),
       )
   }
+  // A FAPI deployment takes the plain code response type only: the front channel
+  // carries nothing but the code.
+  guard !self.fapi || (!response_type.id_token && !response_type.token) else {
+    return Err(
+      oauth_error(
+        "invalid_request", "This deployment requires the code response type",
+      ),
+    )
+  }
   let response_mode = match
     resolve_response_mode(request.response_mode, response_type) {
     Some(response_mode) => response_mode

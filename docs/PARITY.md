@@ -226,6 +226,13 @@
 - 新增 `live_access_grant`：一次查询同时判断存在、未过期与会话未结束，token exchange 与后续调用共用；
 - `/token` 接受该 grant，Discovery 发布；`scripts/client_demo.py` 的 grant 集合断言同步；
 - 已完成（2026-12-09）：5 条新断言（`s23_wbtest.mbt`），合计 185 项测试。已知限制：无 `actor_token`/委托链、无 JWT subject token。
+
+### S24 安全 profile（FAPI 风格的收紧）
+
+- 新增 provider 选项 `fapi`（配置同名布尔），只做引擎自己能判定的三条：只接受非对称客户端认证、只接受纯 `code` 响应类型、access token 必须发送方受限；
+- 发送方约束由一个 `require_sender_constraint` 统一判定，插在六条签发路径上：授权码兑换、刷新、client_credentials、device、CIBA、token exchange；
+- 明确没做也不声称：PAR-only、响应模式限制、证书绑定 refresh token 属宿主层策略；一致性认证需要 OIDF 套件，不在本仓库内；
+- 已完成（2026-12-09）：3 条新断言（`s24_wbtest.mbt`），合计 188 项测试。
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。

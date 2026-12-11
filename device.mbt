@@ -388,6 +388,10 @@ fn AuthorizationServer::issue_grant_tokens(
     return Err(oauth_error("temporarily_unavailable", "Too many active grants"))
   }
   let now = (self.clock)()
+  match self.require_sender_constraint(jkt, cert) {
+    Ok(_) => ()
+    Err(error) => return Err(error)
+  }
   let request = synthetic_authorization(client_id, scopes.copy(), resources)
   let access_token = self.issue_access_token(
     request,
@@ -582,6 +586,10 @@ pub fn AuthorizationServer::client_credentials(
     return Err(oauth_error("temporarily_unavailable", "Too many active grants"))
   }
   let now = (self.clock)()
+  match self.require_sender_constraint(dpop_jkt, self.bound_cert(mtls_cert)) {
+    Ok(_) => ()
+    Err(error) => return Err(error)
+  }
   let request = synthetic_authorization(client_id, scopes.copy(), resources)
   let access_token = self.issue_access_token(
     request,

@@ -132,6 +132,15 @@
 | §2.2.2 | `audience` 必须是本部署登记的资源，否则 `invalid_target` | `an exchange names an audience this deployment serves` | ✅ |
 | §2.2.1 | 响应含 `access_token`/`issued_token_type`/`token_type`/`expires_in`/`scope`；不签发 refresh token | 同上 | ✅ |
 
+### 2.6d 安全 profile（FAPI 风格的收紧，`fapi`）
+
+| 条款 | 要求 | 证据 | 状态 |
+| --- | --- | --- | --- |
+| FAPI 2.0 §3 | 只接受非对称客户端认证（`private_key_jwt` / `tls_client_auth`），共享密钥与 public client 在配置阶段拒绝 | `a FAPI deployment refuses symmetric and public clients`（`s24_wbtest.mbt`） | ✅ |
+| FAPI 2.0 §3 | 只接受纯 `code` 响应类型（无 hybrid） | `a FAPI deployment takes only the code response type` | ✅ |
+| FAPI 2.0 §5 | access token 必须发送方受限（DPoP `jkt` 或 mTLS 证书），否则 `invalid_request`；覆盖授权码、刷新、client_credentials、device、CIBA、token exchange 六条签发路径 | `a FAPI deployment mints only sender-constrained tokens` | ✅ |
+| FAPI 2.0 | **未强制**：仅接受 PAR、响应模式限制、证书绑定的 refresh token——这些属于宿主层策略，需在 `cmd/server` 上另行收紧 | — | ◐ |
+
 ### 2.7 PAR（RFC 9126）与 JAR（RFC 9101）
 
 | 条款 | 要求 | 证据 | 状态 |
@@ -317,6 +326,9 @@
 | token exchange 用未知/过期/别人的 subject token | `invalid_grant` | `only the token's own client may exchange it`、`an expired subject token cannot be exchanged` |
 | token exchange 指定未登记 audiences | `invalid_target` | `an exchange names an audience this deployment serves` |
 | token exchange 的 `subject_token_type`/`requested_token_type` 不是 access token | `invalid_request` | `only the token's own client may exchange it` |
+| `fapi` 部署加载共享密钥或 public client | 配置阶段 `InvalidClient` | `a FAPI deployment refuses symmetric and public clients` |
+| `fapi` 部署收到 hybrid 请求 | `invalid_request` | `a FAPI deployment takes only the code response type` |
+| `fapi` 部署签发未绑定 DPoP/mTLS 的 access token | `invalid_request` | `a FAPI deployment mints only sender-constrained tokens` |
 | 会话结束后继续使用会话绑定的 access token | `invalid_token`，内省 `active:false` | `a session-bound token stops working when the session ends` |
 | 会话结束后用会话绑定的 refresh token 换新 | `invalid_grant` | 同上 |
 | 注册入口设置了 initial access token 但请求不带/带错凭据 | 401，不入库 | `the registration endpoint is closed once an initial access token is set`（`cmd/server`） |
@@ -330,6 +342,7 @@
 | JARM（`response_mode=jwt`） | 未要求客户端预注册 `authorization_signed_response_alg`，请求即声明支持 | 与上游的已知差异 |
 | CIBA 的 `ping`/`push` 交付模式、VCI/credential、implicit | `poll` 以外的 CIBA 交付模式需要客户端回调与通知端点；VCI 属于另一个协议域；其余明确不在 profile 内 | 不做 |
 | token exchange 的 `actor_token`/委托链、JWT subject token | 本 profile 只做同一客户端持有的 access token 缩窄交换，委托语义需要单独的主体链模型 | 可扩展 |
+| FAPI 的一致性认证 | `fapi` 开关只实现了引擎能自行判定的三条规则；PAR-only、响应模式限制、证书绑定 refresh token 属宿主策略；审计与认证需 OIDF 套件（Docker + Node） | 需外部流程 |
 | 第三方一致性认证 | 没有 OIDF 认证；未运行 conformance suite | 见 §5 |
 
 ## 5. 复现方式
@@ -339,7 +352,7 @@
 ```sh
 moon fmt --check
 moon check --target native --deny-warn
-moon test --target native --deny-warn   # 185 项，含本文引用的全部断言
+moon test --target native --deny-warn   # 188 项，含本文引用的全部断言
 moon build --target native --deny-warn
 ```
 

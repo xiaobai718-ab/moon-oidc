@@ -333,6 +333,12 @@ pub fn load_config(
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  // A FAPI deployment tightens client authentication, response types and token
+  // binding; see `Provider::fapi`.
+  let fapi = match require_bool(fields, "fapi", default=false) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
   // RFC 8707: the audiences this deployment is willing to mint tokens for.
   let resources = match optional_string_array(fields, "resources") {
     Ok(value) => value
@@ -355,6 +361,7 @@ pub fn load_config(
       certificate_bound_access_tokens~,
       require_dpop_nonce~,
       session_bound_tokens~,
+      fapi~,
       resources~,
     ) {
     Ok(provider) => provider

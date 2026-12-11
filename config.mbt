@@ -40,6 +40,7 @@ pub struct Provider {
   priv certificate_bound_access_tokens : Bool
   priv require_dpop_nonce : Bool
   priv session_bound_tokens : Bool
+  priv fapi : Bool
   priv resources : Array[String]
   priv assertion_replays : Map[String, Int64]
 }
@@ -78,6 +79,7 @@ pub fn Provider::new(
   certificate_bound_access_tokens~ : Bool = false,
   require_dpop_nonce~ : Bool = false,
   session_bound_tokens~ : Bool = false,
+  fapi~ : Bool = false,
   resources~ : Array[String] = [],
 ) -> Result[Provider, ConfigError] {
   guard valid_origin(issuer, allow_loopback_http~) else {
@@ -124,6 +126,10 @@ pub fn Provider::new(
     guard valid_id_token_encryption(client) else {
       return Err(InvalidClient(client.client_id))
     }
+    // A FAPI deployment refuses symmetric or absent client authentication outright.
+    guard !fapi || fapi_client_auth(client.auth_method) else {
+      return Err(InvalidClient(client.client_id))
+    }
     // A certificate method without an explicitly trusted proxy header can never
     // authenticate, so refuse it at configuration time instead of at runtime.
     guard client.auth_method != client_auth_tls || trust_proxy_client_cert else {
@@ -159,6 +165,7 @@ pub fn Provider::new(
     certificate_bound_access_tokens,
     require_dpop_nonce,
     session_bound_tokens,
+    fapi,
     resources: resources.copy(),
     assertion_replays: Map([]),
   })
@@ -320,6 +327,25 @@ pub let client_auth_tls : String = "tls_client_auth"
 ///|
 /// The only assertion type this server accepts for client authentication.
 pub let client_assertion_type_jwt : String = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+
+///|
+/// FAPI-style tightening: only asymmetric client authentication is accepted, so a
+/// deployment cannot be talked into a shared secret or an unauthenticated public
+/// client. `tls_client_auth` still needs the trusted-proxy header, which the
+/// caller has already checked.
+fn fapi_client_auth(auth_method : String) -> Bool {
+  auth_method == client_auth_private_key_jwt || auth_method == client_auth_tls
+}
+
+///|
+/// How a deployment enforces its security profile. `fapi` turns on the rules this
+/// engine can decide on its own: asymmetric client authentication, the plain code
+/// response type, and sender-constrained access tokens. PAR-only requests and
+/// certificate-bound refresh tokens are the *host's* half of the profile and are
+/// documented in `docs/CONFORMANCE.md`.
+pub fn Provider::fapi(self : Provider) -> Bool {
+  self.fapi
+}
 
 ///|
 /// A confidential client must carry exactly the credential record its method

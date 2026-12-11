@@ -120,6 +120,10 @@ pub fn AuthorizationServer::token_exchange(
     max_age: None,
     resources,
   }
+  match self.require_sender_constraint(dpop_jkt, self.bound_cert(mtls_cert)) {
+    Ok(_) => ()
+    Err(error) => return Err(error)
+  }
   let access_token = self.issue_access_token(
     request,
     grant.subject,

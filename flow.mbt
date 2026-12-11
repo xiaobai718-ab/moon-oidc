@@ -770,6 +770,26 @@ pub fn AuthorizationServer::open_session(
 }
 
 ///|
+/// A FAPI deployment only mints sender-constrained access tokens: a token that
+/// anyone could replay is exactly what the profile forbids. The caller passes the
+/// DPoP key thumbprint or the bound certificate it has already verified.
+fn AuthorizationServer::require_sender_constraint(
+  self : AuthorizationServer,
+  jkt : String?,
+  cert : String?,
+) -> Result[Unit, OAuthError] {
+  guard self.provider.fapi else { return Ok(()) }
+  guard jkt is Some(_) || cert is Some(_) else {
+    return Err(
+      oauth_error(
+        "invalid_request", "This deployment requires a sender-constrained access token (DPoP or mTLS)",
+      ),
+    )
+  }
+  Ok(())
+}
+
+///|
 /// The live access-token grant behind `token`, or nothing when the token is
 /// unknown, expired, or bound to a browser session that has ended. Callers that
 /// already hold a grant test `session_alive` themselves.
@@ -1455,6 +1475,11 @@ pub fn AuthorizationServer::redeem(
   }
   let now = (self.clock)()
   let cert = self.bound_cert(mtls_cert)
+  // FAPI: no access token leaves this deployment without a sender constraint.
+  match self.require_sender_constraint(dpop_jkt, cert) {
+    Ok(_) => ()
+    Err(error) => return Err(error)
+  }
   let claims : Map[String, Json] = {
     "iss": Json::string(self.provider.issuer),
     "sub": Json::string(ticket.subject),
@@ -1693,6 +1718,11 @@ pub fn AuthorizationServer::refresh(
         )
       }
     None => self.bound_cert(mtls_cert)
+  }
+  // FAPI: the rotated token must stay sender-constrained.
+  match self.require_sender_constraint(jkt, cert) {
+    Ok(_) => ()
+    Err(error) => return Err(error)
   }
   // Rotation: the presented token is spent before the replacement exists.
   grant.used = true
