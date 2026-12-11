@@ -1,0 +1,144 @@
+///|
+/// Token exchange (RFC 8693). A client presents an access token it already holds
+/// and receives a narrower one: the requested scope must be a subset of what the
+/// subject token carries, and a named audience must be a resource this deployment
+/// registered. The exchanged token is always an access token — this profile issues
+/// no refresh token for it, so a chain of exchanges cannot outlive the original
+/// grant.
+
+///|
+pub let grant_type_token_exchange : String = "urn:ietf:params:oauth:grant-type:token-exchange"
+
+///|
+pub let token_type_access : String = "urn:ietf:params:oauth:token-type:access_token"
+
+///|
+/// Exchange a subject token for a narrower access token.
+pub fn AuthorizationServer::token_exchange(
+  self : AuthorizationServer,
+  client_id : String,
+  subject_token : String,
+  subject_token_type : String,
+  requested_token_type~ : String? = None,
+  scope~ : String? = None,
+  audience~ : String? = None,
+  client_secret~ : String? = None,
+  client_assertion~ : String? = None,
+  client_assertion_type~ : String? = None,
+  tls_client_subject~ : String? = None,
+  dpop_jkt~ : String? = None,
+  mtls_cert~ : String? = None,
+) -> Result[Json, OAuthError] {
+  match
+    self.provider.authenticate_client(
+      client_id,
+      secret=client_secret,
+      assertion=client_assertion,
+      assertion_type=client_assertion_type,
+      tls_subject=tls_client_subject,
+      audience=self.provider.issuer() + "/token",
+      now=(self.clock)(),
+    ) {
+    Ok(_) => ()
+    Err(error) => return Err(error)
+  }
+  // §2.1: the only subject token this profile understands is an access token, and
+  // the only thing it can ask for in return is another access token.
+  guard subject_token_type == token_type_access else {
+    return Err(
+      oauth_error(
+        "invalid_request", "subject_token_type must be an access token",
+      ),
+    )
+  }
+  if requested_token_type is Some(requested) && requested != token_type_access {
+    return Err(
+      oauth_error(
+        "invalid_request", "requested_token_type must be an access token",
+      ),
+    )
+  }
+  let grant = match self.live_access_grant(subject_token) {
+    Some(grant) => grant
+    None =>
+      return Err(
+        oauth_error("invalid_grant", "Unknown, expired or session-ended token"),
+      )
+  }
+  // §2.1: only the client the token was issued to may exchange it, or a client
+  // could mint tokens for someone else's user.
+  guard grant.request.client_id == client_id else {
+    return Err(
+      oauth_error(
+        "invalid_grant", "The subject token belongs to another client",
+      ),
+    )
+  }
+  let scopes = match scope {
+    None => grant.request.scopes.copy()
+    Some(requested) => {
+      let wanted : Array[String] = []
+      for part in requested.split(" ") {
+        let value = part.to_owned()
+        if !value.is_empty() && !wanted.contains(value) {
+          wanted.push(value)
+        }
+      }
+      guard !wanted.is_empty() &&
+        wanted.all(item => grant.request.scopes.contains(item)) else {
+        return Err(
+          oauth_error(
+            "invalid_scope", "An exchange cannot widen the granted scope",
+          ),
+        )
+      }
+      wanted
+    }
+  }
+  // §2.2.2: a named audience must be a resource server this deployment serves.
+  let resources = match audience {
+    Some(value) =>
+      match normalize_resources(self.provider, [value]) {
+        Ok(resources) => resources
+        Err(error) => return Err(error)
+      }
+    None => grant.request.resources.copy()
+  }
+  guard self.store.count("access") < 4096 else {
+    return Err(oauth_error("temporarily_unavailable", "Too many active grants"))
+  }
+  let request : ValidatedAuthorization = {
+    client_id,
+    redirect_uri: "",
+    response_type: "code",
+    response_mode: response_mode_query,
+    scopes,
+    code_challenge: "",
+    state: None,
+    nonce: None,
+    prompt: [],
+    max_age: None,
+    resources,
+  }
+  let access_token = self.issue_access_token(
+    request,
+    grant.subject,
+    grant.auth_time,
+    grant.sid,
+    dpop_jkt,
+    cert=self.bound_cert(mtls_cert),
+  )
+  Ok({
+    "access_token": Json::string(access_token),
+    "issued_token_type": Json::string(token_type_access),
+    "token_type": Json::string(
+      if dpop_jkt is Some(_) {
+        "DPoP"
+      } else {
+        "Bearer"
+      },
+    ),
+    "expires_in": Json::number(600.0),
+    "scope": Json::string(request.scopes.join(" ")),
+  })
+}

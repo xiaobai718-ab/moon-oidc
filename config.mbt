@@ -225,7 +225,7 @@ pub fn Provider::metadata(self : Provider) -> Json {
     "authorization_signing_alg_values_supported": ["RS256"],
     "grant_types_supported": [
       "authorization_code", "refresh_token", "client_credentials", grant_type_device_code,
-      grant_type_ciba,
+      grant_type_ciba, grant_type_token_exchange,
     ],
     "device_authorization_endpoint": self.issuer + "/device_authorization",
     "backchannel_authentication_endpoint": self.issuer + "/bc-authorize",

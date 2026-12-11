@@ -218,6 +218,14 @@
 - `issue_device_tokens` 改名为 `issue_grant_tokens`，device 与 CIBA 共用同一段"签发 access/refresh/ID token"的实现；
 - HTTP 层新增 `POST /bc-authorize`（客户端认证后返回 `auth_req_id`），`/token` 接受 `urn:openid:params:grant-type:ciba`；Discovery 发布端点、`["poll"]` 与 grant；
 - 已完成（2026-12-09）：5 条新断言（`s22_wbtest.mbt`）+ 1 条 Discovery 断言（`provider_wbtest.mbt`），合计 180 项测试。已知限制：只做 `poll`，`ping`/`push` 需要客户端通知端点，未做。
+
+### S23 Token exchange（RFC 8693）
+
+- 新文件 `token_exchange.mbt`：`grant_type=urn:ietf:params:oauth:grant-type:token-exchange`，subject token 只接受 access token，且必须属于发起交换的客户端；
+- 只能变窄：`scope` 必须是原令牌的子集（空集也拒绝），`audience` 必须是本部署登记的资源，否则 `invalid_target`；新令牌不附 refresh token，交换链无法比原始授权活得更久；
+- 新增 `live_access_grant`：一次查询同时判断存在、未过期与会话未结束，token exchange 与后续调用共用；
+- `/token` 接受该 grant，Discovery 发布；`scripts/client_demo.py` 的 grant 集合断言同步；
+- 已完成（2026-12-09）：5 条新断言（`s23_wbtest.mbt`），合计 185 项测试。已知限制：无 `actor_token`/委托链、无 JWT subject token。
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。

@@ -770,6 +770,29 @@ pub fn AuthorizationServer::open_session(
 }
 
 ///|
+/// The live access-token grant behind `token`, or nothing when the token is
+/// unknown, expired, or bound to a browser session that has ended. Callers that
+/// already hold a grant test `session_alive` themselves.
+fn AuthorizationServer::live_access_grant(
+  self : AuthorizationServer,
+  token : String,
+) -> CodeGrant? {
+  let stored = match (self.store.get)(store_key("access", token)) {
+    Some(record) => grant_restore(record)
+    None => None
+  }
+  match stored {
+    Some(grant) =>
+      if grant.expires > (self.clock)() && self.session_alive(grant.sid) {
+        Some(grant)
+      } else {
+        None
+      }
+    None => None
+  }
+}
+
+///|
 /// Whether a grant that carries a `sid` may still be used. With
 /// `session_bound_tokens` on, ending the browser session retires the tokens it
 /// earned, even though a signed access token would otherwise live to its own

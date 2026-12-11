@@ -667,6 +667,43 @@ async fn main {
                   basic=req.headers.get("Authorization") is Some(_),
                 )
             }
+          } else if grant_type == @oidc.grant_type_token_exchange {
+            let header_subject = req.headers.get("X-Client-Cert-Subject")
+            let (
+              client_id,
+              client_secret,
+              client_assertion,
+              client_assertion_type,
+              tls_subject,
+            ) = resolve_client(
+              req.headers.get("Authorization").unwrap_or(""),
+              fields,
+              header_subject,
+            )
+            let result = engine.token_exchange(
+              client_id,
+              required(fields, "subject_token"),
+              required(fields, "subject_token_type"),
+              requested_token_type=fields.get("requested_token_type"),
+              scope=fields.get("scope"),
+              audience=fields.get("audience"),
+              client_secret~,
+              client_assertion~,
+              client_assertion_type~,
+              tls_client_subject=tls_subject,
+              dpop_jkt~,
+              mtls_cert~,
+            )
+            persist_state(engine, state_path)
+            match result {
+              Ok(tokens) => respond(conn, 200, tokens)
+              Err(e) =>
+                respond_error(
+                  conn,
+                  e,
+                  basic=req.headers.get("Authorization") is Some(_),
+                )
+            }
           } else if grant_type == @oidc.grant_type_client_credentials {
             let header_subject = req.headers.get("X-Client-Cert-Subject")
             let (

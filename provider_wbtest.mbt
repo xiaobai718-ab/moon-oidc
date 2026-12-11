@@ -240,7 +240,7 @@ test "metadata reports configured issuer scopes and only supported grants" {
   // appear alongside the code grant.
   assert_eq(fields["grant_types_supported"], [
     "authorization_code", "refresh_token", "client_credentials", grant_type_device_code,
-    grant_type_ciba,
+    grant_type_ciba, grant_type_token_exchange,
   ])
   assert_eq(
     fields["backchannel_authentication_endpoint"],
