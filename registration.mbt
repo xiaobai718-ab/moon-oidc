@@ -58,6 +58,9 @@ fn client_entry(client : Client) -> Json {
   if client.backchannel_logout_uri is Some(uri) {
     fields["backchannel_logout_uri"] = Json::string(uri)
   }
+  if client.client_notification_endpoint is Some(uri) {
+    fields["client_notification_endpoint"] = Json::string(uri)
+  }
   Json::object(fields)
 }
 
@@ -125,6 +128,9 @@ fn client_restore(json : Json) -> Client? {
     tls_client_subject: optional_string_field(json, "tls_client_subject"),
     backchannel_logout_uri: optional_string_field(
       json, "backchannel_logout_uri",
+    ),
+    client_notification_endpoint: optional_string_field(
+      json, "client_notification_endpoint",
     ),
     post_logout_redirect_uris,
     id_token_encrypted_response_alg: optional_string_field(
@@ -562,6 +568,11 @@ pub fn parse_client_registration(
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  let client_notification_endpoint = match
+    registration_optional_string(fields, "client_notification_endpoint") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
   let has_code_grant = grant_types.contains("authorization_code")
   let response_types = match fields.get("response_types") {
     Some(Array(items)) =>
@@ -616,6 +627,13 @@ pub fn parse_client_registration(
     auth_method == client_auth_tls else {
     return Err("unsupported token_endpoint_auth_method")
   }
+  guard client_notification_endpoint is None ||
+    (match client_notification_endpoint {
+      Some(uri) => valid_redirect_uri(uri)
+      None => true
+    }) else {
+    return Err("invalid client_notification_endpoint")
+  }
   let client = {
     client_id,
     redirect_uris: redirect_uris.copy(),
@@ -626,6 +644,7 @@ pub fn parse_client_registration(
     jwks: jwks.copy(),
     tls_client_subject,
     backchannel_logout_uri,
+    client_notification_endpoint,
     post_logout_redirect_uris: post_logout_redirect_uris.copy(),
     id_token_encrypted_response_alg,
     id_token_encrypted_response_enc,
@@ -652,6 +671,9 @@ pub fn parse_client_registration(
   }
   if backchannel_logout_uri is Some(uri) {
     metadata["backchannel_logout_uri"] = Json::string(uri)
+  }
+  if client_notification_endpoint is Some(uri) {
+    metadata["client_notification_endpoint"] = Json::string(uri)
   }
   if !post_logout_redirect_uris.is_empty() {
     metadata["post_logout_redirect_uris"] = Json::array(

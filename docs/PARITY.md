@@ -241,6 +241,15 @@
 - `sector_identifier_uri`：文档必须是字符串数组，且列出该客户端的每个 `redirect_uri`；
 - 宿主侧（`cmd/server`）的拉取是唯一出网处：https、无 fragment、单次 GET、上限 64 KiB，失败即注册失败；
 - 已完成（2026-12-09）：4 条新断言（`s25_wbtest.mbt`），合计 192 项测试。已知限制：不跟随跳转、不缓存文档、无 per-host 超时（由运行时套接字层决定）。
+
+### S26 CIBA 的 ping / push 交付模式
+
+- 客户端新增 `client_notification_endpoint`（配置与动态注册都支持，动态注册里按重定向 URI 的规则校验）；provider 新增 `ciba_delivery_modes`（`poll`/`ping`/`push`，默认 `["poll"]`），Discovery 如实发布；
+- `/bc-authorize` 接受 `client_notification_token`：只有部署支持 ping/push **且**客户端登记了端点才接受，否则 `invalid_request`；
+- `ciba_approve` 改为返回 `CibaDelivery`：`PollOnly`、`Ping(endpoint, notification)`、`Push(endpoint, notification, document)`。通知是一个短命的签名 JWT（`iss`/`aud`/`iat`/`exp`/`jti`/`auth_req_id`）；
+- push 在审批时直接签发令牌（无发送方约束，因为客户端不轮询），请求随即作废；拒绝则推 `access_denied` 文档；ping 不动请求，客户端随后轮询；
+- 投递是宿主的责任：参考宿主默认只开 `poll`，开启 ping/push 的部署要自己发那个带通知令牌的 POST；
+- 已完成（2026-12-09）：3 条新断言（`s22_wbtest.mbt`），合计 195 项测试。
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。

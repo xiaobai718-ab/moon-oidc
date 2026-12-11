@@ -25,6 +25,9 @@ pub(all) struct Client {
   jwks : Array[Jwk]
   tls_client_subject : String?
   backchannel_logout_uri : String?
+  /// CIBA §10: where this client wants to be told that a backchannel request
+  /// finished (ping and push delivery modes).
+  client_notification_endpoint : String?
   post_logout_redirect_uris : Array[String]
   id_token_encrypted_response_alg : String?
   id_token_encrypted_response_enc : String?
@@ -41,6 +44,7 @@ pub struct Provider {
   priv require_dpop_nonce : Bool
   priv session_bound_tokens : Bool
   priv fapi : Bool
+  priv ciba_delivery_modes : Array[String]
   priv resources : Array[String]
   priv assertion_replays : Map[String, Int64]
 }
@@ -80,6 +84,7 @@ pub fn Provider::new(
   require_dpop_nonce~ : Bool = false,
   session_bound_tokens~ : Bool = false,
   fapi~ : Bool = false,
+  ciba_delivery_modes~ : Array[String] = ["poll"],
   resources~ : Array[String] = [],
 ) -> Result[Provider, ConfigError] {
   guard valid_origin(issuer, allow_loopback_http~) else {
@@ -100,6 +105,12 @@ pub fn Provider::new(
         "certificate_bound_access_tokens requires trust_proxy_client_cert",
       ),
     )
+  }
+  guard !ciba_delivery_modes.is_empty() &&
+    ciba_delivery_modes.all(mode => {
+      mode == "poll" || mode == "ping" || mode == "push"
+    }) else {
+    return Err(InvalidConfig("ciba_delivery_modes accepts poll, ping and push"))
   }
   let registry : Map[String, Client] = Map([])
   for client in clients {
@@ -152,6 +163,7 @@ pub fn Provider::new(
       jwks: client.jwks.copy(),
       tls_client_subject: client.tls_client_subject,
       backchannel_logout_uri: client.backchannel_logout_uri,
+      client_notification_endpoint: client.client_notification_endpoint,
       post_logout_redirect_uris: client.post_logout_redirect_uris.copy(),
       id_token_encrypted_response_alg: client.id_token_encrypted_response_alg,
       id_token_encrypted_response_enc: client.id_token_encrypted_response_enc,
@@ -166,6 +178,7 @@ pub fn Provider::new(
     require_dpop_nonce,
     session_bound_tokens,
     fapi,
+    ciba_delivery_modes: ciba_delivery_modes.copy(),
     resources: resources.copy(),
     assertion_replays: Map([]),
   })
@@ -236,7 +249,7 @@ pub fn Provider::metadata(self : Provider) -> Json {
     ],
     "device_authorization_endpoint": self.issuer + "/device_authorization",
     "backchannel_authentication_endpoint": self.issuer + "/bc-authorize",
-    "backchannel_token_delivery_modes_supported": ["poll"],
+    "backchannel_token_delivery_modes_supported": self.ciba_delivery_modes.copy(),
     "subject_types_supported": ["public"],
     "id_token_signing_alg_values_supported": ["RS256"],
     "id_token_encryption_alg_values_supported": ["RSA-OAEP", "RSA-OAEP-256"],

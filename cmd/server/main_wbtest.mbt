@@ -116,6 +116,7 @@ test "request_uri parameters cannot be tampered with at authorize" {
     tls_client_subject: None,
     backchannel_logout_uri: None,
     post_logout_redirect_uris: [],
+    client_notification_endpoint: None,
     id_token_encrypted_response_alg: None,
     id_token_encrypted_response_enc: None,
   }
@@ -627,6 +628,7 @@ fn logout_client() -> @oidc.Client {
     tls_client_subject: None,
     backchannel_logout_uri: None,
     post_logout_redirect_uris: ["http://127.0.0.1:8080/after-logout"],
+    client_notification_endpoint: None,
     id_token_encrypted_response_alg: None,
     id_token_encrypted_response_enc: None,
   }

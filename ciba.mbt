@@ -23,6 +23,22 @@ pub let grant_type_ciba : String = "urn:openid:params:grant-type:ciba"
 pub let ciba_max_lifetime : Int64 = 600L
 
 ///|
+/// What the host must deliver once the user has decided. The engine never talks to
+/// the client's notification endpoint itself: it hands the request to the host,
+/// which is where the network, the retries and the timeouts live.
+pub(all) enum CibaDelivery {
+  /// Nothing: the client polls the token endpoint.
+  PollOnly
+  /// ping (CIBA §10.2): POST an empty body to the endpoint, with the notification
+  /// token as the bearer credential; the client then polls.
+  Ping(String, String)
+  /// push (CIBA §10.3): POST the document to the endpoint with the notification
+  /// token as the bearer credential. The document is the token response or an
+  /// error.
+  Push(String, String, Json)
+}
+
+///|
 priv struct CibaRequest {
   client_id : String
   scopes : Array[String]
@@ -33,6 +49,8 @@ priv struct CibaRequest {
   status : String
   subject : String?
   auth_time : Int64?
+  delivery : String
+  notification_token : String?
   resources : Array[String]
 }
 
@@ -59,6 +77,10 @@ fn ciba_entry(request : CibaRequest) -> Json {
   }
   if request.auth_time is Some(auth_time) {
     fields["auth_time"] = Json::number(auth_time.to_double())
+  }
+  fields["delivery"] = Json::string(request.delivery)
+  if request.notification_token is Some(token) {
+    fields["notification_token"] = Json::string(token)
   }
   write_resources(fields, request.resources)
   Json::object(fields)
@@ -95,6 +117,14 @@ fn ciba_restore(json : Json) -> CibaRequest? {
     { "auth_time": Number(value, ..), .. } => Some(value.to_int64())
     _ => None
   }
+  let delivery = match json {
+    { "delivery": String(value), .. } => value
+    _ => "poll"
+  }
+  let notification_token = match json {
+    { "notification_token": String(value), .. } => Some(value)
+    _ => None
+  }
   Some({
     client_id,
     scopes,
@@ -105,6 +135,8 @@ fn ciba_restore(json : Json) -> CibaRequest? {
     status,
     subject,
     auth_time,
+    delivery,
+    notification_token,
     resources: read_resources(json),
   })
 }
@@ -138,6 +170,7 @@ pub fn AuthorizationServer::backchannel_authenticate(
   login_hint~ : String? = None,
   binding_message~ : String? = None,
   requested_expiry~ : Int64? = None,
+  client_notification_token~ : String? = None,
   resources~ : Array[String] = [],
 ) -> Result[Json, OAuthError] {
   let client = match self.provider.client(client_id) {
@@ -169,6 +202,38 @@ pub fn AuthorizationServer::backchannel_authenticate(
       oauth_error("invalid_request", "requested_expiry exceeds this deployment"),
     )
   }
+  // CIBA §7.1/§10: a notification token asks for ping or push delivery, which the
+  // deployment has to support and the client has to have an endpoint for.
+  let delivery = match client_notification_token {
+    None => "poll"
+    Some(token) => {
+      guard !token.is_empty() else {
+        return Err(
+          oauth_error("invalid_request", "client_notification_token is empty"),
+        )
+      }
+      guard client.client_notification_endpoint is Some(_) else {
+        return Err(
+          oauth_error(
+            "invalid_request", "This client registered no client_notification_endpoint",
+          ),
+        )
+      }
+      guard self.provider.ciba_delivery_modes.contains("push") ||
+        self.provider.ciba_delivery_modes.contains("ping") else {
+        return Err(
+          oauth_error(
+            "invalid_request", "This deployment only supports poll delivery",
+          ),
+        )
+      }
+      if self.provider.ciba_delivery_modes.contains("push") {
+        "push"
+      } else {
+        "ping"
+      }
+    }
+  }
   let resources = match normalize_resources(self.provider, resources) {
     Ok(resources) => resources
     Err(error) => return Err(error)
@@ -192,6 +257,8 @@ pub fn AuthorizationServer::backchannel_authenticate(
     status: "pending",
     subject: None,
     auth_time: None,
+    delivery,
+    notification_token: client_notification_token,
     resources,
   }
   (self.store.put)(ciba_key(auth_req_id), ciba_entry(request))
@@ -235,15 +302,37 @@ pub fn AuthorizationServer::ciba_info(
 }
 
 ///|
-/// Record the user's out-of-band decision. Tokens are not issued here; the client
-/// must poll the token endpoint afterwards.
+/// The bearer credential the host presents to the client's notification endpoint
+/// (CIBA §10). It is a short-lived signed JWT naming the client and the request.
+fn AuthorizationServer::ciba_notification_token(
+  self : AuthorizationServer,
+  client_id : String,
+  auth_req_id : String,
+) -> String {
+  let now = (self.clock)()
+  let claims : Map[String, Json] = {
+    "iss": Json::string(self.provider.issuer),
+    "aud": Json::string(client_id),
+    "iat": Json::number(now.to_double()),
+    "exp": Json::number((now + ciba_lifetime).to_double()),
+    "jti": Json::string((self.random)()),
+    "auth_req_id": Json::string(auth_req_id),
+  }
+  (self.sign)(Json::object(claims))
+}
+
+///|
+/// Record the user's out-of-band decision and say what the host has to deliver.
+/// In poll mode nothing is delivered and the client polls the token endpoint; in
+/// ping mode the client is told and then polls; in push mode this call carries the
+/// outcome, tokens included, and the request is spent.
 pub fn AuthorizationServer::ciba_approve(
   self : AuthorizationServer,
   auth_req_id : String,
   subject : String,
   auth_time : Int64,
   consent~ : Bool,
-) -> Result[Unit, OAuthError] {
+) -> Result[CibaDelivery, OAuthError] {
   let request = match (self.store.get)(ciba_key(auth_req_id)) {
     Some(record) =>
       match ciba_restore(record) {
@@ -282,7 +371,52 @@ pub fn AuthorizationServer::ciba_approve(
     { ..request, status: "denied", subject: None, auth_time: None, }
   }
   (self.store.put)(ciba_key(auth_req_id), ciba_entry(updated))
-  Ok(())
+  if request.delivery == "poll" {
+    return Ok(PollOnly)
+  }
+  // Both other modes need somewhere to deliver to; a client that lost its
+  // endpoint falls back to polling rather than failing the user's decision.
+  let endpoint = match self.provider.client(request.client_id) {
+    Some(client) =>
+      match client.client_notification_endpoint {
+        Some(endpoint) => endpoint
+        None => return Ok(PollOnly)
+      }
+    None => return Ok(PollOnly)
+  }
+  let notification = self.ciba_notification_token(
+    request.client_id,
+    auth_req_id,
+  )
+  if request.delivery != "push" {
+    // ping: the client is told, then polls for the outcome.
+    return Ok(Ping(endpoint, notification))
+  }
+  // push: the document is the outcome. A pushed token carries no sender
+  // constraint because the client never polls, so there is no proof or
+  // certificate to bind; deployments that require one keep to ping or poll.
+  let document = if consent {
+    match
+      self.issue_grant_tokens(
+        request.client_id,
+        subject,
+        auth_time,
+        request.scopes,
+        None,
+        None,
+        request.resources,
+      ) {
+      Ok(tokens) => tokens
+      Err(error) => return Err(error)
+    }
+  } else {
+    Json::object({
+      "error": Json::string("access_denied"),
+      "auth_req_id": Json::string(auth_req_id),
+    })
+  }
+  (self.store.delete)(ciba_key(auth_req_id))
+  Ok(Push(endpoint, notification, document))
 }
 
 ///|

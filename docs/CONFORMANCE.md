@@ -13,7 +13,7 @@
 | 令牌 | ID Token = RS256 JWT；Access Token = RS256 JWT；Refresh Token = 不透明且每次轮换 | DPoP（ES256）可绑定 |
 | 扩展 | PAR（RFC 9126）、JAR（RFC 9101）、JARM、动态注册（RFC 7591/7592）、device（RFC 8628）、撤销/内省、RP 发起退出、back-channel logout、DPoP（RFC 9449）、mTLS 绑定、资源指示符（RFC 8707）、加密 ID Token | 无（JWE 已接入） |
 
-**不做（本期边界）**：implicit 单独响应类型、VCI/credential 端点、CIBA 的 `ping`/`push` 交付模式（只做 `poll`）、token exchange 的 `actor_token`/委托链与 JWT subject token。`prompt` 支持 `none`/`login`/`consent`，并把 `select_account` 按重新认证处理（没有账号选择页）；`max_age` 支持强制重认证；开启 `certificate_bound_access_tokens` 时 access/refresh token 会绑定到代理转发的客户端证书；JARM 的四种签名响应模式均已实现。逐条原因见 §4。
+**不做（本期边界）**：implicit 单独响应类型、VCI/credential 端点、CIBA ping/push 的实际投递（引擎给出 `CibaDelivery`，投递属宿主）、CIBA 的 `ping`/`push` 交付模式（只做 `poll`）、token exchange 的 `actor_token`/委托链与 JWT subject token。`prompt` 支持 `none`/`login`/`consent`，并把 `select_account` 按重新认证处理（没有账号选择页）；`max_age` 支持强制重认证；开启 `certificate_bound_access_tokens` 时 access/refresh token 会绑定到代理转发的客户端证书；JARM 的四种签名响应模式均已实现。逐条原因见 §4。
 
 ## 2. 规范条款 → 测试
 
@@ -120,7 +120,10 @@
 | §7.1 | `requested_expiry` 只能缩短生命周期；非正数 → `invalid_request` | `a backchannel request needs a hint and a registered scope` | ✅ |
 | §7.1 | `auth_req_id` 绑定请求它的客户端；其他客户端得到 `invalid_grant` | `a backchannel request is bound to the client that asked` | ✅ |
 | §7.1 | 请求过期后既不能兑换也不能再批准 | `an expired backchannel request reports expired_token` | ✅ |
-| §4 | Discovery 发布 `backchannel_authentication_endpoint`、`backchannel_token_delivery_modes_supported=["poll"]` 与 CIBA grant | `metadata reports configured issuer scopes and only supported grants`（`provider_wbtest.mbt`）、`scripts/client_demo.py` | ✅ |
+| §4 | Discovery 发布 `backchannel_authentication_endpoint`、`backchannel_token_delivery_modes_supported` 与 CIBA grant | `metadata reports configured issuer scopes and only supported grants`（`provider_wbtest.mbt`）、`scripts/client_demo.py` | ✅ |
+| §10.2 | ping 交付：`client_notification_token` + 客户端的 `client_notification_endpoint` 齐备时，审批返回一条通知（签名的 `iss`/`aud`/`iat`/`exp`/`jti`/`auth_req_id`），客户端收到后再轮询取令牌 | `ping delivery tells the client and leaves polling intact`（`s22_wbtest.mbt`） | ✅ |
+| §10.3 | push 交付：审批直接携带令牌文档（无发送方约束，因为客户端不轮询），请求随即作废；拒绝则推 `access_denied` | `push delivery carries the tokens and spends the request` | ✅ |
+| §7.1 | 未开启对应交付模式、或客户端没登记通知端点时，`client_notification_token` → `invalid_request` | `a notification token needs support and an endpoint` | ✅ |
 
 ### 2.6c Token exchange（RFC 8693）
 
@@ -325,6 +328,7 @@
 | CIBA 请求被拒绝 | `access_denied` | `a denied backchannel request reports access_denied` |
 | CIBA 请求过期 | `expired_token`，且不能再批准 | `an expired backchannel request reports expired_token` |
 | 用别的客户端兑换 CIBA 请求 | `invalid_grant` | `a backchannel request is bound to the client that asked` |
+| poll-only 部署收到 `client_notification_token`，或客户端没登记通知端点 | `invalid_request` | `a notification token needs support and an endpoint` |
 | token exchange 尝试扩大 scope | `invalid_scope` | `an exchange cannot widen the scope` |
 | token exchange 用未知/过期/别人的 subject token | `invalid_grant` | `only the token's own client may exchange it`、`an expired subject token cannot be exchanged` |
 | token exchange 指定未登记 audiences | `invalid_target` | `an exchange names an audience this deployment serves` |
@@ -346,7 +350,7 @@
 | --- | --- | --- |
 | JWE ID Token（`id_token_encrypted_response_alg`） | 已实现（S16/S19，见 §2.14）：`RSA-OAEP(-256)` 配 `A256GCM` 或 CBC-HMAC 三档 | — |
 | JARM（`response_mode=jwt`） | 未要求客户端预注册 `authorization_signed_response_alg`，请求即声明支持 | 与上游的已知差异 |
-| CIBA 的 `ping`/`push` 交付模式、VCI/credential、implicit | `poll` 以外的 CIBA 交付模式需要客户端回调与通知端点；VCI 属于另一个协议域；其余明确不在 profile 内 | 不做 |
+| CIBA 的 `ping`/`push` 交付的**投递** | 引擎已能产生要送的东西（`CibaDelivery`），但送出去属于宿主：参考宿主默认 `ciba_delivery_modes=["poll"]`，开启 ping/push 的部署必须自己实现带通知令牌的 POST（含重试/超时） | 宿主实现 |
 | token exchange 的 `actor_token`/委托链、JWT subject token | 本 profile 只做同一客户端持有的 access token 缩窄交换，委托语义需要单独的主体链模型 | 可扩展 |
 | FAPI 的一致性认证 | `fapi` 开关只实现了引擎能自行判定的三条规则；PAR-only、响应模式限制、证书绑定 refresh token 属宿主策略；审计与认证需 OIDF 套件（Docker + Node） | 需外部流程 |
 | 第三方一致性认证 | 没有 OIDF 认证；未运行 conformance suite | 见 §5 |
@@ -358,7 +362,7 @@
 ```sh
 moon fmt --check
 moon check --target native --deny-warn
-moon test --target native --deny-warn   # 192 项，含本文引用的全部断言
+moon test --target native --deny-warn   # 195 项，含本文引用的全部断言
 moon build --target native --deny-warn
 ```
 

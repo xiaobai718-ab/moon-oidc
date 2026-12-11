@@ -210,6 +210,11 @@ fn parse_clients(
           Ok(value) => value
           Err(error) => return Err(error)
         }
+        let client_notification_endpoint = match
+          optional_string(entry, "client_notification_endpoint") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
         clients.push({
           client_id,
           redirect_uris,
@@ -220,6 +225,7 @@ fn parse_clients(
           jwks,
           tls_client_subject,
           backchannel_logout_uri,
+          client_notification_endpoint,
           post_logout_redirect_uris,
           id_token_encrypted_response_alg,
           id_token_encrypted_response_enc,
@@ -339,6 +345,14 @@ pub fn load_config(
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  // CIBA §10: which ways this deployment can tell a client that a backchannel
+  // request finished.
+  let ciba_delivery_modes = match
+    optional_string_array(fields, "ciba_delivery_modes") {
+    Ok([]) => ["poll"]
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
   // RFC 8707: the audiences this deployment is willing to mint tokens for.
   let resources = match optional_string_array(fields, "resources") {
     Ok(value) => value
@@ -362,6 +376,7 @@ pub fn load_config(
       require_dpop_nonce~,
       session_bound_tokens~,
       fapi~,
+      ciba_delivery_modes~,
       resources~,
     ) {
     Ok(provider) => provider

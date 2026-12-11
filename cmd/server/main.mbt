@@ -833,6 +833,9 @@ async fn main {
                   login_hint=fields.get("login_hint"),
                   binding_message=fields.get("binding_message"),
                   requested_expiry=parse_seconds(fields.get("requested_expiry")),
+                  client_notification_token=fields.get(
+                    "client_notification_token",
+                  ),
                   resources=fields.resources,
                 ) {
                 Ok(document) => respond(conn, 200, document)

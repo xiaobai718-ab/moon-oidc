@@ -11,6 +11,7 @@ fn demo_client() -> Client {
     tls_client_subject: None,
     backchannel_logout_uri: Some("http://127.0.0.1:8080/backchannel-logout"),
     post_logout_redirect_uris: ["http://127.0.0.1:8080/after-logout"],
+    client_notification_endpoint: None,
     id_token_encrypted_response_alg: None,
     id_token_encrypted_response_enc: None,
   }
