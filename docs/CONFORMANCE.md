@@ -13,7 +13,7 @@
 | 令牌 | ID Token = RS256 JWT；Access Token = RS256 JWT；Refresh Token = 不透明且每次轮换 | DPoP（ES256）可绑定 |
 | 扩展 | PAR（RFC 9126）、JAR（RFC 9101）、动态注册（RFC 7591/7592）、device（RFC 8628）、撤销/内省、RP 发起退出、back-channel logout、DPoP（RFC 9449） | JWE、JARM、RFC 8707 未实现 |
 
-**不做（本期边界）**：implicit 单独响应类型、CIBA、VCI/credential 端点、JARM、JWE ID Token、mTLS 证书绑定 `cnf`、resource indicators、`prompt`/`max_age` 语义。逐条原因见 §4。
+**不做（本期边界）**：implicit 单独响应类型、CIBA、VCI/credential 端点、JARM、JWE ID Token、mTLS 证书绑定 `cnf`、resource indicators。`prompt` 支持 `none`/`login`/`consent`，并把 `select_account` 按重新认证处理（没有账号选择页）；`max_age` 支持强制重认证。逐条原因见 §4。
 
 ## 2. 规范条款 → 测试
 
@@ -55,8 +55,11 @@
 | --- | --- | --- | --- |
 | 3.1.2.1 | `scope` 必须含 `openid`，越权 scope 拒绝 | `OIDC scope is required and privilege escalation is refused` | ✅ |
 | 3.1.2.1 | `nonce` 进入请求模型 | `registered request retains identity scopes state and nonce` | ✅ |
-| 3.1.2.1 | `prompt`（`none`/`login`/`consent`） | — | ✗ |
-| 3.1.2.1 | `max_age` 强制重认证 | — | ✗ |
+| 3.1.2.1 | `prompt=none` 禁止任何 UI：无会话 → `login_required`，有会话无同意 → `consent_required`，否则直接发码 | `prompt=none answers an error response instead of a form`、`prompt=none needs both a session and a stored consent`、`prompt=none reports login_required when max_age has expired`（`s9_wbtest.mbt`） | ✅ |
+| 3.1.2.1 | `prompt=login` 在已有会话时仍要求密码；`select_account` 按重新认证处理（无账号选择页） | `prompt=login asks for a password despite a valid session` | ✅ |
+| 3.1.2.1 | `prompt=consent` 在已记住同意时仍显示同意页 | `prompt=consent asks again despite a stored consent` | ✅ |
+| 3.1.2.1 | `prompt` 取值为集合；未知值、`none` 与其他值并用、空值均 `invalid_request` | `unknown prompt values and negative max_age are request errors` | ✅ |
+| 3.1.2.1 | `max_age` 过期必须主动重认证；负数 `invalid_request`；`prompt`/`max_age` 经 PAR 与 request object 传入一致 | `max_age forces re-authentication once the session is older`、`unknown prompt values and negative max_age are request errors`、`pushed authorization keeps prompt and max_age`、`a request object can carry prompt and max_age` | ✅ |
 | 3.1.2.6 | `response_mode=form_post` 自提交表单 | `response_mode is preserved for form_post and denied consent` | ✅ |
 | 3.1.2.6 | 表单渲染转义参数 | `form_post rendering escapes parameters`（`cmd/server`） | ✅ |
 | 3.1.3.6 | ID Token 必需 claims（`iss`/`sub`/`aud`/`iat`/`exp`/`auth_time`） | `the ID Token carries the claim set OIDC Core 3.1.3.6 requires`（`s8_wbtest.mbt`） | ✅ |
@@ -194,14 +197,18 @@
 | DPoP 缺 `ath` | 拒绝 | 同上 |
 | DPoP 绑定令牌缺 proof / 换密钥 | `invalid_token` | `a DPoP-bound access token requires the same jkt` |
 | DPoP 绑定的 refresh 令牌缺 proof | `invalid_grant`，且不消耗令牌 | `a DPoP-bound refresh token requires the same key` |
+| `prompt=none` 且未登录 | `login_required`，经 `redirect_uri` 返回并带 `state` | `prompt=none answers an error response instead of a form` |
+| `prompt=none` 且未记住同意 | `consent_required` | `prompt=none needs both a session and a stored consent` |
+| `prompt=none` 且 `max_age` 已过期 | `login_required` | `prompt=none reports login_required when max_age has expired` |
+| `prompt=none login` 组合、未知 `prompt`、空 `prompt` | `invalid_request` | `unknown prompt values and negative max_age are request errors` |
+| 负数 `max_age` | `invalid_request` | 同上 |
 | 篡改的快照文档 | 拒绝恢复而不是静默重置 | `a corrupt state document is rejected instead of silently reset` |
 
 ## 4. 未覆盖项与原因
 
 | 未覆盖项 | 原因 | 后续 |
 | --- | --- | --- |
-| `prompt=none/login/consent`、`login_required`、`consent_required` | 会话与同意已有机制，但请求模型没有 `prompt` 字段；补齐需要动请求模型、校验、快照与页面 | 下一阶段优先项（认证套件的 `prompt` 用例会直接失败） |
-| `max_age` / `auth_time` 强制重认证 | 当前总是返回 `auth_time`，但从不因 `max_age` 要求重新登录 | 与 `prompt` 一起做 |
+| 已校验请求的其他参数错误仍以本地 400 返回 | `validate_authorization` 一次性校验全部字段，失败时还没有可供跳转的可信 `redirect_uri`；上游先校验 client/redirect 再重定向错误 | 需要把校验拆成“可信对端”与“其余参数”两阶段 |
 | JWE ID Token（`id_token_encrypted_response_alg`） | MoonBit 侧没有 JWE 封装（mooncrypt 提供 AES-GCM，但缺 `enc` 算法族与 JWK 密钥管理的组合实现） | 需要先补 JWE 算法包并记录来源与许可证 |
 | mTLS `cnf.x5t#S256` | `tls_client_auth` 只做客户端认证，未把证书指纹写进令牌 | 与 JWE 同期评估（需要证书 DER 解析） |
 | DPoP `DPoP-Nonce` 与 `RS256`/`PS256` proof | 当前只实现 ES256 与无 nonce 模式 | 认证套件的 DPoP 计划需要 nonce |
@@ -218,7 +225,7 @@
 ```sh
 moon fmt --check
 moon check --target native --deny-warn
-moon test --target native --deny-warn   # 111 项，含本文引用的全部断言
+moon test --target native --deny-warn   # 120 项，含本文引用的全部断言
 moon build --target native --deny-warn
 ```
 

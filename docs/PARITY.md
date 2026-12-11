@@ -111,6 +111,13 @@
 - 形成“规范条款 → 测试”的映射表，明确未覆盖项。
 - 已完成（2026-12-09）：`docs/CONFORMANCE.md` 按 RFC 6749 / 7636 / OIDC Core / Discovery / 7009 / 7662 / 8628 / 9126 / 9101 / 7591 / 7592 / back-channel logout / 9449 / 7523 分组，给出「规范条款 → 测试名」映射（✅/◐/✗）与负向用例清单；补齐发现的真实缺口：UserInfo 现在要求令牌含 `openid` scope（缺失返回 `insufficient_scope`，HTTP 403 并在 `WWW-Authenticate` 中声明所需 scope），并新增跨客户端换码、ID Token claims 集、DPoP refresh 绑定、重放缓存上限、错误状态映射等断言（111 项测试）。未覆盖项与原因（`prompt`/`max_age`、JWE IDT、mTLS `cnf`、DPoP nonce、JARM、RFC 8707、UserInfo `scope`/`claims`、CIBA/VCI）在文档 §4 中逐条列出；未运行 OIDF conformance suite，也未取得任何认证。
 
+### S9 交互语义补充：prompt 与 max_age
+
+- `prompt=none` 在无会话或 `max_age` 过期时返回 `login_required`，有会话但未记住同意返回 `consent_required`，两者都经 `redirect_uri` 回给客户端，不再落到本地 400；
+- `prompt=login` 强制重新认证（`select_account` 按重新认证处理），`prompt=consent` 强制同意页；未知值、空值或 `none` 与其他值并用为 `invalid_request`；
+- `max_age` 使 `auth_time` 过期的会话强制重认证，负数拒绝；两个参数都经 PAR 与 request object 传递；
+- 已完成（2026-12-09）：请求模型新增 `prompt`/`max_age`，`AuthorizationOutcome` 新增 `Denied` 分支携带错误响应；9 条新断言覆盖上述分支（`s9_wbtest.mbt`），合计 120 项测试。已知差异：其他参数错误的请求仍以本地 400 返回（`CONFORMANCE.md` §4）。
+
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析在 MoonBit 生态尚不完整，S7 可能被迫先实现算法，属于最大不确定项。

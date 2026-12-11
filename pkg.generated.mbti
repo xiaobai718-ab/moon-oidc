@@ -122,6 +122,7 @@ pub(all) enum AuthorizationOutcome {
   NeedsLogin(String)
   NeedsConsent(String)
   CodeIssued(AuthorizationResponse)
+  Denied(AuthorizationResponse)
 }
 
 #derive(Eq, @debug.Debug, @json.FromJson)
@@ -135,6 +136,8 @@ pub(all) struct AuthorizationRequest {
   code_challenge_method : String
   state : String?
   nonce : String?
+  prompt : String?
+  max_age : Int64?
 }
 
 pub(all) struct AuthorizationResponse {
@@ -300,6 +303,8 @@ pub(all) struct ValidatedAuthorization {
   code_challenge : String
   state : String?
   nonce : String?
+  prompt : Array[String]
+  max_age : Int64?
 }
 
 // Type aliases

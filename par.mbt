@@ -34,6 +34,12 @@ fn authorization_request_entry(request : AuthorizationRequest) -> Json {
   if request.nonce is Some(nonce) {
     fields["nonce"] = Json::string(nonce)
   }
+  if request.prompt is Some(prompt) {
+    fields["prompt"] = Json::string(prompt)
+  }
+  if request.max_age is Some(max_age) {
+    fields["max_age"] = Json::number(max_age.to_double())
+  }
   Json::object(fields)
 }
 
@@ -63,6 +69,14 @@ fn authorization_request_restore(json : Json) -> AuthorizationRequest? {
     { "nonce": String(value), .. } => Some(value)
     _ => None
   }
+  let prompt = match json {
+    { "prompt": String(value), .. } => Some(value)
+    _ => None
+  }
+  let max_age = match json {
+    { "max_age": Number(value, ..), .. } => Some(value.to_int64())
+    _ => None
+  }
   Some({
     client_id,
     redirect_uri,
@@ -73,6 +87,8 @@ fn authorization_request_restore(json : Json) -> AuthorizationRequest? {
     code_challenge_method,
     state,
     nonce,
+    prompt,
+    max_age,
   })
 }
 

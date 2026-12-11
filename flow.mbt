@@ -104,6 +104,7 @@ pub(all) enum AuthorizationOutcome {
   NeedsLogin(String)
   NeedsConsent(String)
   CodeIssued(AuthorizationResponse)
+  Denied(AuthorizationResponse)
 }
 
 ///|
@@ -124,6 +125,13 @@ pub fn AuthorizationServer::begin(
     Ok(NeedsConsent(id)) => Ok(id)
     Ok(CodeIssued(_)) =>
       Err(oauth_error("invalid_request", "Session cannot start this request"))
+    Ok(Denied(response)) =>
+      Err(
+        oauth_error(
+          response.parameter("error").unwrap_or("invalid_request"),
+          "This request needs a user interaction that begin() cannot show",
+        ),
+      )
     Err(error) => Err(error)
   }
 }
@@ -149,8 +157,47 @@ pub fn AuthorizationServer::begin_session(
     Some(sid) => self.session(sid)
     None => None
   }
+  // `prompt=login`/`select_account` and an expired `max_age` both mean the
+  // stored session cannot stand in for a fresh authentication, and
+  // `prompt=consent` means a stored consent cannot stand in for a decision
+  // (OIDC Core 3.1.2.1).
+  let stale = match signed_in {
+    Some(session) => auth_too_old(session.auth_time, request.max_age, now)
+    None => false
+  }
+  let wants_consent = request.prompt.contains("consent")
+  let forced_login = request.prompt.contains("login") ||
+    request.prompt.contains("select_account") ||
+    stale
+  let completes = match signed_in {
+    Some(session) =>
+      !forced_login &&
+      !wants_consent &&
+      self.consent_allows(session.subject, request)
+    None => false
+  }
+  // `prompt=none` forbids any UI, so a request that would need one answers with
+  // an error response instead of a form (OIDC Core 3.1.2.6).
+  if request.prompt.contains("none") {
+    guard signed_in is Some(session) && !forced_login else {
+      return Ok(Denied(authorization_error(request, "login_required")))
+    }
+    guard self.consent_allows(session.subject, request) else {
+      return Ok(Denied(authorization_error(request, "consent_required")))
+    }
+    return Ok(
+      CodeIssued(
+        self.authorization_response(
+          request,
+          session.subject,
+          session.auth_time,
+          Some(session.sid),
+        ),
+      ),
+    )
+  }
   match signed_in {
-    Some(session) if self.consent_allows(session.subject, request) =>
+    Some(session) if completes =>
       Ok(
         CodeIssued(
           self.authorization_response(
@@ -161,7 +208,7 @@ pub fn AuthorizationServer::begin_session(
           ),
         ),
       )
-    Some(session) => {
+    Some(session) if !forced_login => {
       guard self.pending.length() < 1024 else {
         return Err(
           oauth_error("temporarily_unavailable", "Too many login interactions"),
@@ -177,7 +224,7 @@ pub fn AuthorizationServer::begin_session(
       }
       Ok(NeedsConsent(id))
     }
-    None => {
+    _ => {
       guard self.pending.length() < 1024 else {
         return Err(
           oauth_error("temporarily_unavailable", "Too many login interactions"),
@@ -670,6 +717,8 @@ fn grant_restore(json : Json) -> CodeGrant? {
       code_challenge,
       state: None,
       nonce,
+      prompt: [],
+      max_age: None,
     },
     subject,
     auth_time: auth_time.to_int64(),
@@ -987,6 +1036,8 @@ fn CodeTicket::grant(self : CodeTicket) -> CodeGrant {
       code_challenge: self.code_challenge,
       state: None,
       nonce: self.nonce,
+      prompt: [],
+      max_age: None,
     },
     subject: self.subject,
     auth_time: self.auth_time,
@@ -1290,6 +1341,8 @@ pub fn AuthorizationServer::refresh(
     code_challenge: "",
     state: None,
     nonce: None,
+    prompt: [],
+    max_age: None,
   }
   let access_token = self.issue_access_token(
     request,
@@ -1570,4 +1623,14 @@ pub fn form_encode(s : String) -> String {
     }
   }
   out.to_string()
+}
+
+///|
+/// OIDC Core 3.1.2.1: `max_age` requires active re-authentication once the
+/// session's `auth_time` is older than the requested lifetime.
+fn auth_too_old(auth_time : Int64, max_age : Int64?, now : Int64) -> Bool {
+  match max_age {
+    Some(max_age) => now - auth_time > max_age
+    None => false
+  }
 }

@@ -11,6 +11,8 @@ pub(all) struct AuthorizationRequest {
   code_challenge_method : String
   state : String?
   nonce : String?
+  prompt : String?
+  max_age : Int64?
 }
 
 ///|
@@ -25,6 +27,8 @@ pub(all) struct ValidatedAuthorization {
   code_challenge : String
   state : String?
   nonce : String?
+  prompt : Array[String]
+  max_age : Int64?
 }
 
 ///|
@@ -102,6 +106,16 @@ pub fn Provider::validate_authorization(
     }) else {
     return Err(oauth_error("invalid_scope", "Request registered OIDC scopes"))
   }
+  let prompt = match parse_prompt(request.prompt) {
+    Ok(prompt) => prompt
+    Err(error) => return Err(error)
+  }
+  let max_age = match request.max_age {
+    Some(value) if value >= 0L => Some(value)
+    Some(_) =>
+      return Err(oauth_error("invalid_request", "max_age must not be negative"))
+    None => None
+  }
   guard request.code_challenge_method == "S256" &&
     request.code_challenge.length() == 43 &&
     request.code_challenge
@@ -126,6 +140,8 @@ pub fn Provider::validate_authorization(
     code_challenge: request.code_challenge,
     state: request.state,
     nonce: request.nonce,
+    prompt,
+    max_age,
   })
 }
 
@@ -191,4 +207,42 @@ fn resolve_response_mode(
 ///|
 fn oauth_error(error : String, error_description : String) -> OAuthError {
   { error, error_description, }
+}
+
+///|
+/// `prompt` is a space-delimited set (OIDC Core 3.1.2.1). `none` must stand
+/// alone, and an unknown value is a request error rather than silently ignored.
+fn parse_prompt(raw : String?) -> Result[Array[String], OAuthError] {
+  let raw = match raw {
+    Some(raw) => raw
+    None => return Ok([])
+  }
+  let values : Array[String] = []
+  for item in raw.split(" ") {
+    if item.length() == 0 {
+      continue
+    }
+    let value = item.to_owned()
+    guard known_prompt(value) else {
+      return Err(oauth_error("invalid_request", "Unsupported prompt value"))
+    }
+    if !values.contains(value) {
+      values.push(value)
+    }
+  }
+  guard !values.is_empty() else {
+    return Err(oauth_error("invalid_request", "prompt must not be empty"))
+  }
+  guard !(values.length() > 1 && values.contains("none")) else {
+    return Err(oauth_error("invalid_request", "prompt=none cannot be combined"))
+  }
+  Ok(values)
+}
+
+///|
+fn known_prompt(value : String) -> Bool {
+  value == "none" ||
+  value == "login" ||
+  value == "consent" ||
+  value == "select_account"
 }

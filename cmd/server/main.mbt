@@ -188,6 +188,8 @@ async fn main {
           }
           match engine.begin_session(request, cookie_browser, session) {
             Err(e) => respond(conn, 400, @json.ToJson::to_json(e))
+            Ok(@oidc.Denied(response)) =>
+              send_authorization_response(conn, response)
             Ok(@oidc.CodeIssued(response)) => {
               // A code or front-channel token issued without a prompt must be
               // durable before the redirect, for the same reason as /login.
@@ -1193,6 +1195,8 @@ fn authorization_request_from_fields(
     code_challenge_method: required(fields, "code_challenge_method"),
     state: fields.get("state"),
     nonce: fields.get("nonce"),
+    prompt: fields.get("prompt"),
+    max_age: parse_max_age(fields.get("max_age")),
   }
 }
 
@@ -1505,5 +1509,20 @@ fn userinfo_error_response(error : String) -> (Int32, String, String) {
     (403, "Forbidden", "Bearer error=\"insufficient_scope\", scope=\"openid\"")
   } else {
     (401, "Unauthorized", "Bearer error=\"invalid_token\"")
+  }
+}
+
+///|
+/// `max_age` arrives as decimal text; a value that is not an integer is a
+/// request error rather than a silently ignored parameter.
+fn parse_max_age(raw : String?) -> Int64? raise BadInput {
+  match raw {
+    Some(text) => {
+      let value : Int64 = @string.from_str(text) catch {
+        _ => raise BadInput("max_age must be an integer")
+      }
+      Some(value)
+    }
+    None => None
   }
 }

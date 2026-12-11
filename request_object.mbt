@@ -156,6 +156,16 @@ pub fn authorization_request_from_request_object(
     Some(_) => return Err(request_object_error())
     None => None
   }
+  let prompt = match fields.get("prompt") {
+    Some(String(value)) => Some(value)
+    Some(_) => return Err(request_object_error())
+    None => None
+  }
+  let max_age = match fields.get("max_age") {
+    Some(Number(value, ..)) => Some(value.to_int64())
+    Some(_) => return Err(request_object_error())
+    None => None
+  }
   Ok({
     client_id: client.client_id,
     redirect_uri,
@@ -166,5 +176,7 @@ pub fn authorization_request_from_request_object(
     code_challenge_method,
     state,
     nonce,
+    prompt,
+    max_age,
   })
 }

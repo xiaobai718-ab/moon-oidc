@@ -242,6 +242,8 @@ fn synthetic_authorization(
     code_challenge: "",
     state: None,
     nonce: None,
+    prompt: [],
+    max_age: None,
   }
 }
 

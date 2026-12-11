@@ -135,6 +135,8 @@ test "request_uri parameters cannot be tampered with at authorize" {
     code_challenge_method: "S256",
     state: Some("state"),
     nonce: Some("nonce"),
+    prompt: None,
+    max_age: None,
   }
   let pushed = engine.push_authorization(original, "demo-web").unwrap()
   guard pushed is { "request_uri": String(request_uri), .. } else {

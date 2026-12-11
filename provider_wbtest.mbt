@@ -31,6 +31,8 @@ fn valid_request() -> AuthorizationRequest {
     code_challenge_method: "S256",
     state: Some("caller-state"),
     nonce: Some("caller-nonce"),
+    prompt: None,
+    max_age: None,
   }
 }
 
