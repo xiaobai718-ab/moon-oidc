@@ -198,6 +198,18 @@ fn parse_clients(
           Ok(value) => value
           Err(error) => return Err(error)
         }
+        // OIDC Core 5.2: the client may ask for an encrypted ID Token, which
+        // needs its public key in `client_jwks`.
+        let id_token_encrypted_response_alg = match
+          optional_string(entry, "id_token_encrypted_response_alg") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        let id_token_encrypted_response_enc = match
+          optional_string(entry, "id_token_encrypted_response_enc") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
         clients.push({
           client_id,
           redirect_uris,
@@ -209,6 +221,8 @@ fn parse_clients(
           tls_client_subject,
           backchannel_logout_uri,
           post_logout_redirect_uris,
+          id_token_encrypted_response_alg,
+          id_token_encrypted_response_enc,
         })
       }
     Some(_) => return Err(InvalidConfig("clients must be an array"))

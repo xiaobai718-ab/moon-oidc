@@ -8,4 +8,5 @@ import {
   "moonbitstack/mooncrypt/rsa",
   "moonbitstack/moonseed",
   "moonbitlang/core/string",
+  "moonbitstack/mooncred/jwe",
 }

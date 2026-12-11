@@ -116,6 +116,8 @@ test "request_uri parameters cannot be tampered with at authorize" {
     tls_client_subject: None,
     backchannel_logout_uri: None,
     post_logout_redirect_uris: [],
+    id_token_encrypted_response_alg: None,
+    id_token_encrypted_response_enc: None,
   }
   let provider = @oidc.Provider::new("https://id.example.com", [client]).unwrap()
   let engine = @oidc.AuthorizationServer::new(

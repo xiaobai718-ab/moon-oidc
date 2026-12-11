@@ -419,7 +419,12 @@ fn AuthorizationServer::issue_device_tokens(
       "exp": Json::number((now + 600).to_double()),
       "auth_time": Json::number(auth_time.to_double()),
     }
-    fields["id_token"] = Json::string((self.sign)(Json::object(claims)))
+    let id_token = match
+      self.seal_id_token(client_id, (self.sign)(Json::object(claims))) {
+      Ok(token) => token
+      Err(error) => return Err(error)
+    }
+    fields["id_token"] = Json::string(id_token)
   }
   Ok(Json::object(fields))
 }

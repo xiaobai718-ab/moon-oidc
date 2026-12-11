@@ -209,6 +209,8 @@ pub(all) struct Client {
   tls_client_subject : String?
   backchannel_logout_uri : String?
   post_logout_redirect_uris : Array[String]
+  id_token_encrypted_response_alg : String?
+  id_token_encrypted_response_enc : String?
 }
 
 pub(all) struct ClientRegistration {

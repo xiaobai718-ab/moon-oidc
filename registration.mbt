@@ -127,6 +127,12 @@ fn client_restore(json : Json) -> Client? {
       json, "backchannel_logout_uri",
     ),
     post_logout_redirect_uris,
+    id_token_encrypted_response_alg: optional_string_field(
+      json, "id_token_encrypted_response_alg",
+    ),
+    id_token_encrypted_response_enc: optional_string_field(
+      json, "id_token_encrypted_response_enc",
+    ),
   })
 }
 
@@ -478,6 +484,9 @@ pub fn parse_client_registration(
     tls_client_subject,
     backchannel_logout_uri,
     post_logout_redirect_uris: post_logout_redirect_uris.copy(),
+    // Encrypted ID Tokens are configured, not requested at registration time.
+    id_token_encrypted_response_alg: None,
+    id_token_encrypted_response_enc: None,
   }
   guard valid_dynamic_client(client, true) else {
     return Err("client metadata does not match the authentication method")

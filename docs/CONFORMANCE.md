@@ -11,7 +11,7 @@
 | grant | authorization_code、refresh_token、client_credentials、device_code | 无 CIBA、无 pre-authorized_code、无 token exchange |
 | 客户端认证 | none、client_secret_basic、client_secret_post、client_secret_jwt、private_key_jwt、tls_client_auth | 见 `client_auth_wbtest.mbt` |
 | 令牌 | ID Token = RS256 JWT；Access Token = RS256 JWT；Refresh Token = 不透明且每次轮换 | DPoP（ES256）可绑定 |
-| 扩展 | PAR（RFC 9126）、JAR（RFC 9101）、JARM、动态注册（RFC 7591/7592）、device（RFC 8628）、撤销/内省、RP 发起退出、back-channel logout、DPoP（RFC 9449）、mTLS 绑定、资源指示符（RFC 8707） | JWE ID Token 未实现 |
+| 扩展 | PAR（RFC 9126）、JAR（RFC 9101）、JARM、动态注册（RFC 7591/7592）、device（RFC 8628）、撤销/内省、RP 发起退出、back-channel logout、DPoP（RFC 9449）、mTLS 绑定、资源指示符（RFC 8707）、加密 ID Token | 无（JWE 已接入） |
 
 **不做（本期边界）**：implicit 单独响应类型、CIBA、VCI/credential 端点、JWE ID Token、resource indicators。`prompt` 支持 `none`/`login`/`consent`，并把 `select_account` 按重新认证处理（没有账号选择页）；`max_age` 支持强制重认证；开启 `certificate_bound_access_tokens` 时 access/refresh token 会绑定到代理转发的客户端证书；JARM 的四种签名响应模式均已实现。逐条原因见 §4。
 
@@ -197,6 +197,17 @@
 | — | `aud` 为资源的令牌不能用于 `/userinfo`（它是资源令牌，不是身份令牌） | `an authorized resource becomes the access token audience` | ✅ |
 | — | device 流暂不接受 `resource`；同一令牌只支持单一 audience | 未实现（需扩展 device grant 与数组 audience） | ◐ |
 
+### 2.14 加密 ID Token（OIDC Core 5.2 / RFC 7516）
+
+| 条款 | 要求 | 证据 | 状态 |
+| --- | --- | --- | --- |
+| 5.2 | 客户端注册 `id_token_encrypted_response_alg` 后 ID Token 以 JWE 返回（签名 JWT 作为明文） | `the token endpoint returns an encrypted ID Token when asked`（`s16_wbtest.mbt`） | ✅ |
+| 5.2 | hybrid 的前通道 ID Token 同样封装（含 `c_hash`） | `a hybrid response encrypts the front-channel ID Token too` | ✅ |
+| RFC 7518 | 密钥管理 `RSA-OAEP`/`RSA-OAEP-256`，内容加密 `A256GCM`；`RSA1_5` 拒绝 | `encrypted ID Tokens need a key and a supported algorithm` | ✅ |
+| — | 未注册该元数据的客户端仍得到普通签名 JWT | `a client without the metadata keeps a plain signed ID Token` | ✅ |
+| — | Discovery 发布可用算法 | 同上（`id_token_encryption_*_values_supported`） | ✅ |
+| — | 动态注册的客户端暂不支持请求加密 ID Token（只能通过配置文件） | 未实现（需扩展注册元数据与客户端密钥） | ◐ |
+
 ## 3. 关键负向用例清单
 
 按“攻击面 → 期望结论 → 证据”排列。每一条都在 `moon test --target native --deny-warn` 内执行，不依赖外部进程。
@@ -252,6 +263,7 @@
 | 证书绑定的令牌缺证书 / 换证书 | `invalid_token` | `a certificate-bound token needs the same certificate` |
 | 证书绑定的 refresh 令牌缺证书 | `invalid_grant`，且不消耗令牌 | `a certificate-bound refresh token needs the same certificate` |
 | 开启证书绑定但未信任代理 | 配置阶段拒绝 | `certificate binding without a trusted proxy is refused` |
+| 注册 `RSA1_5`、不支持的 `enc`、无密钥的加密 ID Token | `InvalidClient`（配置阶段） | `encrypted ID Tokens need a key and a supported algorithm` |
 | DPoP proof 缺当前 nonce / 带旧 nonce（启用 `require_dpop_nonce` 时） | `use_dpop_nonce` + `DPoP-Nonce` 头 | `DPoP nonces are required only when the deployment asks` |
 | 请求 `query.jwt` 但响应类型是 hybrid | `invalid_request`，且仍以 `fragment.jwt` 封装 | `query.jwt is refused for a hybrid response type` |
 | 拒绝同意（JARM 请求） | `access_denied` 封在签名响应里，带 `state` | `a denied consent is sealed too` |
@@ -266,7 +278,7 @@
 
 | 未覆盖项 | 原因 | 后续 |
 | --- | --- | --- |
-| JWE ID Token（`id_token_encrypted_response_alg`） | MoonBit 侧没有 JWE 封装（mooncrypt 提供 AES-GCM，但缺 `enc` 算法族与 JWK 密钥管理的组合实现） | 需要先补 JWE 算法包并记录来源与许可证 |
+| JWE ID Token（`id_token_encrypted_response_alg`） | 已实现（S16，见 §2.14）；仅 `A256GCM` 与 `RSA-OAEP(-256)`，动态注册暂不支持 | 可扩展 CBC-HS 系列与注册元数据 |
 | DPoP proof 的 `RS256`/`PS256` 签名 | 只实现 ES256（mooncrypt 的 ECDSA 可用，RSA 验签已存在，但 proof 用 RSA 尚未接入） | 需要的话可以按 `dpop_signing_alg_values_supported` 扩展 |
 | JARM（`response_mode=jwt`） | 未要求客户端预注册 `authorization_signed_response_alg`，请求即声明支持 | 与上游的已知差异 |
 | UserInfo `claims` 请求参数 | 只按令牌/`scope` 返回 claims，不支持逐项 `essential`/`voluntary` 请求 | 需要 claims 请求模型 |
@@ -280,7 +292,7 @@
 ```sh
 moon fmt --check
 moon check --target native --deny-warn
-moon test --target native --deny-warn   # 155 项，含本文引用的全部断言
+moon test --target native --deny-warn   # 159 项，含本文引用的全部断言
 moon build --target native --deny-warn
 ```
 

@@ -56,6 +56,7 @@ python scripts/client_demo.py --report docs/mvp-example.json
 - 顶层 `"certificate_bound_access_tokens": true`（需同时开启 `trust_proxy_client_cert`）让签发的 access/refresh token 绑定到客户端证书：代理转发 base64 DER 的 `X-Client-Cert`，服务自己算 SHA-256，写入 `cnf["x5t#S256"]`；绑定的令牌后续调用 `/userinfo` 或刷新时必须给出相同证书，`/introspect` 会返回 `cnf`。
 - 顶层 `"require_dpop_nonce": true` 要求带 DPoP proof 的请求使用服务当前发布的 nonce：缺失或过期时返回 `use_dpop_nonce` 并在 `DPoP-Nonce` 头里给出新值，客户端重试即可。
 - 顶层 `"resources": ["https://api.example.com"]` 列出愿意为之签发令牌的资源（RFC 8707）：授权请求或 token 请求带 `resource` 时，access token 的 `aud` 是该资源，未登记的资源返回 `invalid_target`；这类令牌不能用于 `/userinfo`。
+- 客户端可用 `"id_token_encrypted_response_alg": "RSA-OAEP-256"`（与 `"id_token_encrypted_response_enc": "A256GCM"`、公钥放在 `client_jwks`）要求加密 ID Token：签发的 ID Token 以 JWE 返回，所有随机量由服务熵源生成；`RSA1_5` 与其它 `enc` 在配置阶段拒绝。
 - JWT 客户端断言的 `aud` 接受当前端点 URL、issuer 或 `/token`；断言必须带非空 `jti`，验证成功后同一条断言不能再次使用。客户端认证失败返回 401，和授权码绑定错误（400）区分；只有请求带 `Authorization` 头时才附带 `Basic` challenge。
 - `/authorize` 支持 `code`、`code id_token`、`code token`、`code id_token token`。纯 `code` 默认 `query`，hybrid 默认 `fragment`，也可以显式使用 `form_post`；hybrid 不允许 `query`。hybrid 的 ID Token 带 `c_hash`（有 code 时）和 `at_hash`（有 access token 时）。
 - `/token` 还支持 `client_credentials`（仅 confidential，`sub=client_id`，不签发 ID Token/refresh token）和 RFC 8628 `device_code`。设备流先 POST `/device_authorization`，用户在 `/device` 输入代码并批准/拒绝；轮询返回 `authorization_pending`、`slow_down`、`access_denied` 或 `expired_token`。设备授权是 10 分钟短期状态，不写入状态快照。
@@ -171,17 +172,17 @@ GitHub Actions 在 main 推送、PR 和手动触发时，使用固定的 MoonBit
 
 登录交互有效 300 秒，授权码 60 秒，Access Token 600 秒（RS256 JWT，含 `aud`/`scope`/`client_id`/`jti`，会话流带 `sid`），Refresh Token 30 天且每次刷新轮换，浏览器会话 8 小时；PAR 的 `request_uri` 90 秒一次性，device code 10 分钟。同一浏览器登录一次后，后续授权请求复用会话：已记住同意的客户端直接发码，未记住的只显示同意页（不再要密码）。退出只结束浏览器会话，不会让已签发的 JWT 立即失效。交互/code/access/refresh 均使用 OS 256-bit 随机数，熵源失败即停止；授权码重放会撤销关联 Access Token，Refresh Token 重放会撤销整个 token family。DPoP（ES256）绑定写入 `cnf.jkt`，绑定的 access/refresh 令牌必须带匹配 proof，proof 重放被拒绝。登录最多 5 次密码尝试；请求读取有大小与超时限制，重复参数被拒绝，状态设有数量上限及过期清理。服务不记录密码或凭据。
 
-单元测试（155 项）覆盖 RFC 7636 附录 B 哈希向量、RFC 7914 的 PBKDF2-HMAC-SHA256 向量、配置解析与冲突、账号认证与 scope 资料映射、交互/code/access 过期、一次性消费、重试限制、scope 和 NumericDate 数字编码、ID Token claims 集与 `c_hash`/`at_hash`、hybrid 与响应模式、六种客户端认证、PAR/JAR、动态注册、device 四态、会话与 back-channel logout、DPoP、快照/恢复与换 Store 实现，以及已消费码不复活、已用码墓标、密钥记录重生成与轮换窗口；规范条款与测试的对应关系见 `docs/CONFORMANCE.md`。独立 HTTP 客户端另验证 state/nonce、公钥验签、issuer/audience/exp、UserInfo、错误密码、跨浏览器/Origin、错误 verifier、客户端/回调绑定、拒绝授权、篡改 JWT、重复参数、重放，以及多账号 sub/资料、第二客户端 scope 隔离、跨客户端换码、confidential client 认证与 401 语义。scripts/smoke.py 为同一客户端验证的兼容入口。
+单元测试（159 项）覆盖 RFC 7636 附录 B 哈希向量、RFC 7914 的 PBKDF2-HMAC-SHA256 向量、配置解析与冲突、账号认证与 scope 资料映射、交互/code/access 过期、一次性消费、重试限制、scope 和 NumericDate 数字编码、ID Token claims 集与 `c_hash`/`at_hash`、hybrid 与响应模式、六种客户端认证、PAR/JAR、动态注册、device 四态、会话与 back-channel logout、DPoP、快照/恢复与换 Store 实现，以及已消费码不复活、已用码墓标、密钥记录重生成与轮换窗口；规范条款与测试的对应关系见 `docs/CONFORMANCE.md`。独立 HTTP 客户端另验证 state/nonce、公钥验签、issuer/audience/exp、UserInfo、错误密码、跨浏览器/Origin、错误 verifier、客户端/回调绑定、拒绝授权、篡改 JWT、重复参数、重放，以及多账号 sub/资料、第二客户端 scope 隔离、跨客户端换码、confidential client 认证与 401 语义。scripts/smoke.py 为同一客户端验证的兼容入口。
 
 ## 当前边界与后续工作
 
-这是可运行的本地授权服务器，已支持多客户端（public 与 confidential）、多账号、配置化资料、四种授权类型、六种客户端认证、hybrid 与三种响应模式、PAR/JAR、动态注册、DPoP、Refresh Token 轮换与重放撤销、撤销/内省端点、浏览器会话 SSO、前后通道退出、文件持久化和可重启的密钥连续性，但仍不是生产产品：JWE ID Token 尚未实现；没有多实例一致性；未运行 OIDF conformance suite，也未通过一致性认证或安全审计。未覆盖项逐条列在 `docs/CONFORMANCE.md`。目前只提供 loopback HTTP 演示，不用于公网部署。
+这是可运行的本地授权服务器，已支持多客户端（public 与 confidential）、多账号、配置化资料、四种授权类型、六种客户端认证、hybrid 与三种响应模式、PAR/JAR、动态注册、DPoP、Refresh Token 轮换与重放撤销、撤销/内省端点、浏览器会话 SSO、前后通道退出、文件持久化和可重启的密钥连续性，但仍不是生产产品：没有多实例一致性；未运行 OIDF conformance suite，也未通过一致性认证或安全审计。未覆盖项逐条列在 `docs/CONFORMANCE.md`。目前只提供 loopback HTTP 演示，不用于公网部署。
 
 ## 验收矩阵（各自的实际证据）
 
 | 范围 | 证据 | 位置 |
 | --- | --- | --- |
-| 密码与配置解析 | RFC 7914 PBKDF2 向量、配置冲突用例（155 项单元测试） | `moon test --target native --deny-warn` |
+| 密码与配置解析 | RFC 7914 PBKDF2 向量、配置冲突用例（159 项单元测试） | `moon test --target native --deny-warn` |
 | 授权码 / PKCE / RS256 / UserInfo | 独立客户端 16 项 HTTP 检查 + 独立公钥验签 | `scripts/client_demo.py` |
 | 多账号 / 多客户端 / confidential 认证 | 8 项 HTTP 检查 | 同上（`scenario_m2`） |
 | Refresh 轮换 / 重放撤销 / 撤销 | 6 项 HTTP 检查 | 同上（`scenario_m4`） |
@@ -196,6 +197,6 @@ GitHub Actions 在 main 推送、PR 和手动触发时，使用固定的 MoonBit
 
 config.mbt / config_file.mbt / account.mbt / password.mbt 为配置、配置解析、账号适配器和密码记录；authorization.mbt 为请求校验；flow.mbt 为可复用状态机，注入账号适配器、clock、entropy 和 signer；cmd/server 为 HTTP 宿主与 RS256 signer；cmd/admin 为密码记录/配置校验工具；scripts/client_demo.py 为独立客户端。
 
-项目采用 [MIT](LICENSE)。参考 node-oidc-provider（MIT）和协议规范实现服务端子集，不承诺上游全部扩展或 JavaScript API 兼容。后续逐文件移植时保留来源与版权。SHA-256/RSA 使用 moonbitstack/mooncrypt 0.5.2，熵源接口使用 moonbitstack/moonseed 0.2.1（均 Apache-2.0）；OS 熵源由 MoonBit core/env 提供。
+项目采用 [MIT](LICENSE)。参考 node-oidc-provider（MIT）和协议规范实现服务端子集，不承诺上游全部扩展或 JavaScript API 兼容。后续逐文件移植时保留来源与版权。SHA-256/RSA 使用 moonbitstack/mooncrypt（解析到 0.5.3），熵源接口使用 moonbitstack/moonseed 0.2.2，JWE 使用 moonbitstack/mooncred 0.9.0（三者均 Apache-2.0）；OS 熵源由 MoonBit core/env 提供。
 
 规范：[RFC 6749](https://www.rfc-editor.org/rfc/rfc6749)、[RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)、[OIDC Core](https://openid.net/specs/openid-connect-core-1_0.html)、[Discovery](https://openid.net/specs/openid-connect-discovery-1_0.html)、[RFC 7519](https://www.rfc-editor.org/rfc/rfc7519)。

@@ -16,6 +16,8 @@ fn confidential_client() -> Client {
     tls_client_subject: None,
     backchannel_logout_uri: None,
     post_logout_redirect_uris: [],
+    id_token_encrypted_response_alg: None,
+    id_token_encrypted_response_enc: None,
   }
 }
 
@@ -229,6 +231,8 @@ fn client_secret_jwt_client() -> Client {
     tls_client_subject: None,
     backchannel_logout_uri: None,
     post_logout_redirect_uris: [],
+    id_token_encrypted_response_alg: None,
+    id_token_encrypted_response_enc: None,
   }
 }
 
@@ -245,6 +249,8 @@ fn private_key_jwt_client(jwk : Jwk) -> Client {
     tls_client_subject: None,
     backchannel_logout_uri: None,
     post_logout_redirect_uris: [],
+    id_token_encrypted_response_alg: None,
+    id_token_encrypted_response_enc: None,
   }
 }
 
@@ -261,6 +267,8 @@ fn tls_client_auth_client() -> Client {
     tls_client_subject: Some("CN=mtls-app"),
     backchannel_logout_uri: None,
     post_logout_redirect_uris: [],
+    id_token_encrypted_response_alg: None,
+    id_token_encrypted_response_enc: None,
   }
 }
 

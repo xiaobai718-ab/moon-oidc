@@ -17,4 +17,5 @@ preferred_target = "native"
 import {
   "moonbitstack/mooncrypt@0.5.2",
   "moonbitstack/moonseed@0.2.1",
+  "moonbitstack/mooncred@0.9.0",
 }

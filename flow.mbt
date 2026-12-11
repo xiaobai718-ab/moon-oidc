@@ -279,29 +279,29 @@ fn AuthorizationServer::decide(
     guard self.consent_allows(session.subject, request) else {
       return Ok(Denied(self.authorization_error(request, "consent_required")))
     }
-    return Ok(
-      CodeIssued(
+    return match
+      self.authorization_response(
+        request,
+        session.subject,
+        session.auth_time,
+        Some(session.sid),
+      ) {
+      Ok(response) => Ok(CodeIssued(response))
+      Err(error) => Err(error)
+    }
+  }
+  match signed_in {
+    Some(session) if completes =>
+      match
         self.authorization_response(
           request,
           session.subject,
           session.auth_time,
           Some(session.sid),
-        ),
-      ),
-    )
-  }
-  match signed_in {
-    Some(session) if completes =>
-      Ok(
-        CodeIssued(
-          self.authorization_response(
-            request,
-            session.subject,
-            session.auth_time,
-            Some(session.sid),
-          ),
-        ),
-      )
+        ) {
+        Ok(response) => Ok(CodeIssued(response))
+        Err(error) => Err(error)
+      }
     Some(session) if !forced_login => {
       guard self.pending.length() < 1024 else {
         return Err(
@@ -454,7 +454,7 @@ fn AuthorizationServer::authorization_response(
   subject : String,
   auth_time : Int64,
   sid : String?,
-) -> AuthorizationResponse {
+) -> Result[AuthorizationResponse, OAuthError] {
   let code = self.insert_code(request, subject, auth_time, sid)
   let parameters : Array[(String, String)] = [("code", code)]
   if request.state is Some(state) {
@@ -469,21 +469,27 @@ fn AuthorizationServer::authorization_response(
     parameters.push(("expires_in", "600"))
   }
   if request.has_response_type("id_token") {
-    let id_token = self.id_token_for(
-      request,
-      subject,
-      auth_time,
-      Some(code),
-      access_token,
-      sid,
-    )
+    let id_token = match
+      self.id_token_for(
+        request,
+        subject,
+        auth_time,
+        Some(code),
+        access_token,
+        sid,
+      ) {
+      Ok(id_token) => id_token
+      Err(error) => return Err(error)
+    }
     parameters.push(("id_token", id_token))
   }
-  self.seal_response(
-    request.redirect_uri,
-    request.client_id,
-    request.response_mode,
-    parameters,
+  Ok(
+    self.seal_response(
+      request.redirect_uri,
+      request.client_id,
+      request.response_mode,
+      parameters,
+    ),
   )
 }
 
@@ -549,7 +555,7 @@ fn AuthorizationServer::id_token_for(
   code : String?,
   access_token : String?,
   sid : String?,
-) -> String {
+) -> Result[String, OAuthError] {
   let now = (self.clock)()
   let claims : Map[String, Json] = {
     "iss": Json::string(self.provider.issuer),
@@ -571,7 +577,61 @@ fn AuthorizationServer::id_token_for(
   if access_token is Some(token) {
     claims["at_hash"] = Json::string(hash_half(token))
   }
-  (self.sign)(Json::object(claims))
+  self.seal_id_token(request.client_id, (self.sign)(Json::object(claims)))
+}
+
+///|
+/// Encrypt an ID Token when the client registered an encryption algorithm
+/// (OIDC Core 5.2). The signed JWT becomes the plaintext of a JWE, so the client
+/// decrypts first and then verifies the signature.
+fn AuthorizationServer::seal_id_token(
+  self : AuthorizationServer,
+  client_id : String,
+  token : String,
+) -> Result[String, OAuthError] {
+  let client = match self.provider.client(client_id) {
+    Some(client) => client
+    None => return Ok(token)
+  }
+  let alg = match client.id_token_encrypted_response_alg {
+    Some(alg) => alg
+    None => return Ok(token)
+  }
+  let jwk = match client.jwks {
+    [jwk, ..] => jwk
+    [] =>
+      return Err(
+        oauth_error("server_error", "No registered key to encrypt the ID Token"),
+      )
+  }
+  let modulus = decode_b64url(jwk.n) catch {
+    _ =>
+      return Err(oauth_error("server_error", "Invalid ID Token encryption key"))
+  }
+  let exponent = decode_b64url(jwk.e) catch {
+    _ =>
+      return Err(oauth_error("server_error", "Invalid ID Token encryption key"))
+  }
+  let key = @rsa.PublicKey::new(modulus, exponent) catch {
+    _ =>
+      return Err(oauth_error("server_error", "Invalid ID Token encryption key"))
+  }
+  // Every random value comes from the engine's entropy source.
+  let cek = @sha2.hash(@utf8.encode((self.random)()), kind=Sha256)
+  let iv = @sha2.hash(@utf8.encode((self.random)()), kind=Sha256)[:12].to_owned()
+  let seed = @sha2.hash(@utf8.encode((self.random)()), kind=Sha256)
+  let sealed_token = seal_jwe(
+    @utf8.encode(token),
+    key,
+    jwk.kid,
+    alg,
+    iv,
+    cek,
+    seed,
+  ) catch {
+    _ => return Err(oauth_error("server_error", "Cannot encrypt the ID Token"))
+  }
+  Ok(sealed_token)
 }
 
 ///|
@@ -658,12 +718,11 @@ pub fn AuthorizationServer::login(
   guard consent else {
     return Ok(self.authorization_error(request, "access_denied"))
   }
-  let response = self.authorization_response(
-    request,
-    subject,
-    (self.clock)(),
-    session_id,
-  )
+  let response = match
+    self.authorization_response(request, subject, (self.clock)(), session_id) {
+    Ok(response) => response
+    Err(error) => return Err(error)
+  }
   self.remember_consent(subject, request)
   Ok(response)
 }
@@ -795,12 +854,16 @@ pub fn AuthorizationServer::approve(
   guard session is Some(session) else {
     return Err(oauth_error("login_required", "The browser session has ended"))
   }
-  let response = self.authorization_response(
-    request,
-    session.subject,
-    session.auth_time,
-    Some(session.sid),
-  )
+  let response = match
+    self.authorization_response(
+      request,
+      session.subject,
+      session.auth_time,
+      Some(session.sid),
+    ) {
+    Ok(response) => response
+    Err(error) => return Err(error)
+  }
   self.remember_consent(session.subject, request)
   Ok(response)
 }
@@ -1361,7 +1424,11 @@ pub fn AuthorizationServer::redeem(
     dpop_jkt,
     cert~,
   )
-  let id_token = (self.sign)(Json::object(claims))
+  let id_token = match
+    self.seal_id_token(client_id, (self.sign)(Json::object(claims))) {
+    Ok(token) => token
+    Err(error) => return Err(error)
+  }
   (self.store.put)(store_key("used", ticket.code), Json::string(access_token))
   // Offline access: a rotating refresh token that starts a new family.
   let family = (self.random)()
@@ -1603,7 +1670,11 @@ pub fn AuthorizationServer::refresh(
     jkt,
     cert~,
   )
-  let id_token = (self.sign)(Json::object(claims))
+  let id_token = match
+    self.seal_id_token(client_id, (self.sign)(Json::object(claims))) {
+    Ok(token) => token
+    Err(error) => return Err(error)
+  }
   (self.store.put)(
     store_key("family", access_token),
     Json::string(grant.family),

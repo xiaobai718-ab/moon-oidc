@@ -163,9 +163,18 @@
 - 资源令牌不是身份令牌：`/userinfo` 直接拒绝；`/introspect` 返回 `aud`；绑定随 snapshot 持久化；
 - 已完成（2026-12-09）：6 条新断言（`s15_wbtest.mbt` 与配置解析），合计 155 项测试。已知限制：device 流暂不接受 `resource`，单一 audience（不支持数组 `aud`）。
 
+### S16 加密 ID Token（JWE）
+
+- 依赖评估结论更新：MoonBit 生态已有 `moonbitstack/mooncred`（0.9.0，Apache-2.0）提供 RFC 7516/7518 的 JWE，包括紧凑序列化、`RSA-OAEP`/`RSA-OAEP-256` 与 `A256GCM`，因此无需自写 JWE 算法；
+- 客户端新增 `id_token_encrypted_response_alg` / `id_token_encrypted_response_enc`（配置文件），开启后签发的 ID Token（token 端点、device、hybrid 前通道）都作为 JWE 返回；
+- 内容密钥、AES-GCM nonce 与 OAEP seed 全部来自引擎的熵源（对 `random` 输出做 SHA-256），JWE 库不自行取随机数；
+- 配置阶段校验：仅 `RSA-OAEP`/`RSA-OAEP-256` 与 `A256GCM`，必须有注册公钥，`RSA1_5` 拒绝（policy）；Discovery 发布 `id_token_encryption_*_values_supported`；
+- 顺带放宽：`client.jwks` 是密钥材料（加密、request object）而非凭据，除 `private_key_jwt` 外的认证方式也可携带，但所有公钥都会被校验；
+- 已完成（2026-12-09）：4 条新断言（`s16_wbtest.mbt`，用私钥解开 JWE 后校验 claims），合计 159 项测试。已知限制：动态注册暂不能声明加密 ID Token。
+
 ## 5. 风险与约束
 
-- **算法依赖**：JWE、ECDSA、JWK 解析在 MoonBit 生态尚不完整，S7 可能被迫先实现算法，属于最大不确定项。
+- **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。
 - **规模**：上游 `lib/` 21k 行 + 50k 行测试；对齐到“机制一致”预计需要数倍于当前 3.4k 行生产代码，且测试量必须同步增长。
 - **不做的事**：不为了行数填充；不复制上游 JS 代码结构；不声称未通过的认证。
 

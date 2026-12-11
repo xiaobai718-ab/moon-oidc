@@ -26,6 +26,8 @@ pub(all) struct Client {
   tls_client_subject : String?
   backchannel_logout_uri : String?
   post_logout_redirect_uris : Array[String]
+  id_token_encrypted_response_alg : String?
+  id_token_encrypted_response_enc : String?
 }
 
 ///|
@@ -110,6 +112,16 @@ pub fn Provider::new(
     guard valid_client_auth(client) else {
       return Err(InvalidClient(client.client_id))
     }
+    // Registered public keys are key material (encryption, request objects),
+    // not a credential, so they are checked here for every method.
+    guard client.jwks.all(valid_jwk) else {
+      return Err(InvalidClient(client.client_id))
+    }
+    // OIDC Core 5.2: an encrypted ID Token needs a key to encrypt to and an
+    // algorithm this build implements.
+    guard valid_id_token_encryption(client) else {
+      return Err(InvalidClient(client.client_id))
+    }
     // A certificate method without an explicitly trusted proxy header can never
     // authenticate, so refuse it at configuration time instead of at runtime.
     guard client.auth_method != client_auth_tls || trust_proxy_client_cert else {
@@ -133,6 +145,8 @@ pub fn Provider::new(
       tls_client_subject: client.tls_client_subject,
       backchannel_logout_uri: client.backchannel_logout_uri,
       post_logout_redirect_uris: client.post_logout_redirect_uris.copy(),
+      id_token_encrypted_response_alg: client.id_token_encrypted_response_alg,
+      id_token_encrypted_response_enc: client.id_token_encrypted_response_enc,
     }
   }
   Ok({
@@ -212,6 +226,8 @@ pub fn Provider::metadata(self : Provider) -> Json {
     "device_authorization_endpoint": self.issuer + "/device_authorization",
     "subject_types_supported": ["public"],
     "id_token_signing_alg_values_supported": ["RS256"],
+    "id_token_encryption_alg_values_supported": ["RSA-OAEP", "RSA-OAEP-256"],
+    "id_token_encryption_enc_values_supported": ["A256GCM"],
     "dpop_signing_alg_values_supported": ["ES256"],
     "token_endpoint_auth_methods_supported": methods,
     "code_challenge_methods_supported": ["S256"],
@@ -320,17 +336,14 @@ fn valid_client_auth(client : Client) -> Bool {
     "none" =>
       client.secret_hash is None &&
       client.jwt_secret is None &&
-      client.jwks.is_empty() &&
       client.tls_client_subject is None
     "client_secret_basic" | "client_secret_post" =>
       has_password_hash &&
       client.jwt_secret is None &&
-      client.jwks.is_empty() &&
       client.tls_client_subject is None
     "client_secret_jwt" =>
       client.secret_hash is None &&
       has_jwt_secret &&
-      client.jwks.is_empty() &&
       client.tls_client_subject is None
     "private_key_jwt" =>
       client.secret_hash is None &&
@@ -339,10 +352,7 @@ fn valid_client_auth(client : Client) -> Bool {
       client.jwks.all(valid_jwk) &&
       client.tls_client_subject is None
     "tls_client_auth" =>
-      client.secret_hash is None &&
-      client.jwt_secret is None &&
-      client.jwks.is_empty() &&
-      has_tls_subject
+      client.secret_hash is None && client.jwt_secret is None && has_tls_subject
     _ => false
   }
 }
@@ -575,5 +585,24 @@ fn valid_resource_uri(value : String) -> Bool {
     value.length() > 4
   } else {
     value.has_prefix("https://") && value.length() > 8
+  }
+}
+
+///|
+/// OIDC Core 5.2: an encrypted ID Token needs an algorithm this build can seal
+/// with and a registered asymmetric key to seal it to. `RSA1_5` is refused on
+/// purpose: its padding oracle is the reason `RSA-OAEP` exists.
+fn valid_id_token_encryption(client : Client) -> Bool {
+  match client.id_token_encrypted_response_alg {
+    None => client.id_token_encrypted_response_enc is None
+    Some(alg) => {
+      let enc_ok = match client.id_token_encrypted_response_enc {
+        None => true
+        Some(enc) => enc == "A256GCM"
+      }
+      (alg == "RSA-OAEP" || alg == "RSA-OAEP-256") &&
+      enc_ok &&
+      !client.jwks.is_empty()
+    }
   }
 }
