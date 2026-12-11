@@ -12,6 +12,7 @@ fn vci_engine(now : Ref[Int64]) -> AuthorizationServer {
       vct: "https://id.example.com/credential/identity",
       scope: "openid",
       claims: ["profile"],
+      selective: [],
     },
   ]).unwrap()
   AuthorizationServer::new(
@@ -272,4 +273,112 @@ test "an unknown credential configuration is refused" {
     engine.issue_credential(access, credential_request("", "identity"))
     is Err({ error: "invalid_proof", .. }),
   )
+}
+
+///|
+/// An engine whose credential puts `name` behind selective disclosure.
+fn selective_engine(now : Ref[Int64]) -> AuthorizationServer {
+  let count = Ref(0)
+  let provider = Provider::new("https://id.example.com", [demo_client()], credentials=[
+    {
+      id: "identity",
+      vct: "https://id.example.com/credential/identity",
+      scope: "openid",
+      claims: ["profile"],
+      selective: ["name"],
+    },
+  ]).unwrap()
+  AuthorizationServer::new(
+    provider,
+    accounts=test_accounts(),
+    clock=() => now.val,
+    random=() => {
+      count.val += 1
+      "s26sd-id-" + count.val.to_string()
+    },
+    sign=claims => claims.stringify(),
+  )
+}
+
+///|
+test "a selective claim leaves the credential as a digest" {
+  let engine = selective_engine(Ref(1000L))
+  let record = generate_key("sd-key", 1000L)
+  let (_, access, nonce) = vci_start(engine)
+  let body : Json = {
+    "credential_configuration_id": "identity",
+    "proof": {
+      "proof_type": "jwt",
+      "jwt": vci_proof(record, nonce, "https://id.example.com"),
+    },
+  }
+  let response = engine.issue_credential(access, body).unwrap()
+  guard response
+    is { "format": String(format), "credential": String(credential), .. } else {
+    fail("expected a credential document")
+  }
+  assert_eq(format, credential_format_sd_jwt)
+  // `<issuer-jwt>~<disclosure>~`: the disclosure travels beside the credential.
+  let parts = credential.split("~").collect()
+  assert_eq(parts.length(), 3)
+  let payload = @json.parse(parts[0].to_owned())
+  assert_true(payload is { "_sd_alg": String("sha-256"), .. })
+  // The claim itself is gone from the credential and only its digest remains.
+  let subject = match payload {
+    { "vc": { "credentialSubject": Object(subject), .. }, .. } => subject
+    _ => fail("expected a credential subject")
+  }
+  assert_false(subject.contains("name"))
+  assert_true(subject.contains("id"))
+  let digests = match payload {
+    { "_sd": Array(items), .. } => items
+    _ => fail("expected a digest list")
+  }
+  assert_eq(digests.length(), 1)
+  // The digest is over the encoded disclosure string, so anyone holding the
+  // disclosure can check it against the credential.
+  let recomputed = @base64.encode(
+    @sha2.hash(@utf8.encode(parts[1]), kind=Sha256),
+    padding=false,
+    url_safe=true,
+  )
+  let carried = match digests[0] {
+    String(value) => value
+    _ => fail("expected a digest string")
+  }
+  assert_eq(carried, recomputed)
+  // The disclosure decodes to the claim and the value the account holds.
+  let disclosure_bytes = decode_key_part(parts[1])
+  let disclosure = @json.parse(@utf8.decode(disclosure_bytes))
+  let named = match disclosure {
+    [String(salt), String(name), String(value)] => {
+      assert_true(!salt.is_empty())
+      (name, value)
+    }
+    _ => fail("the disclosure is not [salt, name, value]")
+  }
+  assert_eq(named.0, "name")
+  assert_eq(named.1, "Alice (test)")
+}
+
+///|
+test "a credential without selective claims stays a plain JWT-VC" {
+  let engine = vci_engine(Ref(1000L))
+  let record = generate_key("sd-key-2", 1000L)
+  let (_, access, nonce) = vci_start(engine)
+  let response = engine
+    .issue_credential(access, {
+      "credential_configuration_id": "identity",
+      "proof": {
+        "proof_type": "jwt",
+        "jwt": vci_proof(record, nonce, "https://id.example.com"),
+      },
+    })
+    .unwrap()
+  guard response
+    is { "format": String(format), "credential": String(credential), .. } else {
+    fail("expected a credential document")
+  }
+  assert_eq(format, credential_format_jwt_vc)
+  assert_false(credential.contains("~"))
 }

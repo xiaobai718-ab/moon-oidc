@@ -272,6 +272,13 @@
 - 参考宿主把加密密钥单独存在 `data/enc.json`（不参与签名密钥轮换），在 JWKS 里以 `use:"enc"` + `alg:"RSA-OAEP-256"` 发布，并用 `RSA-OAEP-256`/`A256GCM` 解密；
 - Provider 选项 `request_object_encryption`（配置同名键）控制 Discovery 是否发布两行 `request_object_encryption_*_values_supported`；
 - 已完成（2026-12-09）：3 条新断言（`s27_wbtest.mbt`，含真实 JWE 的封装→解密→验签），合计 206 项测试。已知限制：只做 `RSA-OAEP-256` + `A256GCM`，不支持 ECDH-ES。
+
+### S30 SD-JWT 格式的可选择性披露凭证
+
+- `CredentialConfiguration` 新增 `selective`（配置同名键）：列出的声明不再内联，而是每份凭证生成独立盐、`[salt, name, value]` 披露、对**base64url 编码后的披露串**做 SHA-256，摘要进 `_sd`，并发布 `_sd_alg: "sha-256"`；
+- 响应格式随内容自动选择：有披露时 `format = "vc+sd-jwt"`，凭据是 `<issuer-jwt>~<disclosure>~`；没有披露时仍是 `jwt_vc_json`；
+- 验证方可以公开展示任意子集：摘要只覆盖披露串，持有披露即可自证；
+- 已完成（2026-12-09）：2 条新断言（`s26_wbtest.mbt`），合计 208 项测试。已知限制：无 `kb-jwt` 密钥绑定、无 mdoc。
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。

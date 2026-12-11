@@ -391,7 +391,11 @@ pub fn load_config(
           Ok(value) => value
           Err(error) => return Err(error)
         }
-        parsed.push({ id, vct, scope, claims, })
+        let selective = match optional_string_array(entry, "selective") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        parsed.push({ id, vct, scope, claims, selective, })
       }
       parsed
     }

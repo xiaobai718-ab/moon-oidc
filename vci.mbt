@@ -19,6 +19,14 @@ pub let credential_format_jwt_vc : String = "jwt_vc_json"
 pub let vci_nonce_lifetime : Int64 = 300L
 
 ///|
+/// A selectively disclosable credential (SD-JWT, draft-ietf-oauth-sd-jwt-vc).
+pub let credential_format_sd_jwt : String = "vc+sd-jwt"
+
+///|
+/// The hash that turns a disclosure into the digest a credential carries.
+pub let sd_jwt_alg : String = "sha-256"
+
+///|
 /// A pre-authorized code: short-lived, single use, never written into the snapshot.
 priv struct PreAuthorizedGrant {
   subject : String
@@ -418,9 +426,37 @@ pub fn AuthorizationServer::issue_credential(
     Some(claims) => claims
     None => return Err(oauth_error("invalid_token", "Unknown subject"))
   }
+  // SD-JWT: a selectively disclosable claim leaves the credential as a digest and
+  // travels beside it as a salted disclosure. The salt is per disclosure, so two
+  // credentials never share a digest for the same value.
+  let disclosures : Array[String] = []
+  let digests : Array[Json] = []
+  for name in configuration.selective {
+    match claims.get(name) {
+      Some(value) => {
+        let salt = (self.random)()
+        let disclosure : Json = [Json::string(salt), Json::string(name), value]
+        let encoded = @base64.encode(
+          @utf8.encode(disclosure.stringify()),
+          padding=false,
+          url_safe=true,
+        )
+        let digest = @base64.encode(
+          @sha2.hash(@utf8.encode(encoded), kind=Sha256),
+          padding=false,
+          url_safe=true,
+        )
+        disclosures.push(encoded)
+        digests.push(Json::string(digest))
+      }
+      None => ()
+    }
+  }
   let subject_claims : Map[String, Json] = Map([])
   for entry in claims {
-    subject_claims[entry.0] = entry.1
+    if !configuration.selective.contains(entry.0) {
+      subject_claims[entry.0] = entry.1
+    }
   }
   subject_claims["id"] = Json::string(grant.subject)
   let now = (self.clock)()
@@ -439,10 +475,26 @@ pub fn AuthorizationServer::issue_credential(
     "jti": Json::string((self.random)()),
     "vc": Json::object(vc),
   }
-  let credential = (self.sign)(Json::object(document))
+  if !digests.is_empty() {
+    document["_sd"] = Json::array(digests)
+    document["_sd_alg"] = Json::string(sd_jwt_alg)
+  }
+  let signed = (self.sign)(Json::object(document))
+  // A selectively disclosable credential travels as its issuer JWT followed by its
+  // disclosures, so the holder can present any subset later.
+  let credential = if disclosures.is_empty() {
+    signed
+  } else {
+    signed + "~" + disclosures.join("~") + "~"
+  }
+  let format = if disclosures.is_empty() {
+    credential_format_jwt_vc
+  } else {
+    credential_format_sd_jwt
+  }
   let nonce = self.issue_vci_nonce()
   Ok({
-    "format": Json::string(credential_format_jwt_vc),
+    "format": Json::string(format),
     "credential": Json::string(credential),
     "c_nonce": Json::string(nonce),
     "c_nonce_expires_in": Json::number(vci_nonce_lifetime.to_double()),

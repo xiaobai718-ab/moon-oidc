@@ -45,6 +45,9 @@ pub(all) struct CredentialConfiguration {
   scope : String
   /// Account scopes whose claims go into `credentialSubject`.
   claims : Array[String]
+  /// Claims that are only selectively disclosable (SD-JWT): their values move
+  /// into salted disclosures and only their digests stay in the credential.
+  selective : Array[String]
 }
 
 ///|

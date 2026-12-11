@@ -36,6 +36,8 @@ pub let client_auth_tls : String
 
 pub let credential_format_jwt_vc : String
 
+pub let credential_format_sd_jwt : String
+
 pub let device_interval : Int64
 
 pub let device_lifetime : Int64
@@ -107,6 +109,8 @@ pub let response_mode_query : String
 pub let response_mode_query_jwt : String
 
 pub fn retire_active(Array[KeyRecord], Int64) -> Array[KeyRecord]
+
+pub let sd_jwt_alg : String
 
 pub let session_lifetime : Int64
 
@@ -299,6 +303,7 @@ pub(all) struct CredentialConfiguration {
   vct : String
   scope : String
   claims : Array[String]
+  selective : Array[String]
 }
 
 pub(all) struct DeviceAuthorization {
