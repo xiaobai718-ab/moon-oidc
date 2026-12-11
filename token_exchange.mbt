@@ -22,6 +22,8 @@ pub fn AuthorizationServer::token_exchange(
   requested_token_type~ : String? = None,
   scope~ : String? = None,
   audience~ : String? = None,
+  actor_token~ : String? = None,
+  actor_token_type~ : String? = None,
   client_secret~ : String? = None,
   client_assertion~ : String? = None,
   client_assertion_type~ : String? = None,
@@ -107,6 +109,51 @@ pub fn AuthorizationServer::token_exchange(
   guard self.store.count("access") < 4096 else {
     return Err(oauth_error("temporarily_unavailable", "Too many active grants"))
   }
+  // §2.1/§4.1: an actor token names who is acting for the subject. Both halves
+  // have to arrive together, and the actor has to be a live token of this client.
+  let act = match (actor_token, actor_token_type) {
+    (None, None) => None
+    (Some(_), None) | (None, Some(_)) =>
+      return Err(
+        oauth_error(
+          "invalid_request", "actor_token and actor_token_type must be given together",
+        ),
+      )
+    (Some(token), Some(token_type)) => {
+      guard token_type == token_type_access else {
+        return Err(
+          oauth_error(
+            "invalid_request", "actor_token_type must be an access token",
+          ),
+        )
+      }
+      let actor = match self.live_access_grant(token) {
+        Some(actor) => actor
+        None =>
+          return Err(
+            oauth_error("invalid_grant", "The actor token is not usable"),
+          )
+      }
+      guard actor.request.client_id == client_id else {
+        return Err(
+          oauth_error(
+            "invalid_grant", "The actor token belongs to another client",
+          ),
+        )
+      }
+      // The new hop names the actor; anything the actor was already acting for
+      // sits underneath it, so a chain of exchanges reads as one nested claim.
+      let hop : Map[String, Json] = { "sub": Json::string(actor.subject) }
+      let previous = match actor.act {
+        Some(chain) => Some(chain)
+        None => grant.act
+      }
+      if previous is Some(chain) {
+        hop["act"] = chain
+      }
+      Some(Json::object(hop))
+    }
+  }
   let request : ValidatedAuthorization = {
     client_id,
     redirect_uri: "",
@@ -131,6 +178,7 @@ pub fn AuthorizationServer::token_exchange(
     grant.sid,
     dpop_jkt,
     cert=self.bound_cert(mtls_cert),
+    act~,
   )
   Ok({
     "access_token": Json::string(access_token),

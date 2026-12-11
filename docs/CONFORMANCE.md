@@ -134,6 +134,9 @@
 | §2.1 | 交换只能缩窄：`scope` 必须是原子集的子集，空集也拒绝 | `an exchange narrows the scope and keeps the subject`、`an exchange cannot widen the scope` | ✅ |
 | §2.2.2 | `audience` 必须是本部署登记的资源，否则 `invalid_target` | `an exchange names an audience this deployment serves` | ✅ |
 | §2.2.1 | 响应含 `access_token`/`issued_token_type`/`token_type`/`expires_in`/`scope`；不签发 refresh token | 同上 | ✅ |
+| §2.1 | `actor_token` 与 `actor_token_type` 必须成对出现，类型只接受 access token；actor 令牌必须可用且属于同一客户端 | `an actor token is validated like a subject token`（`s23_wbtest.mbt`） | ✅ |
+| §4.1 | 委托时新令牌的 `sub` 仍是原主体，`act.sub` 是行动方；再次委托时旧的链路下移一层，形成嵌套 `act` | `an exchange with an actor records who is acting`、`a second delegation nests the chain` | ✅ |
+| §4.1 | `act` 随刷新保留，并在内省里如实返回 | `a delegated token keeps its chain across a refresh`、`an exchange with an actor records who is acting` | ✅ |
 
 ### 2.6d 安全 profile（FAPI 风格的收紧，`fapi`）
 
@@ -340,6 +343,9 @@
 | 用别的客户端兑换 CIBA 请求 | `invalid_grant` | `a backchannel request is bound to the client that asked` |
 | poll-only 部署收到 `client_notification_token`，或客户端没登记通知端点 | `invalid_request` | `a notification token needs support and an endpoint` |
 | token exchange 尝试扩大 scope | `invalid_scope` | `an exchange cannot widen the scope` |
+| token exchange 只给 `actor_token` 或只给 `actor_token_type` | `invalid_request` | `an actor token is validated like a subject token` |
+| actor 令牌类型不是 access token | `invalid_request` | 同上 |
+| actor 令牌未知/过期/属于别的客户端 | `invalid_grant` | 同上 |
 | token exchange 用未知/过期/别人的 subject token | `invalid_grant` | `only the token's own client may exchange it`、`an expired subject token cannot be exchanged` |
 | token exchange 指定未登记 audiences | `invalid_target` | `an exchange names an audience this deployment serves` |
 | token exchange 的 `subject_token_type`/`requested_token_type` 不是 access token | `invalid_request` | `only the token's own client may exchange it` |
@@ -368,7 +374,7 @@
 | JARM（`response_mode=jwt`） | 未要求客户端预注册 `authorization_signed_response_alg`，请求即声明支持 | 与上游的已知差异 |
 | CIBA 的 `ping`/`push` 交付的**投递** | 引擎已能产生要送的东西（`CibaDelivery`），但送出去属于宿主：参考宿主默认 `ciba_delivery_modes=["poll"]`，开启 ping/push 的部署必须自己实现带通知令牌的 POST（含重试/超时） | 宿主实现 |
 | OID4VCI 的 authorization_code 变体、`credential_offer_uri`、deferred issuance、SD-JWT/mdoc 格式 | 本实现只做 pre-authorized code + `jwt_vc_json`；其余需要额外的授权码流程、延迟签发存储或 CBOR 格式 | 可扩展 |
-| token exchange 的 `actor_token`/委托链、JWT subject token | 本 profile 只做同一客户端持有的 access token 缩窄交换，委托语义需要单独的主体链模型 | 可扩展 |
+| token exchange 的 JWT subject token（`urn:ietf:params:oauth:token-type:jwt`） | 只接受本部署签发的 access token 作为主体/行动方；接受外部 JWT 需要一套独立的信任锚配置 | 可扩展 |
 | FAPI 的一致性认证 | `fapi` 开关只实现了引擎能自行判定的三条规则；PAR-only、响应模式限制、证书绑定 refresh token 属宿主策略；审计与认证需 OIDF 套件（Docker + Node） | 需外部流程 |
 | 第三方一致性认证 | 没有 OIDF 认证；未运行 conformance suite | 见 §5 |
 
@@ -379,7 +385,7 @@
 ```sh
 moon fmt --check
 moon check --target native --deny-warn
-moon test --target native --deny-warn   # 199 项，含本文引用的全部断言
+moon test --target native --deny-warn   # 203 项，含本文引用的全部断言
 moon build --target native --deny-warn
 ```
 

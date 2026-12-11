@@ -238,7 +238,7 @@ pub fn AuthorizationServer::revoke(Self, String, String) -> Unit
 pub fn AuthorizationServer::session(Self, String) -> Session?
 pub fn AuthorizationServer::set_response_signer(Self, (@json.Json) -> String) -> Unit
 pub fn AuthorizationServer::snapshot(Self) -> @json.Json
-pub fn AuthorizationServer::token_exchange(Self, String, String, String, requested_token_type? : String?, scope? : String?, audience? : String?, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, dpop_jkt? : String?, mtls_cert? : String?) -> Result[@json.Json, OAuthError]
+pub fn AuthorizationServer::token_exchange(Self, String, String, String, requested_token_type? : String?, scope? : String?, audience? : String?, actor_token? : String?, actor_token_type? : String?, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, dpop_jkt? : String?, mtls_cert? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::userinfo(Self, String, dpop_jkt? : String?, mtls_cert? : String?, scope? : String?, claims? : String?) -> Result[@json.Json, OAuthError]
 
 pub(all) enum CibaDelivery {

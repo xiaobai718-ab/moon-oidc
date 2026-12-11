@@ -257,6 +257,13 @@
 - proof 复用 DPoP 的内联 JWK 验签（RS256/PS256/ES256），并额外要求 `aud` 为本 issuer、`nonce` 未用过；nonce 单次使用、5 分钟过期；
 - `Provider` 新增 `credentials` 配置（id/vct/scope/claims）与 `/.well-known/openid-credential-issuer` 元数据；`cmd/server` 新增该元数据端点与 `POST /credential`；
 - 已完成（2026-12-09）：4 条新断言（`s26_wbtest.mbt`），合计 199 项测试。已知限制：无 authorization_code 变体、无 `credential_offer_uri`、无 deferred issuance、只做 `jwt_vc_json`（无 SD-JWT/mdoc）。
+
+### S28 token exchange 的委托链（`actor_token` + `act`）
+
+- `token_exchange` 接受 `actor_token`/`actor_token_type`：必须成对出现、类型是 access token、actor 令牌必须仍然可用且属于同一客户端；
+- 签发的令牌 `sub` 仍是原主体，`act.sub` 是行动方；再次委托时链路下移一层（`act.act`），所以多跳委托读起来就是一段嵌套；
+- `CodeGrant`/`RefreshGrant` 新增 `act`，随快照与 store 记录持久化，刷新时保留，内省时如实返回；
+- 已完成（2026-12-09）：4 条新断言（`s23_wbtest.mbt`），合计 203 项测试。已知限制：只接受本部署签发的 access token 作为主体/行动方，不接受外部 JWT。
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。

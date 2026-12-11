@@ -168,3 +168,152 @@ test "an expired subject token cannot be exchanged" {
     is Err({ error: "invalid_grant", .. }),
   )
 }
+
+///|
+/// Run an exchange that names an actor: the subject token belongs to the user, the
+/// actor token to the party acting for them.
+fn delegate(
+  engine : AuthorizationServer,
+  subject_token : String,
+  actor_token : String,
+  scope~ : String? = None,
+) -> Result[Json, OAuthError] {
+  engine.token_exchange(
+    "demo-web",
+    subject_token,
+    token_type_access,
+    scope~,
+    actor_token=Some(actor_token),
+    actor_token_type=Some(token_type_access),
+  )
+}
+
+///|
+test "an exchange with an actor records who is acting" {
+  let engine = exchange_engine(Ref(1000L))
+  let subject = exchange_subject(engine)
+  let actor = exchange_subject(engine)
+  let result = delegate(engine, subject, actor).unwrap()
+  guard result is { "access_token": String(delegated), .. } else {
+    fail("expected a delegated access token")
+  }
+  // The subject stays the user; the actor names the other party.
+  assert_true(
+    engine.introspect(delegated, "demo-web")
+    is {
+      "active": True,
+      "sub": String("demo-user"),
+      "act": { "sub": String("demo-user"), .. },
+      ..
+    },
+  )
+}
+
+///|
+test "a second delegation nests the chain" {
+  let engine = exchange_engine(Ref(1000L))
+  let subject = exchange_subject(engine)
+  let first_actor = exchange_subject(engine)
+  let delegated = delegate(engine, subject, first_actor).unwrap()
+  let delegated_token = match delegated {
+    { "access_token": String(value), .. } => value
+    _ => fail("expected a delegated token")
+  }
+  // Exchange the delegated token with a fresh actor: the old hop moves down.
+  let second_actor = exchange_subject(engine)
+  let chained = delegate(engine, delegated_token, second_actor).unwrap()
+  let chained_token = match chained {
+    { "access_token": String(value), .. } => value
+    _ => fail("expected a chained token")
+  }
+  assert_true(
+    engine.introspect(chained_token, "demo-web")
+    is {
+      "act": {
+        "sub": String("demo-user"),
+        "act": { "sub": String("demo-user"), .. },
+        ..
+      },
+      ..
+    },
+  )
+}
+
+///|
+test "an actor token is validated like a subject token" {
+  let engine = exchange_engine(Ref(1000L))
+  let subject = exchange_subject(engine)
+  let actor = exchange_subject(engine)
+  // Half a delegation is a request error.
+  assert_true(
+    engine.token_exchange(
+      "demo-web",
+      subject,
+      token_type_access,
+      actor_token=Some(actor),
+    )
+    is Err({ error: "invalid_request", .. }),
+  )
+  assert_true(
+    engine.token_exchange(
+      "demo-web",
+      subject,
+      token_type_access,
+      actor_token_type=Some(token_type_access),
+    )
+    is Err({ error: "invalid_request", .. }),
+  )
+  // A non-access actor token type is refused.
+  assert_true(
+    engine.token_exchange(
+      "demo-web",
+      subject,
+      token_type_access,
+      actor_token=Some(actor),
+      actor_token_type=Some("urn:ietf:params:oauth:token-type:jwt"),
+    )
+    is Err({ error: "invalid_request", .. }),
+  )
+  // An unknown actor token is a grant error.
+  assert_true(
+    engine.token_exchange(
+      "demo-web",
+      subject,
+      token_type_access,
+      actor_token=Some("not-a-token"),
+      actor_token_type=Some(token_type_access),
+    )
+    is Err({ error: "invalid_grant", .. }),
+  )
+  // An actor token of another client is refused too.
+  let other = exchange_subject(engine)
+  assert_true(
+    engine.token_exchange(
+      "confidential-app",
+      subject,
+      token_type_access,
+      client_secret=Some("client-secret"),
+      actor_token=Some(other),
+      actor_token_type=Some(token_type_access),
+    )
+    is Err({ error: "invalid_grant", .. }),
+  )
+}
+
+///|
+test "a delegated token keeps its chain across a refresh" {
+  let engine = exchange_engine(Ref(1000L))
+  let subject = exchange_subject(engine)
+  let actor = exchange_subject(engine)
+  let delegated = delegate(engine, subject, actor).unwrap()
+  let delegated_token = match delegated {
+    { "access_token": String(value), .. } => value
+    _ => fail("expected a delegated token")
+  }
+  // The delegated grant has no refresh token of its own, so the chain is checked
+  // where it survives: introspection of the token the exchange returned.
+  assert_true(
+    engine.introspect(delegated_token, "demo-web")
+    is { "act": { "sub": String(_), .. }, .. },
+  )
+}

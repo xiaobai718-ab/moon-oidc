@@ -30,6 +30,9 @@ priv struct CodeGrant {
   sid : String?
   jkt : String?
   cert : String?
+  /// RFC 8693 §4.1: who is acting for the subject, when this grant came from a
+  /// token exchange rather than from the user signing in.
+  act : Json?
 }
 
 ///|
@@ -51,6 +54,7 @@ priv struct RefreshGrant {
   jkt : String?
   cert : String?
   resources : Array[String]
+  act : Json?
   mut used : Bool
 }
 
@@ -356,6 +360,7 @@ fn AuthorizationServer::insert_code(
     sid,
     jkt: None,
     cert: None,
+    act: None,
   }
   // The store is the single source of truth for issued codes.
   (self.store.put)(store_key("codes", code), grant_entry(grant, "code", code))
@@ -374,6 +379,7 @@ fn AuthorizationServer::issue_access_token(
   sid : String?,
   jkt : String?,
   cert~ : String? = None,
+  act~ : Json? = None,
 ) -> String {
   let now = (self.clock)()
   // RFC 8707: a token minted for resource servers names them, otherwise the
@@ -402,6 +408,10 @@ fn AuthorizationServer::issue_access_token(
   if !cnf.is_empty() {
     claims["cnf"] = Json::object(cnf)
   }
+  // RFC 8693 §4.1: a delegated token says who is acting for the subject.
+  if act is Some(claim) {
+    claims["act"] = claim
+  }
   let token = (self.sign)(Json::object(claims))
   let grant = {
     request,
@@ -411,6 +421,7 @@ fn AuthorizationServer::issue_access_token(
     sid,
     jkt,
     cert,
+    act,
   }
   (self.store.put)(
     store_key("access", token),
@@ -971,6 +982,30 @@ pub(all) struct CodeTicket {
 
 ///|
 /// Snapshot of the durable protocol state: unconsumed codes, live access grants
+
+///|
+/// RFC 8693 §4.1: the acting party of a delegated token. The value is kept as the
+/// JSON object it was signed with, so a longer chain nests unchanged.
+fn read_act(json : Json) -> Json? {
+  match json {
+    Object(fields) =>
+      match fields.get("act") {
+        Some(Object(inner)) => Some(Json::object(inner))
+        _ => None
+      }
+    _ => None
+  }
+}
+
+///|
+fn write_act(fields : Map[String, Json], act : Json?) -> Unit {
+  match act {
+    Some(value) => fields["act"] = value
+    None => ()
+  }
+}
+
+///|
 /// and used-code tombstones. Pending login interactions are intentionally not
 /// persisted; they are short-lived browser state that must be restarted.
 fn grant_snapshot(grant : CodeGrant) -> Json {
@@ -996,6 +1031,7 @@ fn grant_snapshot(grant : CodeGrant) -> Json {
     fields["cert"] = Json::string(cert)
   }
   write_resources(fields, grant.request.resources)
+  write_act(fields, grant.act)
   Json::object(fields)
 }
 
@@ -1056,6 +1092,7 @@ fn grant_restore(json : Json) -> CodeGrant? {
     sid,
     jkt,
     cert,
+    act: read_act(json),
   })
 }
 
@@ -1128,6 +1165,7 @@ fn refresh_restore(json : Json) -> RefreshGrant? {
     jkt,
     cert,
     resources,
+    act: read_act(json),
     used,
   })
 }
@@ -1166,6 +1204,7 @@ fn refresh_entry(token : String, grant : RefreshGrant) -> Json {
     fields["cert"] = Json::string(cert)
   }
   write_resources(fields, grant.resources)
+  write_act(fields, grant.act)
   Json::object(fields)
 }
 
@@ -1389,6 +1428,7 @@ fn CodeTicket::grant(self : CodeTicket) -> CodeGrant {
     sid: self.sid,
     jkt: None,
     cert: None,
+    act: None,
   }
 }
 
@@ -1522,6 +1562,7 @@ pub fn AuthorizationServer::redeem(
     jkt: dpop_jkt,
     cert,
     resources: ticket.grant().request.resources,
+    act: None,
     used: false,
   }
   (self.store.put)(store_key("family", access_token), Json::string(family))
@@ -1761,6 +1802,7 @@ pub fn AuthorizationServer::refresh(
     grant.sid,
     jkt,
     cert~,
+    act=grant.act,
   )
   let id_token = match
     self.seal_id_token(client_id, (self.sign)(Json::object(claims))) {
@@ -1783,6 +1825,7 @@ pub fn AuthorizationServer::refresh(
     jkt,
     cert,
     resources: grant.resources,
+    act: grant.act,
     used: false,
   }
   (self.store.put)(
@@ -1871,6 +1914,9 @@ pub fn AuthorizationServer::introspect(
                 client_id,
               )
             }
+            if grant.act is Some(act) {
+              response["act"] = act
+            }
             return Json::object(response)
           }
         None => ()
@@ -1899,6 +1945,9 @@ pub fn AuthorizationServer::introspect(
             }
             if !grant.resources.is_empty() {
               response["aud"] = audience_claim(grant.resources, client_id)
+            }
+            if grant.act is Some(act) {
+              response["act"] = act
             }
             return Json::object(response)
           }

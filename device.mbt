@@ -414,6 +414,7 @@ fn AuthorizationServer::issue_grant_tokens(
     jkt,
     cert,
     resources: resources.copy(),
+    act: None,
     used: false,
   }
   (self.store.put)(store_key("family", access_token), Json::string(family))

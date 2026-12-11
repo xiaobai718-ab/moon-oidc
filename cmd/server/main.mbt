@@ -720,6 +720,8 @@ async fn main {
               requested_token_type=fields.get("requested_token_type"),
               scope=fields.get("scope"),
               audience=fields.get("audience"),
+              actor_token=fields.get("actor_token"),
+              actor_token_type=fields.get("actor_token_type"),
               client_secret~,
               client_assertion~,
               client_assertion_type~,
