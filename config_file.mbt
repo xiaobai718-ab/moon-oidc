@@ -307,6 +307,11 @@ pub fn load_config(
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  let require_dpop_nonce = match
+    require_bool(fields, "require_dpop_nonce", default=false) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
   let clients = match parse_clients(fields) {
     Ok(clients) => clients
     Err(error) => return Err(error)
@@ -322,6 +327,7 @@ pub fn load_config(
       allow_loopback_http~,
       trust_proxy_client_cert~,
       certificate_bound_access_tokens~,
+      require_dpop_nonce~,
     ) {
     Ok(provider) => provider
     Err(error) => return Err(error)

@@ -166,7 +166,9 @@
 | §4.3 | 重放缓存有界且只保留窗口内条目 | `the DPoP replay cache drops proofs that can no longer be replayed`（`cmd/server`） | ✅ |
 | §7.1 | `ath` 绑定 access token | `DPoP proofs verify and reject replay and target mismatch` | ✅ |
 | §6 | `cnf.jkt` 写入并按 `jkt` 校验 | `a DPoP-bound access token requires the same jkt`、`a DPoP-bound refresh token requires the same key`（`s7_wbtest.mbt`） | ✅ |
-| §8 | `DPoP-Nonce` / `use_dpop_nonce` | — | ✗ |
+| §8 | 启用 `require_dpop_nonce` 时，proof 必须带当前 `nonce`，否则 `use_dpop_nonce` + `DPoP-Nonce` 响应头（token 端点 400，受保护资源 401 并附 DPoP challenge） | `DPoP nonces are required only when the deployment asks`、`the DPoP nonce rotates on expiry and names its challenge`（`cmd/server`） | ✅ |
+| §8 | 未启用时不检查 `nonce` claim | `DPoP nonces are required only when the deployment asks` | ✅ |
+| §8 | nonce 轮换：窗口内复用同一值，过期后换新 | `the DPoP nonce rotates on expiry and names its challenge` | ✅ |
 | §4.2 | `RS256`/`PS256` proof | — | ✗（仅 ES256） |
 
 ## 3. 关键负向用例清单
@@ -222,6 +224,7 @@
 | 证书绑定的令牌缺证书 / 换证书 | `invalid_token` | `a certificate-bound token needs the same certificate` |
 | 证书绑定的 refresh 令牌缺证书 | `invalid_grant`，且不消耗令牌 | `a certificate-bound refresh token needs the same certificate` |
 | 开启证书绑定但未信任代理 | 配置阶段拒绝 | `certificate binding without a trusted proxy is refused` |
+| DPoP proof 缺当前 nonce / 带旧 nonce（启用 `require_dpop_nonce` 时） | `use_dpop_nonce` + `DPoP-Nonce` 头 | `DPoP nonces are required only when the deployment asks` |
 | 篡改的快照文档 | 拒绝恢复而不是静默重置 | `a corrupt state document is rejected instead of silently reset` |
 
 ## 4. 未覆盖项与原因
@@ -229,7 +232,7 @@
 | 未覆盖项 | 原因 | 后续 |
 | --- | --- | --- |
 | JWE ID Token（`id_token_encrypted_response_alg`） | MoonBit 侧没有 JWE 封装（mooncrypt 提供 AES-GCM，但缺 `enc` 算法族与 JWK 密钥管理的组合实现） | 需要先补 JWE 算法包并记录来源与许可证 |
-| DPoP `DPoP-Nonce` 与 `RS256`/`PS256` proof | 当前只实现 ES256 与无 nonce 模式 | 认证套件的 DPoP 计划需要 nonce |
+| DPoP proof 的 `RS256`/`PS256` 签名 | 只实现 ES256（mooncrypt 的 ECDSA 可用，RSA 验签已存在，但 proof 用 RSA 尚未接入） | 需要的话可以按 `dpop_signing_alg_values_supported` 扩展 |
 | JARM（`response_mode=jwt`） | 未实现 JWT 化授权响应 | 非本期 |
 | RFC 8707 resource indicators | AT 的 `aud` 恒为 `client_id`；UserInfo 不做 audience 限制 | 需要资源注册模型 |
 | UserInfo `scope` 参数与 `claims` 请求参数 | 只按令牌 scope 返回全部可用 claims | 需要 claims 请求模型 |
@@ -243,7 +246,7 @@
 ```sh
 moon fmt --check
 moon check --target native --deny-warn
-moon test --target native --deny-warn   # 135 项，含本文引用的全部断言
+moon test --target native --deny-warn   # 138 项，含本文引用的全部断言
 moon build --target native --deny-warn
 ```
 

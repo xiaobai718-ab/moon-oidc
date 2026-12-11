@@ -145,6 +145,7 @@ async fn main {
     ")",
   )
   let dpop_replays : Map[String, Int64] = Map([])
+  let dpop_nonce : DpopNonce = { value: "", expires: 0L, }
   server.run_forever(
     (req, conn) => {
       try {
@@ -500,6 +501,12 @@ async fn main {
             provider.cert_bound_tokens(),
             req.headers.get("X-Client-Cert"),
           )
+          let dpop_nonce_value = match
+            (req.headers.get("DPoP"), provider.require_dpop_nonce()) {
+            (Some(_), true) =>
+              Some(dpop_nonce_for(dpop_nonce, random_id, now()))
+            _ => None
+          }
           let dpop_jkt = match req.headers.get("DPoP") {
             Some(proof) =>
               Some(
@@ -510,7 +517,19 @@ async fn main {
                   None,
                   dpop_replays,
                   now(),
-                ),
+                  nonce=dpop_nonce_value,
+                ) catch {
+                  DpopNonceMissing(message) => {
+                    respond_dpop_nonce(
+                      conn,
+                      400,
+                      dpop_nonce_value.unwrap_or(""),
+                      message,
+                    )
+                    return
+                  }
+                  error => raise error
+                },
               )
             None => None
           }
@@ -787,6 +806,12 @@ async fn main {
           } else {
             ""
           }
+          let dpop_nonce_value = match
+            (req.headers.get("DPoP"), provider.require_dpop_nonce()) {
+            (Some(_), true) =>
+              Some(dpop_nonce_for(dpop_nonce, random_id, now()))
+            _ => None
+          }
           let dpop_jkt = match req.headers.get("DPoP") {
             Some(proof) =>
               Some(
@@ -797,7 +822,19 @@ async fn main {
                   Some(dpop_ath(token)),
                   dpop_replays,
                   now(),
-                ),
+                  nonce=dpop_nonce_value,
+                ) catch {
+                  DpopNonceMissing(message) => {
+                    respond_dpop_nonce(
+                      conn,
+                      401,
+                      dpop_nonce_value.unwrap_or(""),
+                      message,
+                    )
+                    return
+                  }
+                  error => raise error
+                },
               )
             None => None
           }
@@ -1570,4 +1607,41 @@ fn client_cert_thumbprint(
   Some(
     @base64.encode(@sha2.hash(der, kind=Sha256), padding=false, url_safe=true),
   )
+}
+
+///|
+/// RFC 9449 §8: a proof without the current nonce is answered with
+/// `use_dpop_nonce` and the value to use next. The token endpoint answers 400;
+/// a protected resource answers 401 with the DPoP challenge.
+async fn respond_dpop_nonce(
+  conn : @http.ServerConnection,
+  status : Int32,
+  nonce : String,
+  message : String,
+) -> Unit {
+  if status == 401 {
+    conn.send_response(status, "Unauthorized", extra_headers={
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Connection": "close",
+      "DPoP-Nonce": nonce,
+      "WWW-Authenticate": dpop_nonce_challenge(status),
+    })
+  } else {
+    conn.send_response(status, "Bad Request", extra_headers={
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Connection": "close",
+      "DPoP-Nonce": nonce,
+    })
+  }
+  conn.write(
+    @utf8.encode(
+      Json::object({
+        "error": Json::string("use_dpop_nonce"),
+        "error_description": Json::string(message),
+      }).stringify(),
+    ),
+  )
+  conn.end_response()
 }

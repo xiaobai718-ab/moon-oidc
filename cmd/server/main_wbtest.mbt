@@ -295,6 +295,7 @@ test "DPoP proofs verify and reject replay and target mismatch" {
   )
   |> ignore) catch {
     BadInput(_) => replayed.val = true
+    _ => ()
   }
   assert_true(replayed.val)
   let wrong_htu : Json = {
@@ -314,6 +315,7 @@ test "DPoP proofs verify and reject replay and target mismatch" {
   )
   |> ignore) catch {
     BadInput(_) => htu_rejected.val = true
+    _ => ()
   }
   assert_true(htu_rejected.val)
   let no_ath : Json = {
@@ -333,6 +335,7 @@ test "DPoP proofs verify and reject replay and target mismatch" {
   )
   |> ignore) catch {
     BadInput(_) => ath_rejected.val = true
+    _ => ()
   }
   assert_true(ath_rejected.val)
 }
@@ -417,4 +420,108 @@ test "the client certificate thumbprint hashes the decoded certificate" {
     BadInput(_) => rejected.val = true
   }
   assert_true(rejected.val)
+}
+
+///|
+test "DPoP nonces are required only when the deployment asks" {
+  let scalar : Array[Byte] = []
+  for i in 0..<32 {
+    scalar.push((i + 1).to_byte())
+  }
+  let key = @ecdsa.PrivateKey::new(Bytes::from_array(scalar)) catch {
+    _ => fail("cannot construct the test EC key")
+  }
+  let (x, y) = key.public().xy()
+  let header : Json = {
+    "typ": "dpop+jwt",
+    "alg": "ES256",
+    "jwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": @base64.encode(x, padding=false, url_safe=true),
+      "y": @base64.encode(y, padding=false, url_safe=true),
+    },
+  }
+  let bare : Json = {
+    "htm": "POST",
+    "htu": "https://id.example.com/token",
+    "iat": Json::number(1000.0),
+    "jti": "nonce-1",
+  }
+  let stamped : Json = {
+    "htm": "POST",
+    "htu": "https://id.example.com/token",
+    "iat": Json::number(1000.0),
+    "jti": "nonce-2",
+    "nonce": "nonce-a",
+  }
+  // Without the requirement the nonce claim is simply not consulted.
+  assert_false(
+    verify_dpop_proof(
+      test_es256_jwt(header, bare, key),
+      "POST",
+      "https://id.example.com/token",
+      None,
+      Map([]),
+      1000L,
+    ).is_empty(),
+  )
+  let missing = Ref(false)
+  (verify_dpop_proof(
+    test_es256_jwt(header, bare, key),
+    "POST",
+    "https://id.example.com/token",
+    None,
+    Map([]),
+    1000L,
+    nonce=Some("nonce-a"),
+  )
+  |> ignore) catch {
+    DpopNonceMissing(_) => missing.val = true
+    _ => ()
+  }
+  assert_true(missing.val)
+  // The stamped proof is accepted, but an old nonce is not.
+  assert_false(
+    verify_dpop_proof(
+      test_es256_jwt(header, stamped, key),
+      "POST",
+      "https://id.example.com/token",
+      None,
+      Map([]),
+      1000L,
+      nonce=Some("nonce-a"),
+    ).is_empty(),
+  )
+  let stale = Ref(false)
+  (verify_dpop_proof(
+    test_es256_jwt(header, stamped, key),
+    "POST",
+    "https://id.example.com/token",
+    None,
+    Map([]),
+    1000L,
+    nonce=Some("nonce-b"),
+  )
+  |> ignore) catch {
+    DpopNonceMissing(_) => stale.val = true
+    _ => ()
+  }
+  assert_true(stale.val)
+}
+
+///|
+test "the DPoP nonce rotates on expiry and names its challenge" {
+  let count = Ref(0)
+  let random = () => {
+    count.val += 1
+    "nonce-" + count.val.to_string()
+  }
+  let state : DpopNonce = { value: "", expires: 0L, }
+  assert_eq(dpop_nonce_for(state, random, 1000L), "nonce-1")
+  // Inside the window the same value is handed out.
+  assert_eq(dpop_nonce_for(state, random, 1100L), "nonce-1")
+  assert_eq(dpop_nonce_for(state, random, 1300L), "nonce-2")
+  assert_eq(dpop_nonce_challenge(401), "DPoP error=\"use_dpop_nonce\"")
+  assert_eq(dpop_nonce_challenge(400), "")
 }

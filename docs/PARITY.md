@@ -133,6 +133,12 @@
 - 绑定的 access/refresh token 写入 `cnf["x5t#S256"]`（与 DPoP 的 `jkt` 共用同一个 `cnf`），`/userinfo` 与刷新要求同一证书，`/introspect` 返回 `cnf`，Discovery 发布 `tls_client_certificate_bound_access_tokens`；
 - 已完成（2026-12-09）：6 条新断言（`s11_wbtest.mbt` 与 thumbprint 单测），合计 135 项测试。
 
+### S12 DPoP nonce（RFC 9449 §8）
+
+- 新增 provider 选项 `require_dpop_nonce`（配置文件同名键）；开启后没有 `DPoP` 头的请求不受影响，带 proof 的请求必须携带服务当前发布的 `nonce`；
+- 服务持有单个轮换 nonce（5 分钟）：过期或被替换后，旧 nonce 的 proof 会收到 `use_dpop_nonce`——token 端点回 400，受保护资源回 401 并在 `WWW-Authenticate` 里声明方案，两者都带 `DPoP-Nonce` 供客户端重试；
+- 已完成（2026-12-09）：3 条新断言（nonce 必需/可选、轮换与 challenge、配置解析），合计 138 项测试。仍未做：DPoP 的 `RS256`/`PS256` proof（仅 ES256）。
+
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析在 MoonBit 生态尚不完整，S7 可能被迫先实现算法，属于最大不确定项。

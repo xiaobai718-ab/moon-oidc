@@ -144,3 +144,26 @@ test "configuration parses inline RSA JWKS and refuses other key types" {
   }
   assert_true(parse_jwks(non_rsa, "client_jwks") is Err(InvalidConfig(_)))
 }
+
+///|
+test "configuration parses the sender-constraint options" {
+  let json =
+    #|{"issuer": "https://id.example.com",
+    #| "trust_proxy_client_cert": true,
+    #| "certificate_bound_access_tokens": true,
+    #| "require_dpop_nonce": true,
+    #| "clients": [],
+    #| "users": []}
+  let provider = load_config(json, None).unwrap().provider()
+  assert_true(provider.cert_bound_tokens())
+  assert_true(provider.require_dpop_nonce())
+  // Both default to off when the keys are absent.
+  let plain = load_config(
+      "{\"issuer\": \"https://id.example.com\", \"clients\": [], \"users\": []}",
+      None,
+    )
+    .unwrap()
+    .provider()
+  assert_false(plain.cert_bound_tokens())
+  assert_false(plain.require_dpop_nonce())
+}

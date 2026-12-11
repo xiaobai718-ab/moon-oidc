@@ -275,9 +275,10 @@ pub fn Provider::client_ids(Self) -> Array[String]
 pub fn Provider::delete_dynamic_client(Self, String) -> Bool
 pub fn Provider::issuer(Self) -> String
 pub fn Provider::metadata(Self) -> @json.Json
-pub fn Provider::new(String, Array[Client], allow_loopback_http? : Bool, trust_proxy_client_cert? : Bool, certificate_bound_access_tokens? : Bool) -> Result[Self, ConfigError]
+pub fn Provider::new(String, Array[Client], allow_loopback_http? : Bool, trust_proxy_client_cert? : Bool, certificate_bound_access_tokens? : Bool, require_dpop_nonce? : Bool) -> Result[Self, ConfigError]
 pub fn Provider::register_dynamic_client(Self, ClientRegistration, String) -> Result[Unit, ConfigError]
 pub fn Provider::registration_metadata(Self, String) -> @json.Json?
+pub fn Provider::require_dpop_nonce(Self) -> Bool
 pub fn Provider::update_dynamic_client(Self, String, ClientRegistration) -> Result[Unit, ConfigError]
 pub fn Provider::validate_authorization(Self, AuthorizationRequest) -> Result[ValidatedAuthorization, OAuthError]
 pub fn Provider::verify_registration_token(Self, String, String) -> Bool

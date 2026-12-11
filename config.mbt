@@ -36,6 +36,7 @@ pub struct Provider {
   priv dynamic_clients : Store
   priv trust_proxy_client_cert : Bool
   priv certificate_bound_access_tokens : Bool
+  priv require_dpop_nonce : Bool
   priv assertion_replays : Map[String, Int64]
 }
 
@@ -71,6 +72,7 @@ pub fn Provider::new(
   allow_loopback_http~ : Bool = false,
   trust_proxy_client_cert~ : Bool = false,
   certificate_bound_access_tokens~ : Bool = false,
+  require_dpop_nonce~ : Bool = false,
 ) -> Result[Provider, ConfigError] {
   guard valid_origin(issuer, allow_loopback_http~) else {
     return Err(InvalidIssuer)
@@ -130,8 +132,15 @@ pub fn Provider::new(
     dynamic_clients: memory_store(),
     trust_proxy_client_cert,
     certificate_bound_access_tokens,
+    require_dpop_nonce,
     assertion_replays: Map([]),
   })
+}
+
+///|
+/// Whether DPoP proofs must carry the current `DPoP-Nonce` (RFC 9449 §8).
+pub fn Provider::require_dpop_nonce(self : Provider) -> Bool {
+  self.require_dpop_nonce
 }
 
 ///|

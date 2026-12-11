@@ -32,9 +32,19 @@ fn dpop_ath(access_token : String) -> String {
 }
 
 ///|
+/// The proof was well formed but this deployment requires a nonce the client has
+/// not presented yet (RFC 9449 §8). The caller answers `use_dpop_nonce` with the
+/// current nonce so the client can retry.
+suberror DpopNonceRejected {
+  DpopNonceMissing(String)
+}
+
+///|
 /// Verify a DPoP proof (RFC 9449) and return its JWK thumbprint. `ath` is the
-/// access-token hash required on resource requests. Every verified `jti` is
-/// remembered so a captured proof cannot be replayed.
+/// access-token hash required on resource requests, and `nonce` is the value the
+/// deployment requires when it wants proof freshness before the `iat` window
+/// closes. Every verified `jti` is remembered so a captured proof cannot be
+/// replayed.
 fn verify_dpop_proof(
   proof : String,
   htm : String,
@@ -42,7 +52,8 @@ fn verify_dpop_proof(
   ath : String?,
   replays : Map[String, Int64],
   now : Int64,
-) -> String raise BadInput {
+  nonce~ : String? = None,
+) -> String raise {
   guard proof.length() <= 8192 else {
     raise BadInput("DPoP proof is too large")
   }
@@ -99,6 +110,11 @@ fn verify_dpop_proof(
   guard issued <= now + 60 && now - issued <= 300 else {
     raise BadInput("DPoP proof is expired")
   }
+  if nonce is Some(expected) {
+    guard claims.get("nonce") == Some(Json::string(expected)) else {
+      raise DpopNonceMissing("A DPoP nonce is required")
+    }
+  }
   if ath is Some(expected) {
     guard claims.get("ath") == Some(Json::string(expected)) else {
       raise BadInput("DPoP ath mismatch")
@@ -123,4 +139,38 @@ fn verify_dpop_proof(
   }
   replays[replay_key] = now + 300
   jkt
+}
+
+///|
+/// One rotating nonce (RFC 9449 §8). Proofs are accepted only with the current
+/// value, so a proof prepared before the rotation is rejected and the client
+/// retries with the advertised one.
+struct DpopNonce {
+  mut value : String
+  mut expires : Int64
+}
+
+///|
+fn dpop_nonce_for(
+  nonce : DpopNonce,
+  random : () -> String,
+  now : Int64,
+) -> String {
+  if nonce.value.is_empty() || nonce.expires <= now {
+    nonce.value = random()
+    nonce.expires = now + 300
+  }
+  nonce.value
+}
+
+///|
+/// RFC 9449 §8: the challenge that accompanies `use_dpop_nonce`. The token
+/// endpoint answers with a plain JSON error; a protected resource also names the
+/// scheme in `WWW-Authenticate`.
+fn dpop_nonce_challenge(status : Int32) -> String {
+  if status == 401 {
+    "DPoP error=\"use_dpop_nonce\""
+  } else {
+    ""
+  }
 }

@@ -6,7 +6,10 @@ package "xiaobai718-ab/moon-oidc/cmd/server"
 // Errors
 type BadInput
 
+type DpopNonceRejected
+
 // Types and methods
+type DpopNonce
 
 // Type aliases
 
