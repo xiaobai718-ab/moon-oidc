@@ -229,56 +229,18 @@ test "id_token_hint verifies signature issuer and expiry" {
 }
 
 ///|
-fn test_es256_jwt(
-  header : Json,
-  claims : Json,
-  key : @ecdsa.PrivateKey,
-) -> String {
-  let encoded_header = @base64.encode(
-    @utf8.encode(header.stringify()),
-    padding=false,
-    url_safe=true,
-  )
-  let encoded_payload = @base64.encode(
-    @utf8.encode(claims.stringify()),
-    padding=false,
-    url_safe=true,
-  )
-  let input = encoded_header + "." + encoded_payload
-  input +
-  "." +
-  @base64.encode(key.sign(@utf8.encode(input)), padding=false, url_safe=true)
-}
-
-///|
 test "DPoP proofs verify and reject replay and target mismatch" {
-  let scalar : Array[Byte] = []
-  for i in 0..<32 {
-    scalar.push((i + 1).to_byte())
-  }
-  let key = @ecdsa.PrivateKey::new(Bytes::from_array(scalar)) catch {
-    _ => fail("cannot construct the test EC key")
-  }
-  let (x, y) = key.public().xy()
-  let header : Json = {
-    "typ": "dpop+jwt",
-    "alg": "ES256",
-    "jwk": {
-      "kty": "EC",
-      "crv": "P-256",
-      "x": @base64.encode(x, padding=false, url_safe=true),
-      "y": @base64.encode(y, padding=false, url_safe=true),
-    },
-  }
+  let key = rsa_test_key("dpop-es256-replacement")
+  let header = dpop_rsa_header("RS256", key)
   let claims : Json = {
     "htm": "POST",
     "htu": "https://id.example.com/token",
     "iat": Json::number(1000.0),
     "jti": "dpop-1",
   }
-  let proof = test_es256_jwt(header, claims, key)
+  let proof = dpop_test_jwt(header, claims, key)
   let replays : Map[String, Int64] = Map([])
-  let jkt = verify_dpop_proof(
+  let jkt = @oidc.verify_dpop_proof(
     proof,
     "POST",
     "https://id.example.com/token",
@@ -288,7 +250,7 @@ test "DPoP proofs verify and reject replay and target mismatch" {
   )
   assert_false(jkt.is_empty())
   let replayed = Ref(false)
-  (verify_dpop_proof(
+  (@oidc.verify_dpop_proof(
     proof,
     "POST",
     "https://id.example.com/token",
@@ -297,7 +259,7 @@ test "DPoP proofs verify and reject replay and target mismatch" {
     1000L,
   )
   |> ignore) catch {
-    BadInput(_) => replayed.val = true
+    @oidc.DpopInvalid(_) => replayed.val = true
     _ => ()
   }
   assert_true(replayed.val)
@@ -308,8 +270,8 @@ test "DPoP proofs verify and reject replay and target mismatch" {
     "jti": "dpop-2",
   }
   let htu_rejected = Ref(false)
-  (verify_dpop_proof(
-    test_es256_jwt(header, wrong_htu, key),
+  (@oidc.verify_dpop_proof(
+    dpop_test_jwt(header, wrong_htu, key),
     "POST",
     "https://id.example.com/token",
     None,
@@ -317,7 +279,7 @@ test "DPoP proofs verify and reject replay and target mismatch" {
     1000L,
   )
   |> ignore) catch {
-    BadInput(_) => htu_rejected.val = true
+    @oidc.DpopInvalid(_) => htu_rejected.val = true
     _ => ()
   }
   assert_true(htu_rejected.val)
@@ -328,8 +290,8 @@ test "DPoP proofs verify and reject replay and target mismatch" {
     "jti": "dpop-3",
   }
   let ath_rejected = Ref(false)
-  (verify_dpop_proof(
-    test_es256_jwt(header, no_ath, key),
+  (@oidc.verify_dpop_proof(
+    dpop_test_jwt(header, no_ath, key),
     "GET",
     "https://id.example.com/userinfo",
     Some("expected-ath"),
@@ -337,7 +299,7 @@ test "DPoP proofs verify and reject replay and target mismatch" {
     1000L,
   )
   |> ignore) catch {
-    BadInput(_) => ath_rejected.val = true
+    @oidc.DpopInvalid(_) => ath_rejected.val = true
     _ => ()
   }
   assert_true(ath_rejected.val)
@@ -345,24 +307,8 @@ test "DPoP proofs verify and reject replay and target mismatch" {
 
 ///|
 test "the DPoP replay cache drops proofs that can no longer be replayed" {
-  let scalar : Array[Byte] = []
-  for i in 0..<32 {
-    scalar.push((i + 1).to_byte())
-  }
-  let key = @ecdsa.PrivateKey::new(Bytes::from_array(scalar)) catch {
-    _ => fail("cannot construct the test EC key")
-  }
-  let (x, y) = key.public().xy()
-  let header : Json = {
-    "typ": "dpop+jwt",
-    "alg": "ES256",
-    "jwk": {
-      "kty": "EC",
-      "crv": "P-256",
-      "x": @base64.encode(x, padding=false, url_safe=true),
-      "y": @base64.encode(y, padding=false, url_safe=true),
-    },
-  }
+  let key = rsa_test_key("dpop-replay-replacement")
+  let header = dpop_rsa_header("RS256", key)
   let claims : Json = {
     "htm": "POST",
     "htu": "https://id.example.com/token",
@@ -374,8 +320,8 @@ test "the DPoP replay cache drops proofs that can no longer be replayed" {
   for i in 0..<4096 {
     replays["stale-\{i}"] = 1L
   }
-  let jkt = verify_dpop_proof(
-    test_es256_jwt(header, claims, key),
+  let jkt = @oidc.verify_dpop_proof(
+    dpop_test_jwt(header, claims, key),
     "POST",
     "https://id.example.com/token",
     None,
@@ -430,25 +376,9 @@ test "the client certificate thumbprint hashes the decoded certificate" {
 }
 
 ///|
-test "DPoP nonces are required only when the deployment asks" {
-  let scalar : Array[Byte] = []
-  for i in 0..<32 {
-    scalar.push((i + 1).to_byte())
-  }
-  let key = @ecdsa.PrivateKey::new(Bytes::from_array(scalar)) catch {
-    _ => fail("cannot construct the test EC key")
-  }
-  let (x, y) = key.public().xy()
-  let header : Json = {
-    "typ": "dpop+jwt",
-    "alg": "ES256",
-    "jwk": {
-      "kty": "EC",
-      "crv": "P-256",
-      "x": @base64.encode(x, padding=false, url_safe=true),
-      "y": @base64.encode(y, padding=false, url_safe=true),
-    },
-  }
+test "DPoP nonces are required only when the deployment asks for them" {
+  let key = rsa_test_key("dpop-nonce-replacement")
+  let header = dpop_rsa_header("RS256", key)
   let bare : Json = {
     "htm": "POST",
     "htu": "https://id.example.com/token",
@@ -464,8 +394,8 @@ test "DPoP nonces are required only when the deployment asks" {
   }
   // Without the requirement the nonce claim is simply not consulted.
   assert_false(
-    verify_dpop_proof(
-      test_es256_jwt(header, bare, key),
+    @oidc.verify_dpop_proof(
+      dpop_test_jwt(header, bare, key),
       "POST",
       "https://id.example.com/token",
       None,
@@ -474,8 +404,8 @@ test "DPoP nonces are required only when the deployment asks" {
     ).is_empty(),
   )
   let missing = Ref(false)
-  (verify_dpop_proof(
-    test_es256_jwt(header, bare, key),
+  (@oidc.verify_dpop_proof(
+    dpop_test_jwt(header, bare, key),
     "POST",
     "https://id.example.com/token",
     None,
@@ -484,14 +414,14 @@ test "DPoP nonces are required only when the deployment asks" {
     nonce=Some("nonce-a"),
   )
   |> ignore) catch {
-    DpopNonceMissing(_) => missing.val = true
+    @oidc.DpopNonceMissing(_) => missing.val = true
     _ => ()
   }
   assert_true(missing.val)
   // The stamped proof is accepted, but an old nonce is not.
   assert_false(
-    verify_dpop_proof(
-      test_es256_jwt(header, stamped, key),
+    @oidc.verify_dpop_proof(
+      dpop_test_jwt(header, stamped, key),
       "POST",
       "https://id.example.com/token",
       None,
@@ -501,8 +431,8 @@ test "DPoP nonces are required only when the deployment asks" {
     ).is_empty(),
   )
   let stale = Ref(false)
-  (verify_dpop_proof(
-    test_es256_jwt(header, stamped, key),
+  (@oidc.verify_dpop_proof(
+    dpop_test_jwt(header, stamped, key),
     "POST",
     "https://id.example.com/token",
     None,
@@ -511,7 +441,7 @@ test "DPoP nonces are required only when the deployment asks" {
     nonce=Some("nonce-b"),
   )
   |> ignore) catch {
-    DpopNonceMissing(_) => stale.val = true
+    @oidc.DpopNonceMissing(_) => stale.val = true
     _ => ()
   }
   assert_true(stale.val)
@@ -524,13 +454,13 @@ test "the DPoP nonce rotates on expiry and names its challenge" {
     count.val += 1
     "nonce-" + count.val.to_string()
   }
-  let state : DpopNonce = { value: "", expires: 0L, }
-  assert_eq(dpop_nonce_for(state, random, 1000L), "nonce-1")
+  let state : @oidc.DpopNonce = { value: "", expires: 0L, }
+  assert_eq(@oidc.dpop_nonce_for(state, random, 1000L), "nonce-1")
   // Inside the window the same value is handed out.
-  assert_eq(dpop_nonce_for(state, random, 1100L), "nonce-1")
-  assert_eq(dpop_nonce_for(state, random, 1300L), "nonce-2")
-  assert_eq(dpop_nonce_challenge(401), "DPoP error=\"use_dpop_nonce\"")
-  assert_eq(dpop_nonce_challenge(400), "")
+  assert_eq(@oidc.dpop_nonce_for(state, random, 1100L), "nonce-1")
+  assert_eq(@oidc.dpop_nonce_for(state, random, 1300L), "nonce-2")
+  assert_eq(@oidc.dpop_nonce_challenge(401), "DPoP error=\"use_dpop_nonce\"")
+  assert_eq(@oidc.dpop_nonce_challenge(400), "")
 }
 
 ///|
@@ -576,4 +506,84 @@ test "a signed authorization response advertises its JOSE type" {
   assert_true(
     payload is { "code": String("abc"), "aud": String("demo-web"), .. },
   )
+}
+
+///|
+/// A JOSE JWT with an arbitrary header, signed by `key` with the key's own
+/// padding, which is what a DPoP proof needs.
+fn dpop_test_jwt(header : Json, claims : Json, key : @rsa.PrivateKey) -> String {
+  let encoded_header = @base64.encode(
+    @utf8.encode(header.stringify()),
+    padding=false,
+    url_safe=true,
+  )
+  let encoded_payload = @base64.encode(
+    @utf8.encode(claims.stringify()),
+    padding=false,
+    url_safe=true,
+  )
+  let input = encoded_header + "." + encoded_payload
+  input +
+  "." +
+  @base64.encode(key.sign(@utf8.encode(input)), padding=false, url_safe=true)
+}
+
+///|
+test "DPoP proofs verify with an RSA key under RS256" {
+  let claims : Json = {
+    "htm": "POST",
+    "htu": "https://id.example.com/token",
+    "iat": Json::number(1000.0),
+    "jti": "rsa-proof",
+  }
+  let record = @oidc.generate_key("dpop-rsa", 1000L) catch {
+    _ => fail("key generation failed")
+  }
+  let key = record.private_key() catch { _ => fail("key restore failed") }
+  let alg = "RS256"
+  let public = key.public()
+  let n = @base64.encode(public.modulus(), padding=false, url_safe=true)
+  let e = @base64.encode(public.exponent(), padding=false, url_safe=true)
+  let header : Json = {
+    "typ": "dpop+jwt",
+    "alg": alg,
+    "jwk": { "kty": "RSA", "n": n, "e": e },
+  }
+  let proof = dpop_test_jwt(header, claims, key)
+  let jkt = @oidc.verify_dpop_proof(
+    proof,
+    "POST",
+    "https://id.example.com/token",
+    None,
+    Map([]),
+    1000L,
+  )
+  // RFC 7638 over an RSA key sorts `e`, `kty`, `n`.
+  let canonical = "{\"e\":\"" + e + "\",\"kty\":\"RSA\",\"n\":\"" + n + "\"}"
+  assert_eq(
+    jkt,
+    @base64.encode(
+      @sha2.hash(@utf8.encode(canonical), kind=Sha256),
+      padding=false,
+      url_safe=true,
+    ),
+  )
+}
+
+///|
+fn rsa_test_key(kid : String) -> @rsa.PrivateKey raise {
+  let record = @oidc.generate_key(kid, 1000L) catch {
+    _ => fail("key generation failed")
+  }
+  record.private_key() catch {
+    _ => fail("key restore failed")
+  }
+}
+
+///|
+fn dpop_rsa_header(alg : String, key : @rsa.PrivateKey) -> Json {
+  let public = key.public()
+  let n = @base64.encode(public.modulus(), padding=false, url_safe=true)
+  let e = @base64.encode(public.exponent(), padding=false, url_safe=true)
+  { "typ": "dpop+jwt", "alg": alg, "jwk": { "kty": "RSA", "n": n, "e": e } }
 }

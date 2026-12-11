@@ -6,6 +6,8 @@ import {
   "moonbitstack/mooncrypt/hash/sha2",
   "moonbitstack/mooncrypt/mac/hmac",
   "moonbitstack/mooncrypt/rsa",
+  "moonbitstack/mooncrypt/curve",
+  "moonbitstack/mooncrypt/sign/ecdsa",
   "moonbitstack/moonseed",
   "moonbitlang/core/string",
   "moonbitstack/mooncred/jwe",

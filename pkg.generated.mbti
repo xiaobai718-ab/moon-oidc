@@ -32,6 +32,12 @@ pub let device_interval : Int64
 
 pub let device_lifetime : Int64
 
+pub fn dpop_ath(String) -> String
+
+pub fn dpop_nonce_challenge(Int32) -> String
+
+pub fn dpop_nonce_for(DpopNonce, () -> String, Int64) -> String
+
 pub fn form_encode(String) -> String
 
 pub fn generate_key(String, Int64, bits? : Int32) -> KeyRecord raise
@@ -92,9 +98,19 @@ pub fn store_key(String, String) -> String
 
 pub fn store_prefix(String) -> String
 
+pub fn verify_dpop_proof(String, String, String, String?, Map[String, Int64], Int64, nonce? : String?) -> String raise
+
 pub fn verify_password(String, String) -> Bool
 
 // Errors
+pub suberror DpopNonceRejected {
+  DpopNonceMissing(String)
+}
+
+pub suberror DpopRejected {
+  DpopInvalid(String)
+}
+
 pub suberror KeyRestoreFailed {
   KeyRestoreFailed
 }
@@ -248,6 +264,11 @@ pub(all) struct DeviceAuthorization {
   scopes : Array[String]
   status : String
   expires : Int64
+}
+
+pub(all) struct DpopNonce {
+  mut value : String
+  mut expires : Int64
 }
 
 type Interaction

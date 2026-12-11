@@ -124,7 +124,7 @@ async fn main {
     ")",
   )
   let dpop_replays : Map[String, Int64] = Map([])
-  let dpop_nonce : DpopNonce = { value: "", expires: 0L, }
+  let dpop_nonce : @oidc.DpopNonce = { value: "", expires: 0L, }
   server.run_forever(
     (req, conn) => {
       try {
@@ -483,13 +483,13 @@ async fn main {
           let dpop_nonce_value = match
             (req.headers.get("DPoP"), provider.require_dpop_nonce()) {
             (Some(_), true) =>
-              Some(dpop_nonce_for(dpop_nonce, random_id, now()))
+              Some(@oidc.dpop_nonce_for(dpop_nonce, random_id, now()))
             _ => None
           }
           let dpop_jkt = match req.headers.get("DPoP") {
             Some(proof) =>
               Some(
-                verify_dpop_proof(
+                @oidc.verify_dpop_proof(
                   proof,
                   "POST",
                   issuer + "/token",
@@ -498,7 +498,7 @@ async fn main {
                   now(),
                   nonce=dpop_nonce_value,
                 ) catch {
-                  DpopNonceMissing(message) => {
+                  @oidc.DpopNonceMissing(message) => {
                     respond_dpop_nonce(
                       conn,
                       400,
@@ -797,22 +797,22 @@ async fn main {
           let dpop_nonce_value = match
             (req.headers.get("DPoP"), provider.require_dpop_nonce()) {
             (Some(_), true) =>
-              Some(dpop_nonce_for(dpop_nonce, random_id, now()))
+              Some(@oidc.dpop_nonce_for(dpop_nonce, random_id, now()))
             _ => None
           }
           let dpop_jkt = match req.headers.get("DPoP") {
             Some(proof) =>
               Some(
-                verify_dpop_proof(
+                @oidc.verify_dpop_proof(
                   proof,
                   "GET",
                   issuer + "/userinfo",
-                  Some(dpop_ath(token)),
+                  Some(@oidc.dpop_ath(token)),
                   dpop_replays,
                   now(),
                   nonce=dpop_nonce_value,
                 ) catch {
-                  DpopNonceMissing(message) => {
+                  @oidc.DpopNonceMissing(message) => {
                     respond_dpop_nonce(
                       conn,
                       401,
@@ -1622,7 +1622,7 @@ async fn respond_dpop_nonce(
       "Cache-Control": "no-store",
       "Connection": "close",
       "DPoP-Nonce": nonce,
-      "WWW-Authenticate": dpop_nonce_challenge(status),
+      "WWW-Authenticate": @oidc.dpop_nonce_challenge(status),
     })
   } else {
     conn.send_response(status, "Bad Request", extra_headers={

@@ -228,7 +228,7 @@ pub fn Provider::metadata(self : Provider) -> Json {
     "id_token_signing_alg_values_supported": ["RS256"],
     "id_token_encryption_alg_values_supported": ["RSA-OAEP", "RSA-OAEP-256"],
     "id_token_encryption_enc_values_supported": ["A256GCM"],
-    "dpop_signing_alg_values_supported": ["ES256"],
+    "dpop_signing_alg_values_supported": ["ES256", "RS256", "PS256"],
     "token_endpoint_auth_methods_supported": methods,
     "code_challenge_methods_supported": ["S256"],
     "revocation_endpoint": self.issuer + "/revoke",

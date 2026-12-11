@@ -171,7 +171,7 @@
 | §8 | 启用 `require_dpop_nonce` 时，proof 必须带当前 `nonce`，否则 `use_dpop_nonce` + `DPoP-Nonce` 响应头（token 端点 400，受保护资源 401 并附 DPoP challenge） | `DPoP nonces are required only when the deployment asks`、`the DPoP nonce rotates on expiry and names its challenge`（`cmd/server`） | ✅ |
 | §8 | 未启用时不检查 `nonce` claim | `DPoP nonces are required only when the deployment asks` | ✅ |
 | §8 | nonce 轮换：窗口内复用同一值，过期后换新 | `the DPoP nonce rotates on expiry and names its challenge` | ✅ |
-| §4.2 | `RS256`/`PS256` proof | — | ✗（仅 ES256） |
+| §4.2 | `RS256`/`PS256` proof（RSA 公钥内联在 `jwk`，摘要固定 SHA-256） | `a PS256 proof verifies against a PSS-keyed RSA key`（`dpop_wbtest.mbt`）、`DPoP proofs verify with an RSA key under RS256`（`cmd/server`） | ✅ |
 
 ### 2.12 JARM（JWT Secured Authorization Response Mode）
 
@@ -279,7 +279,6 @@
 | 未覆盖项 | 原因 | 后续 |
 | --- | --- | --- |
 | JWE ID Token（`id_token_encrypted_response_alg`） | 已实现（S16，见 §2.14）；仅 `A256GCM` 与 `RSA-OAEP(-256)`，动态注册暂不支持 | 可扩展 CBC-HS 系列与注册元数据 |
-| DPoP proof 的 `RS256`/`PS256` 签名 | 只实现 ES256（mooncrypt 的 ECDSA 可用，RSA 验签已存在，但 proof 用 RSA 尚未接入） | 需要的话可以按 `dpop_signing_alg_values_supported` 扩展 |
 | JARM（`response_mode=jwt`） | 未要求客户端预注册 `authorization_signed_response_alg`，请求即声明支持 | 与上游的已知差异 |
 | UserInfo `claims` 请求参数 | 只按令牌/`scope` 返回 claims，不支持逐项 `essential`/`voluntary` 请求 | 需要 claims 请求模型 |
 | CIBA、VCI/credential、token exchange、implicit | 明确不在 profile 内 | 不做 |
@@ -292,7 +291,7 @@
 ```sh
 moon fmt --check
 moon check --target native --deny-warn
-moon test --target native --deny-warn   # 159 项，含本文引用的全部断言
+moon test --target native --deny-warn   # 161 项，含本文引用的全部断言
 moon build --target native --deny-warn
 ```
 
