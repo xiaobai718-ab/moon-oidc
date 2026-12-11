@@ -108,6 +108,15 @@ pub(all) enum AuthorizationOutcome {
 }
 
 ///|
+/// Why an authorization request never started. `Untrusted` must not be sent to
+/// the redirect_uri at all; `Reported` already carries the response the client
+/// should receive (RFC 6749 §4.1.2.1).
+pub(all) enum AuthorizationFailure {
+  Untrusted(OAuthError)
+  Reported(AuthorizationResponse, OAuthError)
+}
+
+///|
 /// Browser sessions live for eight hours. `consents` remembers, per user and
 /// client, which scopes were approved so repeat requests skip the prompt.
 pub let session_lifetime : Int64 = 8L * 60L * 60L
@@ -141,16 +150,51 @@ pub fn AuthorizationServer::begin(
 /// session with a stored consent issues the code directly; otherwise the request
 /// becomes an interaction that the host completes with a password or a consent
 /// decision.
+pub fn AuthorizationServer::authorize(
+  self : AuthorizationServer,
+  request : AuthorizationRequest,
+  browser : String,
+  session : String?,
+) -> Result[AuthorizationOutcome, AuthorizationFailure] {
+  let trusted = match self.provider.validate_client_and_redirect(request) {
+    Ok(trusted) => trusted
+    Err(error) => return Err(Untrusted(error))
+  }
+  let validated = match validate_authorization_params(trusted, request) {
+    Ok(validated) => validated
+    Err(error) =>
+      return Err(Reported(trusted.error_response(error.error), error))
+  }
+  match self.decide(validated, browser, session) {
+    Ok(outcome) => Ok(outcome)
+    Err(error) => Err(Reported(trusted.error_response(error.error), error))
+  }
+}
+
+///|
+/// Start an authorization request, reporting every rejection as an error value.
+/// A host that can deliver an error response to the client uses `authorize`.
 pub fn AuthorizationServer::begin_session(
   self : AuthorizationServer,
   request : AuthorizationRequest,
   browser : String,
   session : String?,
 ) -> Result[AuthorizationOutcome, OAuthError] {
-  let request = match self.provider.validate_authorization(request) {
-    Ok(request) => request
-    Err(error) => return Err(error)
+  match self.authorize(request, browser, session) {
+    Ok(outcome) => Ok(outcome)
+    Err(Untrusted(error)) => Err(error)
+    Err(Reported(_, error)) => Err(error)
   }
+}
+
+///|
+/// The decision for an already validated request.
+fn AuthorizationServer::decide(
+  self : AuthorizationServer,
+  request : ValidatedAuthorization,
+  browser : String,
+  session : String?,
+) -> Result[AuthorizationOutcome, OAuthError] {
   self.cleanup()
   let now = (self.clock)()
   let signed_in = match session {

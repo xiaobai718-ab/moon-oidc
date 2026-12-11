@@ -186,8 +186,13 @@ async fn main {
             }
             None => (browser, None)
           }
-          match engine.begin_session(request, cookie_browser, session) {
-            Err(e) => respond(conn, 400, @json.ToJson::to_json(e))
+          match engine.authorize(request, cookie_browser, session) {
+            // Only the client's own registered redirect_uri may receive an
+            // error response; anything rejected before that stays local.
+            Err(@oidc.Untrusted(e)) =>
+              respond(conn, 400, @json.ToJson::to_json(e))
+            Err(@oidc.Reported(response, _)) =>
+              send_authorization_response(conn, response)
             Ok(@oidc.Denied(response)) =>
               send_authorization_response(conn, response)
             Ok(@oidc.CodeIssued(response)) => {

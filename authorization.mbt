@@ -58,6 +58,17 @@ pub(all) struct OAuthError {
 }
 
 ///|
+/// The trusted part of an authorization request: this client owns this
+/// redirect_uri, which is what makes an error response deliverable at all.
+priv struct AuthorizedClient {
+  client : Client
+  redirect_uri : String
+  response_type : String
+  response_mode : String?
+  state : String?
+}
+
+///|
 /// Validate before creating a login interaction. Errors must not be redirected
 /// to an unvalidated redirect_uri. PKCE here checks syntax only; verifier hashing
 /// belongs to the future token exchange implementation.
@@ -65,6 +76,21 @@ pub fn Provider::validate_authorization(
   self : Provider,
   request : AuthorizationRequest,
 ) -> Result[ValidatedAuthorization, OAuthError] {
+  let trusted = match self.validate_client_and_redirect(request) {
+    Ok(trusted) => trusted
+    Err(error) => return Err(error)
+  }
+  validate_authorization_params(trusted, request)
+}
+
+///|
+/// First validation phase: the client and its redirect_uri, and nothing else.
+/// Once these are trusted, a later failure may be reported back to the client
+/// instead of shown locally (RFC 6749 §4.1.2.1).
+fn Provider::validate_client_and_redirect(
+  self : Provider,
+  request : AuthorizationRequest,
+) -> Result[AuthorizedClient, OAuthError] {
   let client = match self.client(request.client_id) {
     Some(client) => client
     None => return Err(oauth_error("invalid_request", "Unknown client_id"))
@@ -72,6 +98,23 @@ pub fn Provider::validate_authorization(
   guard client.redirect_uris.contains(request.redirect_uri) else {
     return Err(oauth_error("invalid_request", "Unregistered redirect_uri"))
   }
+  Ok({
+    client,
+    redirect_uri: request.redirect_uri,
+    response_type: request.response_type,
+    response_mode: request.response_mode,
+    state: request.state,
+  })
+}
+
+///|
+/// Second validation phase: everything after the trusted pair, so the caller can
+/// tell a request it may answer from one it must not.
+fn validate_authorization_params(
+  trusted : AuthorizedClient,
+  request : AuthorizationRequest,
+) -> Result[ValidatedAuthorization, OAuthError] {
+  let client = trusted.client
   let response_type = match parse_response_type(request.response_type) {
     Some(response_type) => response_type
     None =>
@@ -245,4 +288,36 @@ fn known_prompt(value : String) -> Bool {
   value == "login" ||
   value == "consent" ||
   value == "select_account"
+}
+
+///|
+/// The client-facing error response for a request that passed the first phase.
+/// A malformed request must not dictate where its own error is delivered, so the
+/// mode is re-resolved and falls back to this response type's default.
+fn AuthorizedClient::error_response(
+  self : AuthorizedClient,
+  error : String,
+) -> AuthorizationResponse {
+  let parameters : Array[(String, String)] = [("error", error)]
+  if self.state is Some(state) {
+    parameters.push(("state", state))
+  }
+  { redirect_uri: self.redirect_uri, parameters, mode: self.error_mode(), }
+}
+
+///|
+fn AuthorizedClient::error_mode(self : AuthorizedClient) -> String {
+  let spec = match parse_response_type(self.response_type) {
+    Some(spec) => spec
+    None => return response_mode_query
+  }
+  match resolve_response_mode(self.response_mode, spec) {
+    Some(mode) => mode
+    None =>
+      if spec.id_token || spec.token {
+        response_mode_fragment
+      } else {
+        response_mode_query
+      }
+  }
 }

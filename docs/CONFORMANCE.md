@@ -23,6 +23,9 @@
 
 | 条款 | 要求 | 证据 | 状态 |
 | --- | --- | --- | --- |
+| §4.1.2.1 | 客户与回调可信时，错误必须经 `redirect_uri` 返回（带 `state` 与合适的响应模式） | `a parameter error is reported through the trusted redirect_uri`、`a rejected request answers where its response type expects`（`s10_wbtest.mbt`） | ✅ |
+| §4.1.2.1 | 未登记 `client_id` / `redirect_uri` 绝不重定向（不得向未验证地址发错误） | `an untrusted client or redirect is answered locally` | ✅ |
+| §4.1.2.1 | 非法 `response_mode` 不能决定自身错误通道；未知 `response_type` 回到 query | `a rejected request answers where its response type expects` | ✅ |
 | §2.3.1 | 认证方式必须与登记的凭据一致 | `client authentication method and secret record must agree` | ✅ |
 | §2.3.1 | 同时给出两种凭据时拒绝 | `resolve_client refuses two credential kinds at once` | ✅ |
 | §2.3.1 | 认证失败不消耗授权码也不泄露 | `wrong client secret burns the code instead of leaving it usable` | ✅ |
@@ -202,13 +205,18 @@
 | `prompt=none` 且 `max_age` 已过期 | `login_required` | `prompt=none reports login_required when max_age has expired` |
 | `prompt=none login` 组合、未知 `prompt`、空 `prompt` | `invalid_request` | `unknown prompt values and negative max_age are request errors` |
 | 负数 `max_age` | `invalid_request` | 同上 |
+| 可信客户端的非法 scope | `invalid_scope` 经 `redirect_uri` 返回，带 `state` | `a parameter error is reported through the trusted redirect_uri` |
+| 非法 `prompt` 值（可信客户端） | `invalid_request` 经 `redirect_uri` 返回（不再落本地 400） | 同上 |
+| 非法 `response_mode` / hybrid 缺 `nonce` | `invalid_request`，且回到该响应类型的默认模式（fragment） | `a rejected request answers where its response type expects` |
+| 不在 profile 内的 `response_type` | `unsupported_response_type`，经 query 返回 | 同上 |
+| 未登记 `client_id` 或 `redirect_uri` | 本地 400，不重定向 | `an untrusted client or redirect is answered locally` |
 | 篡改的快照文档 | 拒绝恢复而不是静默重置 | `a corrupt state document is rejected instead of silently reset` |
 
 ## 4. 未覆盖项与原因
 
 | 未覆盖项 | 原因 | 后续 |
 | --- | --- | --- |
-| 已校验请求的其他参数错误仍以本地 400 返回 | `validate_authorization` 一次性校验全部字段，失败时还没有可供跳转的可信 `redirect_uri`；上游先校验 client/redirect 再重定向错误 | 需要把校验拆成“可信对端”与“其余参数”两阶段 |
+| 缺失必需参数（如 `response_type`、`scope`）仍以本地 400 返回 | HTTP 层构造请求时这些字段就必须有值，而它们的缺失不算“客户端不可信” | 可把缺省值交给引擎，用 `invalid_request` 区分“缺失”与“非法” |
 | JWE ID Token（`id_token_encrypted_response_alg`） | MoonBit 侧没有 JWE 封装（mooncrypt 提供 AES-GCM，但缺 `enc` 算法族与 JWK 密钥管理的组合实现） | 需要先补 JWE 算法包并记录来源与许可证 |
 | mTLS `cnf.x5t#S256` | `tls_client_auth` 只做客户端认证，未把证书指纹写进令牌 | 与 JWE 同期评估（需要证书 DER 解析） |
 | DPoP `DPoP-Nonce` 与 `RS256`/`PS256` proof | 当前只实现 ES256 与无 nonce 模式 | 认证套件的 DPoP 计划需要 nonce |
@@ -225,7 +233,7 @@
 ```sh
 moon fmt --check
 moon check --target native --deny-warn
-moon test --target native --deny-warn   # 120 项，含本文引用的全部断言
+moon test --target native --deny-warn   # 125 项，含本文引用的全部断言
 moon build --target native --deny-warn
 ```
 

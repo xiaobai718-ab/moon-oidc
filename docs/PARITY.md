@@ -116,7 +116,14 @@
 - `prompt=none` 在无会话或 `max_age` 过期时返回 `login_required`，有会话但未记住同意返回 `consent_required`，两者都经 `redirect_uri` 回给客户端，不再落到本地 400；
 - `prompt=login` 强制重新认证（`select_account` 按重新认证处理），`prompt=consent` 强制同意页；未知值、空值或 `none` 与其他值并用为 `invalid_request`；
 - `max_age` 使 `auth_time` 过期的会话强制重认证，负数拒绝；两个参数都经 PAR 与 request object 传递；
-- 已完成（2026-12-09）：请求模型新增 `prompt`/`max_age`，`AuthorizationOutcome` 新增 `Denied` 分支携带错误响应；9 条新断言覆盖上述分支（`s9_wbtest.mbt`），合计 120 项测试。已知差异：其他参数错误的请求仍以本地 400 返回（`CONFORMANCE.md` §4）。
+- 已完成（2026-12-09）：请求模型新增 `prompt`/`max_age`，`AuthorizationOutcome` 新增 `Denied` 分支携带错误响应；9 条新断言覆盖上述分支（`s9_wbtest.mbt`），合计 120 项测试。当时的遗留问题（其他参数错误仍以本地 400 返回）由 S10 修复。
+
+### S10 授权错误的重定向语义
+
+- 校验拆成两阶段：先确认 `client_id` 与 `redirect_uri`（`AuthorizedClient`），再校验其余参数；
+- 第二阶段失败用 `AuthorizationFailure::Reported` 携带可直接发送的 `AuthorizationResponse`（含 `state`；响应模式按响应类型重新判定，非法模式不能决定错误通道），与正常响应走同一发送路径；
+- 第一阶段失败（未知客户端 / 未登记回调）保持 `Untrusted`，宙主只回本地 400，绝不向未验证地址发错误；
+- 已完成（2026-12-09）：`AuthorizationOutcome` 与 `AuthorizationFailure` 分开“决定”与“拒绝”；`begin_session` 仍把失败折成 `OAuthError` 以兼容既有调用，宙主改用 `authorize`；5 条新断言（`s10_wbtest.mbt`），合计 125 项测试。已知窄口：必需参数缺失仍在 HTTP 层构造时返回本地 400。
 
 ## 5. 风险与约束
 

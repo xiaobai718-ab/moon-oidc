@@ -118,6 +118,11 @@ pub struct AppConfig {
 pub fn AppConfig::accounts(Self) -> AccountStore
 pub fn AppConfig::provider(Self) -> Provider
 
+pub(all) enum AuthorizationFailure {
+  Untrusted(OAuthError)
+  Reported(AuthorizationResponse, OAuthError)
+}
+
 pub(all) enum AuthorizationOutcome {
   NeedsLogin(String)
   NeedsConsent(String)
@@ -157,6 +162,7 @@ pub struct AuthorizationServer {
   store : Store
 }
 pub fn AuthorizationServer::approve(Self, String, String, consent~ : Bool) -> Result[AuthorizationResponse, OAuthError]
+pub fn AuthorizationServer::authorize(Self, AuthorizationRequest, String, String?) -> Result[AuthorizationOutcome, AuthorizationFailure]
 pub fn AuthorizationServer::begin(Self, AuthorizationRequest, String) -> Result[String, OAuthError]
 pub fn AuthorizationServer::begin_session(Self, AuthorizationRequest, String, String?) -> Result[AuthorizationOutcome, OAuthError]
 pub fn AuthorizationServer::client_credentials(Self, String, String?, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, dpop_jkt? : String?) -> Result[@json.Json, OAuthError]
