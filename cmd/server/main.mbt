@@ -633,6 +633,40 @@ async fn main {
                   basic=req.headers.get("Authorization") is Some(_),
                 )
             }
+          } else if grant_type == @oidc.grant_type_ciba {
+            let header_subject = req.headers.get("X-Client-Cert-Subject")
+            let (
+              client_id,
+              client_secret,
+              client_assertion,
+              client_assertion_type,
+              tls_subject,
+            ) = resolve_client(
+              req.headers.get("Authorization").unwrap_or(""),
+              fields,
+              header_subject,
+            )
+            let result = engine.ciba_token(
+              required(fields, "auth_req_id"),
+              client_id,
+              client_secret~,
+              client_assertion~,
+              client_assertion_type~,
+              tls_client_subject=tls_subject,
+              dpop_jkt~,
+              mtls_cert~,
+            )
+            // Approval consumes the backchannel request and may issue durable tokens.
+            persist_state(engine, state_path)
+            match result {
+              Ok(tokens) => respond(conn, 200, tokens)
+              Err(e) =>
+                respond_error(
+                  conn,
+                  e,
+                  basic=req.headers.get("Authorization") is Some(_),
+                )
+            }
           } else if grant_type == @oidc.grant_type_client_credentials {
             let header_subject = req.headers.get("X-Client-Cert-Subject")
             let (
@@ -705,6 +739,63 @@ async fn main {
                 engine.device_authorize(
                   client.client_id,
                   fields.get("scope"),
+                  resources=fields.resources,
+                ) {
+                Ok(document) => respond(conn, 200, document)
+                Err(e) =>
+                  respond_error(
+                    conn,
+                    e,
+                    basic=req.headers.get("Authorization") is Some(_),
+                  )
+              }
+            Err(e) =>
+              respond_error(
+                conn,
+                e,
+                basic=req.headers.get("Authorization") is Some(_),
+              )
+          }
+        } else if req.meth == Post && path == "/bc-authorize" {
+          guard req.headers
+            .get("Content-Type")
+            .unwrap_or("")
+            .has_prefix("application/x-www-form-urlencoded") else {
+            raise BadInput(
+              "Expected form-encoded backchannel authentication request",
+            )
+          }
+          let fields = parse_form(read_body(conn))
+          let header_subject = req.headers.get("X-Client-Cert-Subject")
+          let (
+            client_id,
+            client_secret,
+            client_assertion,
+            client_assertion_type,
+            tls_subject,
+          ) = resolve_client(
+            req.headers.get("Authorization").unwrap_or(""),
+            fields,
+            header_subject,
+          )
+          match
+            provider.authenticate_client(
+              client_id,
+              secret=client_secret,
+              assertion=client_assertion,
+              assertion_type=client_assertion_type,
+              tls_subject~,
+              audience=provider.issuer() + "/bc-authorize",
+              now=now(),
+            ) {
+            Ok(client) =>
+              match
+                engine.backchannel_authenticate(
+                  client.client_id,
+                  fields.get("scope"),
+                  login_hint=fields.get("login_hint"),
+                  binding_message=fields.get("binding_message"),
+                  requested_expiry=parse_seconds(fields.get("requested_expiry")),
                   resources=fields.resources,
                 ) {
                 Ok(document) => respond(conn, 200, document)
@@ -1620,6 +1711,22 @@ fn parse_max_age(raw : String?) -> Int64? raise BadInput {
     Some(text) => {
       let value : Int64 = @string.from_str(text) catch {
         _ => raise BadInput("max_age must be an integer")
+      }
+      Some(value)
+    }
+    None => None
+  }
+}
+
+///|
+/// CIBA `requested_expiry`: an optional lifetime in seconds for the backchannel
+/// request. A value that is not an integer is a request error, not a silent
+/// default.
+fn parse_seconds(raw : String?) -> Int64? raise BadInput {
+  match raw {
+    Some(text) => {
+      let value : Int64 = @string.from_str(text) catch {
+        _ => raise BadInput("requested_expiry must be an integer")
       }
       Some(value)
     }

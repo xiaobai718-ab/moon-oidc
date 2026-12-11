@@ -210,6 +210,14 @@
 - 判定点三处，都复用 `session_alive`：`/userinfo` → `invalid_token`；刷新 → `invalid_grant`（且**不消耗**该令牌）；`/introspect` → `active:false`；
 - 关闭时保持旧语义（退出只结束浏览器会话，已签发 JWT 按自身有效期生效），两条断言分别锁住开与关的行为；
 - 已完成（2026-12-09）：2 条新断言（`s21_wbtest.mbt`），合计 175 项测试。
+
+### S22 CIBA（交付模式 poll）
+
+- 新文件 `ciba.mbt`：`backchannel_authenticate` 开一个 120 秒的请求（`requested_expiry` 只能缩短），`ciba_approve` 记录离开通道的审批，`ciba_token` 在 `/token` 上轮询；
+- 语义与 device 流一致：`authorization_pending`、`slow_down`（间隔 +5s）、`access_denied`、`expired_token`，`auth_req_id` 绑定请求它的客户端；
+- `issue_device_tokens` 改名为 `issue_grant_tokens`，device 与 CIBA 共用同一段"签发 access/refresh/ID token"的实现；
+- HTTP 层新增 `POST /bc-authorize`（客户端认证后返回 `auth_req_id`），`/token` 接受 `urn:openid:params:grant-type:ciba`；Discovery 发布端点、`["poll"]` 与 grant；
+- 已完成（2026-12-09）：5 条新断言（`s22_wbtest.mbt`）+ 1 条 Discovery 断言（`provider_wbtest.mbt`），合计 180 项测试。已知限制：只做 `poll`，`ping`/`push` 需要客户端通知端点，未做。
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。

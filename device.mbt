@@ -371,8 +371,10 @@ pub fn AuthorizationServer::device_approve(
 }
 
 ///|
-/// Issue the token-endpoint response for an approved device authorization.
-fn AuthorizationServer::issue_device_tokens(
+/// Issue the token-endpoint response for an approved backend grant (device
+/// authorization or CIBA). Both finish the same way: an access token, a rotating
+/// refresh token and, when the scope carries `openid`, an ID Token.
+fn AuthorizationServer::issue_grant_tokens(
   self : AuthorizationServer,
   client_id : String,
   subject : String,
@@ -517,7 +519,7 @@ pub fn AuthorizationServer::device_token(
         )
       }
       self.delete_device(device_code, current.user_code)
-      self.issue_device_tokens(
+      self.issue_grant_tokens(
         client_id,
         subject,
         auth_time,

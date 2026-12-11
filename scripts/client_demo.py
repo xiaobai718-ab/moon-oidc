@@ -240,7 +240,10 @@ def scenario(base, password):
     metadata = json.loads(body)
     assert status == 200 and metadata['issuer'] == base
     assert set(metadata['grant_types_supported']) == {'authorization_code', 'refresh_token',
-        'client_credentials', 'urn:ietf:params:oauth:grant-type:device_code'}, metadata['grant_types_supported']
+        'client_credentials', 'urn:ietf:params:oauth:grant-type:device_code',
+        'urn:openid:params:grant-type:ciba'}, metadata['grant_types_supported']
+    assert metadata['backchannel_token_delivery_modes_supported'] == ['poll']
+    assert metadata['backchannel_authentication_endpoint'] == base + '/bc-authorize'
     status, body, _ = client.request('/jwks')
     jwks = json.loads(body)
     assert status == 200 and set(jwks['keys'][0]) == {'kty', 'n', 'e', 'use', 'alg', 'kid'}

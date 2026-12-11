@@ -8,12 +8,12 @@
 | --- | --- | --- |
 | 授权流程 | authorization code + PKCE（仅 S256） | 唯一受支持的授权类型组合 |
 | hybrid | `code id_token`、`code token`、`code id_token token` | 响应模式 fragment（默认）/ form_post / query（仅纯 code） |
-| grant | authorization_code、refresh_token、client_credentials、device_code | 无 CIBA、无 pre-authorized_code、无 token exchange |
+| grant | authorization_code、refresh_token、client_credentials、device_code、CIBA | 无 pre-authorized_code、无 token exchange |
 | 客户端认证 | none、client_secret_basic、client_secret_post、client_secret_jwt、private_key_jwt、tls_client_auth | 见 `client_auth_wbtest.mbt` |
 | 令牌 | ID Token = RS256 JWT；Access Token = RS256 JWT；Refresh Token = 不透明且每次轮换 | DPoP（ES256）可绑定 |
 | 扩展 | PAR（RFC 9126）、JAR（RFC 9101）、JARM、动态注册（RFC 7591/7592）、device（RFC 8628）、撤销/内省、RP 发起退出、back-channel logout、DPoP（RFC 9449）、mTLS 绑定、资源指示符（RFC 8707）、加密 ID Token | 无（JWE 已接入） |
 
-**不做（本期边界）**：implicit 单独响应类型、CIBA、VCI/credential 端点。`prompt` 支持 `none`/`login`/`consent`，并把 `select_account` 按重新认证处理（没有账号选择页）；`max_age` 支持强制重认证；开启 `certificate_bound_access_tokens` 时 access/refresh token 会绑定到代理转发的客户端证书；JARM 的四种签名响应模式均已实现。逐条原因见 §4。
+**不做（本期边界）**：implicit 单独响应类型、VCI/credential 端点、CIBA 的 `ping`/`push` 交付模式（只做 `poll`）。`prompt` 支持 `none`/`login`/`consent`，并把 `select_account` 按重新认证处理（没有账号选择页）；`max_age` 支持强制重认证；开启 `certificate_bound_access_tokens` 时 access/refresh token 会绑定到代理转发的客户端证书；JARM 的四种签名响应模式均已实现。逐条原因见 §4。
 
 ## 2. 规范条款 → 测试
 
@@ -109,6 +109,18 @@
 | §3.4 | `access_denied`、`expired_token` | `device authorization reports access_denied and expired_token` | ✅ |
 | §3.4 | device code 绑定请求它的客户端 | `device token is bound to the client that requested it` | ✅ |
 | §3.5 | 未带 `openid` 的 device 授权不签发 ID Token | `device scopes default to the client scopes and profile-only omits ID Token` | ✅ |
+
+### 2.6b CIBA（OpenID Connect CIBA Core 1.0，交付模式 `poll`）
+
+| 条款 | 要求 | 证据 | 状态 |
+| --- | --- | --- | --- |
+| §7.1 | `/bc-authorize` 返回 `auth_req_id`/`expires_in`/`interval`，客户端必须先通过客户端认证 | `an approved backchannel request yields tokens when the client polls`（`s22_wbtest.mbt`） | ✅ |
+| §7.1 | 必须带一个指名用户的 hint（本实现为 `login_hint`），否则 `invalid_request` | `a backchannel request needs a hint and a registered scope` | ✅ |
+| §10.1 | 轮询：未批准 `authorization_pending`；过快 `slow_down` 并扩大间隔；拒绝 `access_denied`；过期 `expired_token` | 同两条 | ✅ |
+| §7.1 | `requested_expiry` 只能缩短生命周期；非正数 → `invalid_request` | `a backchannel request needs a hint and a registered scope` | ✅ |
+| §7.1 | `auth_req_id` 绑定请求它的客户端；其他客户端得到 `invalid_grant` | `a backchannel request is bound to the client that asked` | ✅ |
+| §7.1 | 请求过期后既不能兑换也不能再批准 | `an expired backchannel request reports expired_token` | ✅ |
+| §4 | Discovery 发布 `backchannel_authentication_endpoint`、`backchannel_token_delivery_modes_supported=["poll"]` 与 CIBA grant | `metadata reports configured issuer scopes and only supported grants`（`provider_wbtest.mbt`）、`scripts/client_demo.py` | ✅ |
 
 ### 2.7 PAR（RFC 9126）与 JAR（RFC 9101）
 
@@ -286,6 +298,11 @@
 | `claims` 要求无法提供的 essential claim | `invalid_request` | `userinfo returns only the claims the caller asked for` |
 | `claims` 不是对象 / `userinfo` 不是对象 / 条目不是 null 或对象 | `invalid_request` | 同上 |
 | 篡改的快照文档 | 拒绝恢复而不是静默重置 | `a corrupt state document is rejected instead of silently reset` |
+| CIBA 请求不带 hint / scope 未登记 / 未知客户端 | `invalid_request` / `invalid_scope` / `invalid_client` | `a backchannel request needs a hint and a registered scope` |
+| CIBA 轮询过快 | `slow_down`，间隔 +5s | `an approved backchannel request yields tokens when the client polls` |
+| CIBA 请求被拒绝 | `access_denied` | `a denied backchannel request reports access_denied` |
+| CIBA 请求过期 | `expired_token`，且不能再批准 | `an expired backchannel request reports expired_token` |
+| 用别的客户端兑换 CIBA 请求 | `invalid_grant` | `a backchannel request is bound to the client that asked` |
 | 会话结束后继续使用会话绑定的 access token | `invalid_token`，内省 `active:false` | `a session-bound token stops working when the session ends` |
 | 会话结束后用会话绑定的 refresh token 换新 | `invalid_grant` | 同上 |
 | 注册入口设置了 initial access token 但请求不带/带错凭据 | 401，不入库 | `the registration endpoint is closed once an initial access token is set`（`cmd/server`） |
@@ -297,7 +314,7 @@
 | --- | --- | --- |
 | JWE ID Token（`id_token_encrypted_response_alg`） | 已实现（S16/S19，见 §2.14）：`RSA-OAEP(-256)` 配 `A256GCM` 或 CBC-HMAC 三档 | — |
 | JARM（`response_mode=jwt`） | 未要求客户端预注册 `authorization_signed_response_alg`，请求即声明支持 | 与上游的已知差异 |
-| CIBA、VCI/credential、token exchange、implicit | 明确不在 profile 内 | 不做 |
+| CIBA 的 `ping`/`push` 交付模式、VCI/credential、token exchange、implicit | `poll` 以外的 CIBA 交付模式需要客户端回调与通知端点；其余明确不在 profile 内 | 不做 |
 | 第三方一致性认证 | 没有 OIDF 认证；未运行 conformance suite | 见 §5 |
 
 ## 5. 复现方式
@@ -307,7 +324,7 @@
 ```sh
 moon fmt --check
 moon check --target native --deny-warn
-moon test --target native --deny-warn   # 175 项，含本文引用的全部断言
+moon test --target native --deny-warn   # 180 项，含本文引用的全部断言
 moon build --target native --deny-warn
 ```
 

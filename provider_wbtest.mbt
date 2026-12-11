@@ -236,11 +236,17 @@ test "metadata reports configured issuer scopes and only supported grants" {
   ])
   assert_eq(fields["authorization_signing_alg_values_supported"], ["RS256"])
   assert_eq(fields["scopes_supported"], ["email", "openid", "profile"])
-  // Refresh, device and client-credentials grants are implemented, so they
+  // Refresh, device, client-credentials and CIBA grants are implemented, so they
   // appear alongside the code grant.
   assert_eq(fields["grant_types_supported"], [
     "authorization_code", "refresh_token", "client_credentials", grant_type_device_code,
+    grant_type_ciba,
   ])
+  assert_eq(
+    fields["backchannel_authentication_endpoint"],
+    "https://id.example.com/bc-authorize",
+  )
+  assert_eq(fields["backchannel_token_delivery_modes_supported"], ["poll"])
   assert_eq(
     fields["device_authorization_endpoint"],
     "https://id.example.com/device_authorization",

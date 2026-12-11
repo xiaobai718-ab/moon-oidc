@@ -225,8 +225,11 @@ pub fn Provider::metadata(self : Provider) -> Json {
     "authorization_signing_alg_values_supported": ["RS256"],
     "grant_types_supported": [
       "authorization_code", "refresh_token", "client_credentials", grant_type_device_code,
+      grant_type_ciba,
     ],
     "device_authorization_endpoint": self.issuer + "/device_authorization",
+    "backchannel_authentication_endpoint": self.issuer + "/bc-authorize",
+    "backchannel_token_delivery_modes_supported": ["poll"],
     "subject_types_supported": ["public"],
     "id_token_signing_alg_values_supported": ["RS256"],
     "id_token_encryption_alg_values_supported": ["RSA-OAEP", "RSA-OAEP-256"],
