@@ -148,6 +148,13 @@
 - Discovery 发布 `response_modes_supported`（含 `.jwt`）与 `authorization_signing_alg_values_supported: ["RS256"]`；
 - 已完成（2026-12-09）：6 条新断言（`s13_wbtest.mbt` 5 条 + 宙主 typ 单测），合计 145 项测试。已知差异：不要求客户端预注册 `authorization_signed_response_alg`。
 
+### S14 UserInfo 的 scope 参数
+
+- `userinfo` 新增可选 `scope`：按空格拆分、逐项校验字符集，只返回这些 scope 对应的 claims；不传时仍返回令牌授予的全部 claims；
+- 请求未授予的 scope 返回 `insufficient_scope`（HTTP 403），描述里点名缺失项；含非法字符或为空返回 `invalid_request`（HTTP 400）；非 401 的错误不再伪装成 `invalid_token`；
+- 宿主在 `/userinfo` 解析查询串的 `scope` 并传入；403 的 `WWW-Authenticate` 改为通用挑战（具体缺失项在 JSON 描述里）；
+- 已完成（2026-12-09）：3 条新断言（`s14_wbtest.mbt`）与宿主错误映射断言更新，合计 148 项测试。仍未做：`claims` 请求参数。
+
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析在 MoonBit 生态尚不完整，S7 可能被迫先实现算法，属于最大不确定项。

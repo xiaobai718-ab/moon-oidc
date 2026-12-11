@@ -777,6 +777,12 @@ async fn main {
             handle_registration_manage(conn, provider, req, client_id, now())
           }
         } else if req.meth == Get && path == "/userinfo" {
+          let query = req.path.split("?").collect()
+          let params = if query.length() == 2 {
+            parse_form(query[1].to_owned())
+          } else {
+            Map([])
+          }
           let auth = req.headers.get("Authorization").unwrap_or("")
           let token = if auth.has_prefix("Bearer ") {
             auth[7:].to_owned()
@@ -821,7 +827,13 @@ async fn main {
             provider.cert_bound_tokens(),
             req.headers.get("X-Client-Cert"),
           )
-          match engine.userinfo(token, dpop_jkt~, mtls_cert~) {
+          match
+            engine.userinfo(
+              token,
+              dpop_jkt~,
+              mtls_cert~,
+              scope=params.get("scope"),
+            ) {
             Ok(info) => respond(conn, 200, info)
             Err(e) => {
               let (status, status_text, challenge) = userinfo_error_response(
@@ -1536,12 +1548,14 @@ async fn respond(
 }
 
 ///|
-/// RFC 6750 §3.1: a token that authenticated but lacks the required scope
-/// answers 403 and names the scope; every other UserInfo failure is an
+/// RFC 6750 §3.1: a token that authenticated but lacks the requested scope
+/// answers 403, a malformed request 400, and any other UserInfo failure is an
 /// invalid token and answers 401.
 fn userinfo_error_response(error : String) -> (Int32, String, String) {
   if error == "insufficient_scope" {
-    (403, "Forbidden", "Bearer error=\"insufficient_scope\", scope=\"openid\"")
+    (403, "Forbidden", "Bearer error=\"insufficient_scope\"")
+  } else if error == "invalid_request" {
+    (400, "Bad Request", "Bearer error=\"invalid_request\"")
   } else {
     (401, "Unauthorized", "Bearer error=\"invalid_token\"")
   }

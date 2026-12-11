@@ -1693,6 +1693,7 @@ pub fn AuthorizationServer::userinfo(
   token : String,
   dpop_jkt~ : String? = None,
   mtls_cert~ : String? = None,
+  scope~ : String? = None,
 ) -> Result[Json, OAuthError] {
   let granted = match (self.store.get)(store_key("access", token)) {
     Some(record) => grant_restore(record)
@@ -1721,7 +1722,41 @@ pub fn AuthorizationServer::userinfo(
       ),
     )
   }
-  match self.accounts.claims(grant.subject, grant.request.scopes) {
+  // OIDC Core 5.3.1: a caller may narrow the answer with `scope`. Asking for
+  // something the token was not granted is an error, never a silent partial
+  // answer, so the client learns its token is too narrow.
+  let requested = match scope {
+    Some(raw) => {
+      let parts : Array[String] = []
+      for part in raw.split(" ") {
+        if part.length() == 0 {
+          continue
+        }
+        let value = part.to_owned()
+        guard valid_scope_token(value) else {
+          return Err(
+            oauth_error("invalid_request", "scope contains invalid characters"),
+          )
+        }
+        parts.push(value)
+      }
+      guard !parts.is_empty() else {
+        return Err(oauth_error("invalid_request", "scope must not be empty"))
+      }
+      parts
+    }
+    None => grant.request.scopes.copy()
+  }
+  let missing = requested.filter(item => !grant.request.scopes.contains(item))
+  guard missing.is_empty() else {
+    return Err(
+      oauth_error(
+        "insufficient_scope",
+        "Access token is missing the requested scope: " + missing.join(" "),
+      ),
+    )
+  }
+  match self.accounts.claims(grant.subject, requested) {
     Some(claims) => Ok(Json::object(claims))
     None =>
       Err(

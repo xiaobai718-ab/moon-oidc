@@ -384,10 +384,14 @@ test "the DPoP replay cache drops proofs that can no longer be replayed" {
 }
 
 ///|
-test "userinfo maps a scope shortfall to 403 and names the scope" {
+test "userinfo maps scope failures to 403 and malformed requests to 400" {
   assert_eq(
     userinfo_error_response("insufficient_scope"),
-    (403, "Forbidden", "Bearer error=\"insufficient_scope\", scope=\"openid\""),
+    (403, "Forbidden", "Bearer error=\"insufficient_scope\""),
+  )
+  assert_eq(
+    userinfo_error_response("invalid_request"),
+    (400, "Bad Request", "Bearer error=\"invalid_request\""),
   )
   assert_eq(
     userinfo_error_response("invalid_token"),

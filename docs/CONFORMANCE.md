@@ -74,10 +74,11 @@
 | 3.2.2.9 | `at_hash` 绑定前通道 access token | `hybrid responses carry the requested front-channel artifacts` | ✅ |
 | 3.1.2.1 | 不在 profile 内的 `response_type` 拒绝 | `implicit response type is outside this code flow profile` | ✅ |
 | 3.1.2.1 | hybrid 响应类型无序集合 | `hybrid response types are order independent and modes are checked` | ✅ |
-| 5.3.1 | UserInfo 只接受带 `openid` scope 的令牌 | `userinfo requires a token issued with the openid scope`（`s8_wbtest.mbt`）、`userinfo maps a scope shortfall to 403 and names the scope`（`cmd/server`） | ✅ |
+| 5.3.1 | UserInfo 只接受带 `openid` scope 的令牌 | `userinfo requires a token issued with the openid scope`（`s8_wbtest.mbt`）、`userinfo maps scope failures to 403 and malformed requests to 400`（`cmd/server`） | ✅ |
+| 5.3.1 | UserInfo `scope` 参数收窄返回的 claims；请求未授权的 scope → `insufficient_scope`（403，描述里点名缺失项）；非法字符/空值 → `invalid_request`（400） | `userinfo narrows its claims to the requested scope`、`userinfo rejects a scope the token was not granted`、`userinfo rejects a malformed scope parameter`（`s14_wbtest.mbt`） | ✅ |
 | 5.3.2 | 无效/过期令牌 → `invalid_token` | `valid token grants access until expiry` | ✅ |
 | 5.4 | 按授权 scope 过滤 claims | `userinfo releases only authorized scope claims`、`profile claims follow the granted scopes of that user` | ✅ |
-| — | UserInfo 的 `scope` 参数与 `claims` 参数 | — | ✗ |
+| — | UserInfo 的 `claims` 请求参数 | — | ✗ |
 
 ### 2.4 Discovery / 元数据
 
@@ -216,7 +217,9 @@
 | request object 签名错误 / `aud` 不符 / 过期 | `invalid_request` | `request objects verify signatures audience and client binding` |
 | 注册元数据自相矛盾 | 拒绝并说明字段 | `dynamic registration rejects inconsistent metadata` |
 | `id_token_hint` 签名错误 / issuer 不符 / 已过期 | 拒绝退出 | `id_token_hint verifies signature issuer and expiry` |
-| UserInfo 用无 `openid` scope 的令牌 | `insufficient_scope`，HTTP 403 并声明所需 scope | `userinfo requires a token issued with the openid scope`、`userinfo maps a scope shortfall to 403 and names the scope` |
+| UserInfo 用无 `openid` scope 的令牌 | `insufficient_scope`，HTTP 403 | `userinfo requires a token issued with the openid scope`、`userinfo maps scope failures to 403 and malformed requests to 400` |
+| UserInfo 请求未授权的 scope | `insufficient_scope`，描述里点名缺失的 scope | `userinfo rejects a scope the token was not granted` |
+| UserInfo 的 `scope` 含非法字符或为空 | `invalid_request`，HTTP 400 | `userinfo rejects a malformed scope parameter` |
 | DPoP proof 重放 | 拒绝 | `DPoP proofs verify and reject replay and target mismatch` |
 | DPoP `htu` 与实际端点不符 | 拒绝 | 同上 |
 | DPoP 缺 `ath` | 拒绝 | 同上 |
@@ -251,7 +254,7 @@
 | DPoP proof 的 `RS256`/`PS256` 签名 | 只实现 ES256（mooncrypt 的 ECDSA 可用，RSA 验签已存在，但 proof 用 RSA 尚未接入） | 需要的话可以按 `dpop_signing_alg_values_supported` 扩展 |
 | JARM（`response_mode=jwt`） | 未要求客户端预注册 `authorization_signed_response_alg`，请求即声明支持 | 与上游的已知差异 |
 | RFC 8707 resource indicators | AT 的 `aud` 恒为 `client_id`；UserInfo 不做 audience 限制 | 需要资源注册模型 |
-| UserInfo `scope` 参数与 `claims` 请求参数 | 只按令牌 scope 返回全部可用 claims | 需要 claims 请求模型 |
+| UserInfo `claims` 请求参数 | 只按令牌/`scope` 返回 claims，不支持逐项 `essential`/`voluntary` 请求 | 需要 claims 请求模型 |
 | CIBA、VCI/credential、token exchange、implicit | 明确不在 profile 内 | 不做 |
 | 第三方一致性认证 | 没有 OIDF 认证；未运行 conformance suite | 见 §5 |
 
@@ -262,7 +265,7 @@
 ```sh
 moon fmt --check
 moon check --target native --deny-warn
-moon test --target native --deny-warn   # 145 项，含本文引用的全部断言
+moon test --target native --deny-warn   # 148 项，含本文引用的全部断言
 moon build --target native --deny-warn
 ```
 
