@@ -163,7 +163,7 @@ GitHub Actions 在 main 推送、PR 和手动触发时，使用固定的 MoonBit
 | GET /jwks | RSA 公钥，不含私钥 |
 | GET /authorize | 按客户端校验回调与 scope；code 与三种 hybrid；`query`/`fragment`/`form_post`；支持 `request_uri`（PAR）与 `request`（JAR）；`prompt=none`/`login`/`consent` 与 `max_age`；参数错误经可信 `redirect_uri` 返回（带 `state`）；JARM 签名响应（`query.jwt`/`fragment.jwt`/`form_post.jwt`）；创建浏览器绑定的登录交互 |
 | POST /login | 账号适配器校验 PBKDF2 密码；明确允许/拒绝授权；检查 interaction、HttpOnly cookie 与 Origin |
-| POST /token | 五种授权类型：authorization_code、refresh_token、client_credentials、device_code、CIBA（`urn:openid:params:grant-type:ciba`）；六种客户端认证方式；Access Token 为 RS256 JWT，可带 ES256 DPoP 绑定（`cnf.jkt`）；`resource` 指示符决定 `aud`（RFC 8707，可重复，多个资源时是数组） |
+| POST /token | 七种授权类型：authorization_code、refresh_token、client_credentials、device_code、CIBA（`urn:openid:params:grant-type:ciba`）、token exchange（`urn:ietf:params:oauth:grant-type:token-exchange`）、pre-authorized_code（`urn:ietf:params:oauth:grant-type:pre-authorized_code`）；六种客户端认证方式；Access Token 为 RS256 JWT，可带 DPoP 绑定（`cnf.jkt`）；`resource` 指示符决定 `aud`（RFC 8707，可重复，多个资源时是数组） |
 | POST /revoke | RFC 7009 撤销，需客户端认证；只能撤销自己名下的令牌，未知令牌也返回 200 |
 | POST /introspect | RFC 7662 内省，需 confidential 客户端认证，只回应自己名下的令牌 |
 | POST /par | RFC 9126 推送授权请求；客户端认证后返回 90 秒一次性 `request_uri` |
@@ -173,6 +173,8 @@ GitHub Actions 在 main 推送、PR 和手动触发时，使用固定的 MoonBit
 | GET /end_session | RP 发起退出：校验已登记的 `post_logout_redirect_uri` 与 `id_token_hint`，结束会话、向注册了 `backchannel_logout_uri` 的客户端发送注销令牌并发重定向 |
 | GET /userinfo | 需带 `openid` scope 的 Access Token（否则 `insufficient_scope` 与 403）；可用 `scope` 收窄、用 `claims` 逐项点名（`essential` 缺失即 400）；DPoP 绑定的令牌必须附匹配 proof（含 `ath`），证书绑定的令牌必须附匹配证书 |
 | GET /health | 阶段自述与客户端/账号数量，供本地与 CI 探测 |
+| GET /.well-known/openid-credential-issuer | OID4VCI 发现文档：`credential_issuer`、`credential_endpoint`、`credential_configurations_supported` |
+| POST /credential | 用带 `c_nonce` 的 Access Token 换取 JWT-VC：`proof` 必须是内联 JWK 的 JWS（ES256/RS256/PS256），`aud` 为本 issuer、`nonce` 未用过；成功后返回新 `c_nonce` |
 
 登录交互有效 300 秒，授权码 60 秒，Access Token 600 秒（RS256 JWT，含 `aud`/`scope`/`client_id`/`jti`，会话流带 `sid`），Refresh Token 30 天且每次刷新轮换，浏览器会话 8 小时；PAR 的 `request_uri` 90 秒一次性，device code 10 分钟。同一浏览器登录一次后，后续授权请求复用会话：已记住同意的客户端直接发码，未记住的只显示同意页（不再要密码）。退出只结束浏览器会话，不会让已签发的 JWT 立即失效。交互/code/access/refresh 均使用 OS 256-bit 随机数，熵源失败即停止；授权码重放会撤销关联 Access Token，Refresh Token 重放会撤销整个 token family。DPoP（ES256）绑定写入 `cnf.jkt`，绑定的 access/refresh 令牌必须带匹配 proof，proof 重放被拒绝。登录最多 5 次密码尝试；请求读取有大小与超时限制，重复参数被拒绝，状态设有数量上限及过期清理。服务不记录密码或凭据。
 
