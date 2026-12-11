@@ -43,6 +43,47 @@ pub let response_mode_fragment : String = "fragment"
 pub let response_mode_form_post : String = "form_post"
 
 ///|
+/// JARM: the whole response is sealed into a signed JWT delivered by the
+/// corresponding plain mode.
+pub let response_mode_query_jwt : String = "query.jwt"
+
+///|
+pub let response_mode_fragment_jwt : String = "fragment.jwt"
+
+///|
+pub let response_mode_form_post_jwt : String = "form_post.jwt"
+
+///|
+/// Whether this mode carries a signed JWT response (JARM).
+fn jwt_response_mode(mode : String) -> Bool {
+  mode.has_suffix(".jwt")
+}
+
+///|
+/// The plain mode that physically carries the response. Only called with modes
+/// `resolve_response_mode` already accepted.
+fn delivery_mode(mode : String) -> String {
+  match response_mode_kind(mode) {
+    Some(plain) => plain
+    None => response_mode_query
+  }
+}
+
+///|
+/// The plain mode behind a (possibly signed) response mode.
+fn response_mode_kind(mode : String) -> String? {
+  match mode {
+    "query" => Some(response_mode_query)
+    "query.jwt" => Some(response_mode_query)
+    "fragment" => Some(response_mode_fragment)
+    "fragment.jwt" => Some(response_mode_fragment)
+    "form_post" => Some(response_mode_form_post)
+    "form_post.jwt" => Some(response_mode_form_post)
+    _ => None
+  }
+}
+
+///|
 /// The response-type set after validation. Only combinations that include
 /// `code` are in this profile; `id_token` and `token` select hybrid responses.
 priv struct ResponseTypeSpec {
@@ -244,28 +285,25 @@ fn ResponseTypeSpec::value(self : ResponseTypeSpec) -> String {
 ///|
 /// Resolve the effective response mode. A hybrid response defaults to fragment;
 /// query is refused when an access token or ID Token would land in the URL.
+/// JARM's bare `jwt` means the signed form of that same default, and the signed
+/// modes follow the same query restriction.
 fn resolve_response_mode(
   requested : String?,
   response_type : ResponseTypeSpec,
 ) -> String? {
+  let hybrid = response_type.id_token || response_type.token
   let mode = match requested {
-    Some(mode) => mode
-    None =>
-      if response_type.id_token || response_type.token {
-        response_mode_fragment
+    Some("jwt") =>
+      if hybrid {
+        response_mode_fragment_jwt
       } else {
-        response_mode_query
+        response_mode_query_jwt
       }
+    Some(mode) => mode
+    None => if hybrid { response_mode_fragment } else { response_mode_query }
   }
-  guard mode == response_mode_query ||
-    mode == response_mode_fragment ||
-    mode == response_mode_form_post else {
-    return None
-  }
-  guard mode != response_mode_query ||
-    (!response_type.id_token && !response_type.token) else {
-    return None
-  }
+  guard response_mode_kind(mode) is Some(plain) else { return None }
+  guard plain != response_mode_query || !hybrid else { return None }
   Some(mode)
 }
 
@@ -328,15 +366,39 @@ fn AuthorizedClient::error_response(
 }
 
 ///|
+/// Whether the client asked for a JARM response, so a rejection can keep that
+/// channel instead of silently downgrading it.
+fn AuthorizedClient::wants_jwt(self : AuthorizedClient) -> Bool {
+  match self.response_mode {
+    Some("jwt") => true
+    Some(mode) => jwt_response_mode(mode)
+    None => false
+  }
+}
+
+///|
 fn AuthorizedClient::error_mode(self : AuthorizedClient) -> String {
   let spec = match parse_response_type(self.response_type) {
     Some(spec) => spec
-    None => return response_mode_query
+    None =>
+      return if self.wants_jwt() {
+        response_mode_query_jwt
+      } else {
+        response_mode_query
+      }
   }
   match resolve_response_mode(self.response_mode, spec) {
     Some(mode) => mode
     None =>
-      if spec.id_token || spec.token {
+      // The requested mode is illegal for this response type: fall back to the
+      // default, keeping the client's JARM expectation when it asked for one.
+      if self.wants_jwt() {
+        if spec.id_token || spec.token {
+          response_mode_fragment_jwt
+        } else {
+          response_mode_query_jwt
+        }
+      } else if spec.id_token || spec.token {
         response_mode_fragment
       } else {
         response_mode_query

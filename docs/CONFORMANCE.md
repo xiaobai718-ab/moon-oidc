@@ -11,9 +11,9 @@
 | grant | authorization_code、refresh_token、client_credentials、device_code | 无 CIBA、无 pre-authorized_code、无 token exchange |
 | 客户端认证 | none、client_secret_basic、client_secret_post、client_secret_jwt、private_key_jwt、tls_client_auth | 见 `client_auth_wbtest.mbt` |
 | 令牌 | ID Token = RS256 JWT；Access Token = RS256 JWT；Refresh Token = 不透明且每次轮换 | DPoP（ES256）可绑定 |
-| 扩展 | PAR（RFC 9126）、JAR（RFC 9101）、动态注册（RFC 7591/7592）、device（RFC 8628）、撤销/内省、RP 发起退出、back-channel logout、DPoP（RFC 9449） | JWE、JARM、RFC 8707 未实现 |
+| 扩展 | PAR（RFC 9126）、JAR（RFC 9101）、JARM、动态注册（RFC 7591/7592）、device（RFC 8628）、撤销/内省、RP 发起退出、back-channel logout、DPoP（RFC 9449）、mTLS 绑定 | JWE ID Token、RFC 8707 未实现 |
 
-**不做（本期边界）**：implicit 单独响应类型、CIBA、VCI/credential 端点、JARM、JWE ID Token、resource indicators。`prompt` 支持 `none`/`login`/`consent`，并把 `select_account` 按重新认证处理（没有账号选择页）；`max_age` 支持强制重认证；开启 `certificate_bound_access_tokens` 时 access/refresh token 会绑定到代理转发的客户端证书。逐条原因见 §4。
+**不做（本期边界）**：implicit 单独响应类型、CIBA、VCI/credential 端点、JWE ID Token、resource indicators。`prompt` 支持 `none`/`login`/`consent`，并把 `select_account` 按重新认证处理（没有账号选择页）；`max_age` 支持强制重认证；开启 `certificate_bound_access_tokens` 时 access/refresh token 会绑定到代理转发的客户端证书；JARM 的四种签名响应模式均已实现。逐条原因见 §4。
 
 ## 2. 规范条款 → 测试
 
@@ -86,6 +86,7 @@
 | OIDC Discovery §3 | 只发布实际启用的 grant/response_type/scope | `metadata reports configured issuer scopes and only supported grants` | ✅ |
 | OIDC Discovery §3 | `token_endpoint_auth_methods_supported` 反映实际配置 | `metadata advertises only the client authentication methods in use` | ✅ |
 | RFC 8705 §3.3 | 只在启用时发布 `tls_client_certificate_bound_access_tokens` | `metadata publishes certificate-bound tokens only when enforced`（`s11_wbtest.mbt`） | ✅ |
+| JARM §5 | `response_modes_supported` 含 `.jwt` 模式，`authorization_signing_alg_values_supported` 发布 | `metadata reports configured issuer scopes and only supported grants`（含该断言） | ✅ |
 | RFC 8414 | `dpop_signing_alg_values_supported` | `metadata reports configured issuer scopes and only supported grants`（含该断言） | ✅ |
 | OIDC Discovery §3 | issuer 为 https 且无歧义 | `issuer rejects insecure and ambiguous origins`、`HTTP development requires explicit loopback opt in` | ✅ |
 
@@ -171,6 +172,18 @@
 | §8 | nonce 轮换：窗口内复用同一值，过期后换新 | `the DPoP nonce rotates on expiry and names its challenge` | ✅ |
 | §4.2 | `RS256`/`PS256` proof | — | ✗（仅 ES256） |
 
+### 2.12 JARM（JWT Secured Authorization Response Mode）
+
+| 条款 | 要求 | 证据 | 状态 |
+| --- | --- | --- | --- |
+| §2.3 | `query.jwt`/`fragment.jwt`/`form_post.jwt`/`jwt` 把响应参数封装进签名的 `response` 参数，仍由对应普通模式传送 | `a jwt response mode seals the code flow response`、`form_post.jwt delivers the sealed response by form`（`s13_wbtest.mbt`） | ✅ |
+| §2.3.2 | JWT 带 `iss`/`aud`（client_id）/`iat`/`exp` 与全部响应参数 | `a jwt response mode seals the code flow response` | ✅ |
+| §2.3.1 | 响应 JWT 的 `typ` 为 `oauth-authz-resp+jwt`（宿主专用签名器） | `a signed authorization response advertises its JOSE type`（`cmd/server`） | ✅ |
+| §2.3.2 | hybrid 的前通道产物（code/id_token/access_token）在封装里 | `a sealed hybrid response carries the front-channel artifacts` | ✅ |
+| §2.3.2 | 错误响应同样封装（`access_denied`、参数错误） | `a denied consent is sealed too`、`a rejection keeps the JARM channel when the mode was illegal` | ✅ |
+| §2.2 | `query.jwt` 不得用于 hybrid；非法模式回落到该响应类型的签名默认 | `query.jwt is refused for a hybrid response type` | ✅ |
+| — | 不要求客户端预注册 `authorization_signed_response_alg`（上游按该元数据启用）；请求即声明支持 | 同上（与上游的差异） | ◐ |
+
 ## 3. 关键负向用例清单
 
 按“攻击面 → 期望结论 → 证据”排列。每一条都在 `moon test --target native --deny-warn` 内执行，不依赖外部进程。
@@ -225,6 +238,9 @@
 | 证书绑定的 refresh 令牌缺证书 | `invalid_grant`，且不消耗令牌 | `a certificate-bound refresh token needs the same certificate` |
 | 开启证书绑定但未信任代理 | 配置阶段拒绝 | `certificate binding without a trusted proxy is refused` |
 | DPoP proof 缺当前 nonce / 带旧 nonce（启用 `require_dpop_nonce` 时） | `use_dpop_nonce` + `DPoP-Nonce` 头 | `DPoP nonces are required only when the deployment asks` |
+| 请求 `query.jwt` 但响应类型是 hybrid | `invalid_request`，且仍以 `fragment.jwt` 封装 | `query.jwt is refused for a hybrid response type` |
+| 拒绝同意（JARM 请求） | `access_denied` 封在签名响应里，带 `state` | `a denied consent is sealed too` |
+| 参数错误（JARM 请求） | `invalid_scope` 封在签名响应里 | `a rejection keeps the JARM channel when the mode was illegal` |
 | 篡改的快照文档 | 拒绝恢复而不是静默重置 | `a corrupt state document is rejected instead of silently reset` |
 
 ## 4. 未覆盖项与原因
@@ -233,7 +249,7 @@
 | --- | --- | --- |
 | JWE ID Token（`id_token_encrypted_response_alg`） | MoonBit 侧没有 JWE 封装（mooncrypt 提供 AES-GCM，但缺 `enc` 算法族与 JWK 密钥管理的组合实现） | 需要先补 JWE 算法包并记录来源与许可证 |
 | DPoP proof 的 `RS256`/`PS256` 签名 | 只实现 ES256（mooncrypt 的 ECDSA 可用，RSA 验签已存在，但 proof 用 RSA 尚未接入） | 需要的话可以按 `dpop_signing_alg_values_supported` 扩展 |
-| JARM（`response_mode=jwt`） | 未实现 JWT 化授权响应 | 非本期 |
+| JARM（`response_mode=jwt`） | 未要求客户端预注册 `authorization_signed_response_alg`，请求即声明支持 | 与上游的已知差异 |
 | RFC 8707 resource indicators | AT 的 `aud` 恒为 `client_id`；UserInfo 不做 audience 限制 | 需要资源注册模型 |
 | UserInfo `scope` 参数与 `claims` 请求参数 | 只按令牌 scope 返回全部可用 claims | 需要 claims 请求模型 |
 | CIBA、VCI/credential、token exchange、implicit | 明确不在 profile 内 | 不做 |
@@ -246,7 +262,7 @@
 ```sh
 moon fmt --check
 moon check --target native --deny-warn
-moon test --target native --deny-warn   # 138 项，含本文引用的全部断言
+moon test --target native --deny-warn   # 145 项，含本文引用的全部断言
 moon build --target native --deny-warn
 ```
 

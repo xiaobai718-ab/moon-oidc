@@ -74,9 +74,15 @@ pub fn request_object_client_id(String) -> String?
 
 pub let response_mode_form_post : String
 
+pub let response_mode_form_post_jwt : String
+
 pub let response_mode_fragment : String
 
+pub let response_mode_fragment_jwt : String
+
 pub let response_mode_query : String
+
+pub let response_mode_query_jwt : String
 
 pub fn retire_active(Array[KeyRecord], Int64) -> Array[KeyRecord]
 
@@ -160,6 +166,7 @@ pub struct AuthorizationServer {
   sign : (@json.Json) -> String
   pending : Map[String, Interaction]
   store : Store
+  // private fields
 }
 pub fn AuthorizationServer::approve(Self, String, String, consent~ : Bool) -> Result[AuthorizationResponse, OAuthError]
 pub fn AuthorizationServer::authorize(Self, AuthorizationRequest, String, String?) -> Result[AuthorizationOutcome, AuthorizationFailure]
@@ -185,6 +192,7 @@ pub fn AuthorizationServer::refresh(Self, String, String, client_secret? : Strin
 pub fn AuthorizationServer::restore(Self, @json.Json) -> Result[Unit, String]
 pub fn AuthorizationServer::revoke(Self, String, String) -> Unit
 pub fn AuthorizationServer::session(Self, String) -> Session?
+pub fn AuthorizationServer::set_response_signer(Self, (@json.Json) -> String) -> Unit
 pub fn AuthorizationServer::snapshot(Self) -> @json.Json
 pub fn AuthorizationServer::userinfo(Self, String, dpop_jkt? : String?, mtls_cert? : String?) -> Result[@json.Json, OAuthError]
 
@@ -316,5 +324,6 @@ pub(all) struct ValidatedAuthorization {
 }
 
 // Type aliases
+pub type JwtSigner = (@json.Json) -> String
 
 // Traits

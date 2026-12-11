@@ -139,6 +139,15 @@
 - 服务持有单个轮换 nonce（5 分钟）：过期或被替换后，旧 nonce 的 proof 会收到 `use_dpop_nonce`——token 端点回 400，受保护资源回 401 并在 `WWW-Authenticate` 里声明方案，两者都带 `DPoP-Nonce` 供客户端重试；
 - 已完成（2026-12-09）：3 条新断言（nonce 必需/可选、轮换与 challenge、配置解析），合计 138 项测试。仍未做：DPoP 的 `RS256`/`PS256` proof（仅 ES256）。
 
+### S13 JARM（JWT Secured Authorization Response Mode）
+
+- 新增四种响应模式：`query.jwt`、`fragment.jwt`、`form_post.jwt` 与裸 `jwt`（按响应类型取签名默认）；`query.jwt` 与 `query` 一样不得承载 hybrid；
+- 引擎把全部响应参数（含错误）封装进签名 JWT：`iss`/`aud`（client_id）/`iat`/`exp` 加每个参数，由单一 `response` 参数按普通模式传送；
+- `AuthorizationServer::set_response_signer` 让宙主用带 `typ: oauth-authz-resp+jwt` 的签名器，其余令牌仍用 `sign`；
+- 拒绝时保持 JARM 通道：非法模式回落到该响应类型的签名默认，不会静默降级为明文；
+- Discovery 发布 `response_modes_supported`（含 `.jwt`）与 `authorization_signing_alg_values_supported: ["RS256"]`；
+- 已完成（2026-12-09）：6 条新断言（`s13_wbtest.mbt` 5 条 + 宙主 typ 单测），合计 145 项测试。已知差异：不要求客户端预注册 `authorization_signed_response_alg`。
+
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析在 MoonBit 生态尚不完整，S7 可能被迫先实现算法，属于最大不确定项。

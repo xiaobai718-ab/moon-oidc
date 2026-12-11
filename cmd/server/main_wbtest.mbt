@@ -525,3 +525,48 @@ test "the DPoP nonce rotates on expiry and names its challenge" {
   assert_eq(dpop_nonce_challenge(401), "DPoP error=\"use_dpop_nonce\"")
   assert_eq(dpop_nonce_challenge(400), "")
 }
+
+///|
+test "a signed authorization response advertises its JOSE type" {
+  let record = @oidc.generate_key("jarm-test", 1000L) catch {
+    _ => fail("key generation failed")
+  }
+  let key = record.private_key() catch { _ => fail("key restore failed") }
+  let token = sign_jwt(key, record.kid, "oauth-authz-resp+jwt", {
+    "iss": "https://id.example.com",
+    "aud": "demo-web",
+    "code": "abc",
+  })
+  let parts = token.split(".").collect()
+  assert_eq(parts.length(), 3)
+  let header = @json.parse(
+    @utf8.decode(
+      @base64.decode(parts[0].to_owned(), url_safe=true) catch {
+        _ => fail("header is not base64url")
+      },
+    ) catch {
+      _ => fail("header is not utf8")
+    },
+  ) catch {
+    _ => fail("header is not json")
+  }
+  // JARM requires its own `typ`, which is why the host passes a second signer.
+  assert_true(
+    header
+    is { "typ": String("oauth-authz-resp+jwt"), "alg": String("RS256"), .. },
+  )
+  let payload = @json.parse(
+    @utf8.decode(
+      @base64.decode(parts[1].to_owned(), url_safe=true) catch {
+        _ => fail("payload is not base64url")
+      },
+    ) catch {
+      _ => fail("payload is not utf8")
+    },
+  ) catch {
+    _ => fail("payload is not json")
+  }
+  assert_true(
+    payload is { "code": String("abc"), "aud": String("demo-web"), .. },
+  )
+}

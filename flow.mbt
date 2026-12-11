@@ -6,7 +6,8 @@ pub struct AuthorizationServer {
   accounts : AccountStore
   clock : () -> Int64
   random : () -> String
-  sign : (Json) -> String
+  sign : JwtSigner
+  priv mut sign_response : JwtSigner
   pending : Map[String, Interaction]
   store : Store
 }
@@ -53,15 +54,41 @@ priv struct RefreshGrant {
 }
 
 ///|
+
+///|
+/// Produces a signed JWT from a claims set.
+pub type JwtSigner = (Json) -> String
+
+///|
 pub fn AuthorizationServer::new(
   provider : Provider,
   accounts~ : AccountStore,
   clock~ : () -> Int64,
   random~ : () -> String,
-  sign~ : (Json) -> String,
+  sign~ : JwtSigner,
   store~ : Store = memory_store(),
 ) -> AuthorizationServer {
-  { provider, accounts, clock, random, sign, pending: Map([]), store, }
+  {
+    provider,
+    accounts,
+    clock,
+    random,
+    sign,
+    sign_response: sign,
+    pending: Map([]),
+    store,
+  }
+}
+
+///|
+/// JARM responses announce their own JOSE type (`oauth-authz-resp+jwt`), which a
+/// signer that only sees the claims cannot do. A host that cares supplies a
+/// dedicated signer here; everything else keeps using `sign`.
+pub fn AuthorizationServer::set_response_signer(
+  self : AuthorizationServer,
+  sign : JwtSigner,
+) -> Unit {
+  self.sign_response = sign
 }
 
 ///|
@@ -164,13 +191,32 @@ pub fn AuthorizationServer::authorize(
   }
   let validated = match validate_authorization_params(trusted, request) {
     Ok(validated) => validated
-    Err(error) =>
-      return Err(Reported(trusted.error_response(error.error), error))
+    Err(error) => return Err(self.reported(trusted, error))
   }
   match self.decide(validated, browser, session) {
     Ok(outcome) => Ok(outcome)
-    Err(error) => Err(Reported(trusted.error_response(error.error), error))
+    Err(error) => Err(self.reported(trusted, error))
   }
+}
+
+///|
+/// A rejection of an otherwise trusted request. A JARM client still receives
+/// its error inside a signed response, so the plain error is sealed first.
+fn AuthorizationServer::reported(
+  self : AuthorizationServer,
+  trusted : AuthorizedClient,
+  error : OAuthError,
+) -> AuthorizationFailure {
+  let plain = trusted.error_response(error.error)
+  Reported(
+    self.seal_response(
+      plain.redirect_uri,
+      trusted.client.client_id,
+      plain.mode,
+      plain.parameters,
+    ),
+    error,
+  )
 }
 
 ///|
@@ -226,10 +272,10 @@ fn AuthorizationServer::decide(
   // an error response instead of a form (OIDC Core 3.1.2.6).
   if request.prompt.contains("none") {
     guard signed_in is Some(session) && !forced_login else {
-      return Ok(Denied(authorization_error(request, "login_required")))
+      return Ok(Denied(self.authorization_error(request, "login_required")))
     }
     guard self.consent_allows(session.subject, request) else {
-      return Ok(Denied(authorization_error(request, "consent_required")))
+      return Ok(Denied(self.authorization_error(request, "consent_required")))
     }
     return Ok(
       CodeIssued(
@@ -425,17 +471,50 @@ fn AuthorizationServer::authorization_response(
     )
     parameters.push(("id_token", id_token))
   }
-  {
-    redirect_uri: request.redirect_uri,
+  self.seal_response(
+    request.redirect_uri,
+    request.client_id,
+    request.response_mode,
     parameters,
-    mode: request.response_mode,
+  )
+}
+
+///|
+/// Deliver a response the way the request asked. A JARM mode seals every
+/// parameter into a signed JWT carried by a single `response` parameter, which
+/// the plain mode then transports.
+fn AuthorizationServer::seal_response(
+  self : AuthorizationServer,
+  redirect_uri : String,
+  client_id : String,
+  mode : String,
+  parameters : Array[(String, String)],
+) -> AuthorizationResponse {
+  guard jwt_response_mode(mode) else {
+    return { redirect_uri, parameters, mode, }
+  }
+  let now = (self.clock)()
+  let claims : Map[String, Json] = {
+    "iss": Json::string(self.provider.issuer),
+    "aud": Json::string(client_id),
+    "iat": Json::number(now.to_double()),
+    "exp": Json::number((now + 120).to_double()),
+  }
+  for (name, value) in parameters {
+    claims[name] = Json::string(value)
+  }
+  {
+    redirect_uri,
+    parameters: [("response", (self.sign_response)(Json::object(claims)))],
+    mode: delivery_mode(mode),
   }
 }
 
 ///|
 /// A denied consent is still an authorization response; the host must deliver it
 /// with the request's response mode rather than as a local error page.
-fn authorization_error(
+fn AuthorizationServer::authorization_error(
+  self : AuthorizationServer,
   request : ValidatedAuthorization,
   error : String,
 ) -> AuthorizationResponse {
@@ -443,11 +522,12 @@ fn authorization_error(
   if request.state is Some(state) {
     parameters.push(("state", state))
   }
-  {
-    redirect_uri: request.redirect_uri,
+  self.seal_response(
+    request.redirect_uri,
+    request.client_id,
+    request.response_mode,
     parameters,
-    mode: request.response_mode,
-  }
+  )
 }
 
 ///|
@@ -568,7 +648,7 @@ pub fn AuthorizationServer::login(
   self.pending.remove(id)
   let request = interaction.request
   guard consent else {
-    return Ok(authorization_error(request, "access_denied"))
+    return Ok(self.authorization_error(request, "access_denied"))
   }
   let response = self.authorization_response(
     request,
@@ -698,7 +778,7 @@ pub fn AuthorizationServer::approve(
   self.pending.remove(id)
   let request = interaction.request
   guard consent else {
-    return Ok(authorization_error(request, "access_denied"))
+    return Ok(self.authorization_error(request, "access_denied"))
   }
   let session = match interaction.session {
     Some(sid) => self.session(sid)

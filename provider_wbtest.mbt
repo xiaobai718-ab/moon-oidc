@@ -227,8 +227,9 @@ test "metadata reports configured issuer scopes and only supported grants" {
     "code", "code id_token", "code token", "code id_token token",
   ])
   assert_eq(fields["response_modes_supported"], [
-    "query", "fragment", "form_post",
+    "query", "fragment", "form_post", "query.jwt", "fragment.jwt", "form_post.jwt",
   ])
+  assert_eq(fields["authorization_signing_alg_values_supported"], ["RS256"])
   assert_eq(fields["scopes_supported"], ["email", "openid", "profile"])
   // Refresh, device and client-credentials grants are implemented, so they
   // appear alongside the code grant.

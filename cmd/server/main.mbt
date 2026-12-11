@@ -89,32 +89,11 @@ async fn main {
     accounts~,
     clock=now,
     random=random_id,
-    sign=claims => {
-      let header = @base64.encode(
-        @utf8.encode(
-          "{\"alg\":\"RS256\",\"typ\":\"JWT\",\"kid\":\"" +
-          active_key.kid +
-          "\"}",
-        ),
-        padding=false,
-        url_safe=true,
-      )
-      let input = header +
-        "." +
-        @base64.encode(
-          @utf8.encode(claims.stringify()),
-          padding=false,
-          url_safe=true,
-        )
-      input +
-      "." +
-      @base64.encode(
-        signing_key.sign(@utf8.encode(input)),
-        padding=false,
-        url_safe=true,
-      )
-    },
+    sign=claims => sign_jwt(signing_key, active_key.kid, "JWT", claims),
   )
+  engine.set_response_signer(claims => {
+    sign_jwt(signing_key, active_key.kid, "oauth-authz-resp+jwt", claims)
+  })
   // Restore durable protocol state. A corrupt file stops the server rather than
   // starting with an empty (and therefore resurrecting) history.
   let state_text = @fs.read_text(state_path) catch { _ => "" }
@@ -1644,4 +1623,32 @@ async fn respond_dpop_nonce(
     ),
   )
   conn.end_response()
+}
+
+///|
+/// RS256-sign `claims` with an explicit JOSE type, so ID Tokens, access tokens
+/// and JARM responses each announce what they are.
+fn sign_jwt(
+  key : @rsa.PrivateKey,
+  kid : String,
+  typ : String,
+  claims : Json,
+) -> String {
+  let header = @base64.encode(
+    @utf8.encode(
+      "{\"alg\":\"RS256\",\"typ\":\"" + typ + "\",\"kid\":\"" + kid + "\"}",
+    ),
+    padding=false,
+    url_safe=true,
+  )
+  let input = header +
+    "." +
+    @base64.encode(
+      @utf8.encode(claims.stringify()),
+      padding=false,
+      url_safe=true,
+    )
+  input +
+  "." +
+  @base64.encode(key.sign(@utf8.encode(input)), padding=false, url_safe=true)
 }
