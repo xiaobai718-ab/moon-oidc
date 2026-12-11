@@ -326,6 +326,13 @@ pub fn load_config(
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  // OIDC session management: when on, a token carrying a `sid` dies with the
+  // browser session that earned it.
+  let session_bound_tokens = match
+    require_bool(fields, "session_bound_tokens", default=false) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
   // RFC 8707: the audiences this deployment is willing to mint tokens for.
   let resources = match optional_string_array(fields, "resources") {
     Ok(value) => value
@@ -347,6 +354,7 @@ pub fn load_config(
       trust_proxy_client_cert~,
       certificate_bound_access_tokens~,
       require_dpop_nonce~,
+      session_bound_tokens~,
       resources~,
     ) {
     Ok(provider) => provider

@@ -142,6 +142,7 @@
 | RP-Initiated Logout §2 | `id_token_hint` 验签、issuer、过期 | `id_token_hint verifies signature issuer and expiry`（`cmd/server`） | ✅ |
 | RP-Initiated Logout §2 | `post_logout_redirect_uri` 必须已登记：未登记的值、未知客户端、只给出其中一项都拒绝 | `a post_logout_redirect_uri must be one the client registered`（`cmd/server`） | ✅ |
 | — | 会话/同意跨重启保留 | `sessions and consents survive a restart` | ✅ |
+| OIDC Session Management / `session_bound_tokens` | 开启后，带 `sid` 的 access/refresh 令牌随浏览器会话结束而失效（`/userinfo` 返回 `invalid_token`、刷新返回 `invalid_grant`、内省 `active:false`）；不开时保持“退出只结束会话”的旧语义 | `a session-bound token stops working when the session ends`、`without session binding a token outlives the browser session`（`s21_wbtest.mbt`） | ✅ |
 
 ### 2.10 JWT 客户端认证（RFC 7519 / RFC 7523）与 mTLS
 
@@ -285,6 +286,8 @@
 | `claims` 要求无法提供的 essential claim | `invalid_request` | `userinfo returns only the claims the caller asked for` |
 | `claims` 不是对象 / `userinfo` 不是对象 / 条目不是 null 或对象 | `invalid_request` | 同上 |
 | 篡改的快照文档 | 拒绝恢复而不是静默重置 | `a corrupt state document is rejected instead of silently reset` |
+| 会话结束后继续使用会话绑定的 access token | `invalid_token`，内省 `active:false` | `a session-bound token stops working when the session ends` |
+| 会话结束后用会话绑定的 refresh token 换新 | `invalid_grant` | 同上 |
 | 注册入口设置了 initial access token 但请求不带/带错凭据 | 401，不入库 | `the registration endpoint is closed once an initial access token is set`（`cmd/server`） |
 | 退出时使用未登记的 `post_logout_redirect_uri`，或只给客户端/只给地址 | 拒绝（400），不重定向 | `a post_logout_redirect_uri must be one the client registered`（`cmd/server`） |
 
@@ -304,7 +307,7 @@
 ```sh
 moon fmt --check
 moon check --target native --deny-warn
-moon test --target native --deny-warn   # 173 项，含本文引用的全部断言
+moon test --target native --deny-warn   # 175 项，含本文引用的全部断言
 moon build --target native --deny-warn
 ```
 

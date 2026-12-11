@@ -203,6 +203,13 @@
 - RP-Initiated Logout 的 `post_logout_redirect_uri` 校验抽成 `post_logout_target_allowed`：登记值放行，未登记值、未知客户端、只给其中一项都拒绝；
 - 之所以要抽出来：这两条以前只有 HTTP 路径，`docs/CONFORMANCE.md` 里是 ✗；现在它们是可单测的纯函数，矩阵不再有未覆盖行；
 - 已完成（2026-12-09）：2 条新断言（`cmd/server`），合计 173 项测试。
+
+### S21 会话绑定的令牌（`session_bound_tokens`）
+
+- 新增 provider 选项 `session_bound_tokens`（配置同名布尔，默认关闭）：开启后，带 `sid` 的 access/refresh 令牌随浏览器会话结束而失效；
+- 判定点三处，都复用 `session_alive`：`/userinfo` → `invalid_token`；刷新 → `invalid_grant`（且**不消耗**该令牌）；`/introspect` → `active:false`；
+- 关闭时保持旧语义（退出只结束浏览器会话，已签发 JWT 按自身有效期生效），两条断言分别锁住开与关的行为；
+- 已完成（2026-12-09）：2 条新断言（`s21_wbtest.mbt`），合计 175 项测试。
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。

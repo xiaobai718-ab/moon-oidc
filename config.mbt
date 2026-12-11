@@ -39,6 +39,7 @@ pub struct Provider {
   priv trust_proxy_client_cert : Bool
   priv certificate_bound_access_tokens : Bool
   priv require_dpop_nonce : Bool
+  priv session_bound_tokens : Bool
   priv resources : Array[String]
   priv assertion_replays : Map[String, Int64]
 }
@@ -76,6 +77,7 @@ pub fn Provider::new(
   trust_proxy_client_cert~ : Bool = false,
   certificate_bound_access_tokens~ : Bool = false,
   require_dpop_nonce~ : Bool = false,
+  session_bound_tokens~ : Bool = false,
   resources~ : Array[String] = [],
 ) -> Result[Provider, ConfigError] {
   guard valid_origin(issuer, allow_loopback_http~) else {
@@ -156,6 +158,7 @@ pub fn Provider::new(
     trust_proxy_client_cert,
     certificate_bound_access_tokens,
     require_dpop_nonce,
+    session_bound_tokens,
     resources: resources.copy(),
     assertion_replays: Map([]),
   })

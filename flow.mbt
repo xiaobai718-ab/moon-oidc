@@ -770,6 +770,23 @@ pub fn AuthorizationServer::open_session(
 }
 
 ///|
+/// Whether a grant that carries a `sid` may still be used. With
+/// `session_bound_tokens` on, ending the browser session retires the tokens it
+/// earned, even though a signed access token would otherwise live to its own
+/// expiry. Grants without a `sid`, and deployments that leave the option off,
+/// are unaffected.
+fn AuthorizationServer::session_alive(
+  self : AuthorizationServer,
+  sid : String?,
+) -> Bool {
+  guard self.provider.session_bound_tokens else { return true }
+  match sid {
+    None => true
+    Some(sid) => self.session(sid) is Some(_)
+  }
+}
+
+///|
 /// Resolve a browser session id, ignoring expired sessions.
 pub fn AuthorizationServer::session(
   self : AuthorizationServer,
@@ -1599,6 +1616,15 @@ pub fn AuthorizationServer::refresh(
   guard grant.expires > now && grant.client_id == client_id else {
     return Err(oauth_error("invalid_grant", "Unknown or expired refresh token"))
   }
+  // A refresh token earned in a browser session dies with it when the deployment
+  // binds tokens to sessions; the token is not spent by this answer.
+  guard self.session_alive(grant.sid) else {
+    return Err(
+      oauth_error(
+        "invalid_grant", "The browser session that earned this token has ended",
+      ),
+    )
+  }
   let scopes = match scope {
     None => grant.scopes.copy()
     Some(requested) => {
@@ -1771,7 +1797,9 @@ pub fn AuthorizationServer::introspect(
     Some(record) =>
       match grant_restore(record) {
         Some(grant) =>
-          if grant.expires > now && grant.request.client_id == client_id {
+          if grant.expires > now &&
+            grant.request.client_id == client_id &&
+            self.session_alive(grant.sid) {
             let response : Map[String, Json] = {
               "active": Json::boolean(true),
               "token_type": Json::string("Bearer"),
@@ -1800,7 +1828,10 @@ pub fn AuthorizationServer::introspect(
     Some(record) =>
       match refresh_restore(record) {
         Some(grant) =>
-          if !grant.used && grant.expires > now && grant.client_id == client_id {
+          if !grant.used &&
+            grant.expires > now &&
+            grant.client_id == client_id &&
+            self.session_alive(grant.sid) {
             let response : Map[String, Json] = {
               "active": Json::boolean(true),
               "token_type": Json::string("refresh_token"),
@@ -1843,6 +1874,14 @@ pub fn AuthorizationServer::userinfo(
   }
   guard granted is Some(grant) && grant.expires > (self.clock)() else {
     return Err(oauth_error("invalid_token", "Invalid or expired access token"))
+  }
+  // A session-bound token dies with the browser session that earned it.
+  guard self.session_alive(grant.sid) else {
+    return Err(
+      oauth_error(
+        "invalid_token", "The browser session that earned this token has ended",
+      ),
+    )
   }
   if grant.jkt is Some(expected) && dpop_jkt != Some(expected) {
     return Err(
