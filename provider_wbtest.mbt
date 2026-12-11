@@ -146,15 +146,17 @@ test "implicit response type is outside this code flow profile" {
 
 ///|
 test "OIDC scope is required and privilege escalation is refused" {
-  for
-    scope in [
-      "profile", "openid admin", "openid  profile", "openid\tprofile", "",
-    ] {
+  for scope in ["profile", "openid admin", "openid  profile", "openid\tprofile"] {
     assert_true(
       provider().validate_authorization({ ..valid_request(), scope, })
       is Err({ error: "invalid_scope", .. }),
     )
   }
+  // An absent scope parameter is a missing field, not a malformed one.
+  assert_true(
+    provider().validate_authorization({ ..valid_request(), scope: "", })
+    is Err({ error: "invalid_request", .. }),
+  )
 }
 
 ///|

@@ -123,7 +123,8 @@
 - 校验拆成两阶段：先确认 `client_id` 与 `redirect_uri`（`AuthorizedClient`），再校验其余参数；
 - 第二阶段失败用 `AuthorizationFailure::Reported` 携带可直接发送的 `AuthorizationResponse`（含 `state`；响应模式按响应类型重新判定，非法模式不能决定错误通道），与正常响应走同一发送路径；
 - 第一阶段失败（未知客户端 / 未登记回调）保持 `Untrusted`，宙主只回本地 400，绝不向未验证地址发错误；
-- 已完成（2026-12-09）：`AuthorizationOutcome` 与 `AuthorizationFailure` 分开“决定”与“拒绝”；`begin_session` 仍把失败折成 `OAuthError` 以兼容既有调用，宙主改用 `authorize`；5 条新断言（`s10_wbtest.mbt`），合计 125 项测试。已知窄口：必需参数缺失仍在 HTTP 层构造时返回本地 400。
+- 已完成（2026-12-09）：`AuthorizationOutcome` 与 `AuthorizationFailure` 分开“决定”与“拒绝”；`begin_session` 仍把失败折成 `OAuthError` 以兼容既有调用，宙主改用 `authorize`；5 条新断言（`s10_wbtest.mbt`），合计 125 项测试。
+- 同阶段补充：必需参数缺失不再在 HTTP 层提前 400——`client_id`/`redirect_uri` 以空值进引擎并在第一阶段报 `client_id is required`/`redirect_uri is required`（仍本地 400，因为没有可信接收方），`response_type`/`scope`/`code_challenge`/`code_challenge_method` 缺失则报 `invalid_request` 并回跳，与“存在但非法”的 `unsupported_response_type`/`invalid_scope` 区分；合计 128 项测试。
 
 ## 5. 风险与约束
 

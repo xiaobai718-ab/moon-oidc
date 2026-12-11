@@ -132,3 +132,52 @@ test "begin_session keeps reporting rejections as error values" {
     engine.begin_session(valid_request(), "browser", None) is Ok(NeedsLogin(_)),
   )
 }
+
+///|
+test "a missing required parameter is invalid_request, not a local error" {
+  let engine = test_engine(Ref(1000L))
+  for
+    request in [
+      { ..valid_request(), response_type: "", },
+      { ..valid_request(), scope: "", },
+      { ..valid_request(), code_challenge: "", },
+      { ..valid_request(), code_challenge_method: "", },
+    ] {
+    guard engine.authorize(request, "browser", None)
+      is Err(Reported(response, error)) else {
+      fail("expected a reported error")
+    }
+    assert_eq(error.error, "invalid_request")
+    assert_true(error.error_description.has_suffix("is required"))
+    assert_eq(response.parameter("error"), Some("invalid_request"))
+    assert_eq(response.parameter("state"), Some("caller-state"))
+  }
+}
+
+///|
+test "missing and malformed values keep different codes" {
+  let engine = test_engine(Ref(1000L))
+  // Present but outside the profile, so it is not an "is required" failure.
+  assert_true(
+    engine.authorize(
+      { ..valid_request(), response_type: "code bogus", },
+      "browser",
+      None,
+    )
+    is Err(Reported(_, { error: "unsupported_response_type", .. })),
+  )
+}
+
+///|
+test "a missing client_id or redirect_uri stays local" {
+  let engine = test_engine(Ref(1000L))
+  // Without a trusted redirect target there is nowhere to report to.
+  assert_true(
+    engine.authorize({ ..valid_request(), client_id: "", }, "browser", None)
+    is Err(Untrusted({ error_description: "client_id is required", .. })),
+  )
+  assert_true(
+    engine.authorize({ ..valid_request(), redirect_uri: "", }, "browser", None)
+    is Err(Untrusted({ error_description: "redirect_uri is required", .. })),
+  )
+}

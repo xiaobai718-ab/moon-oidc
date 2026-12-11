@@ -91,9 +91,15 @@ fn Provider::validate_client_and_redirect(
   self : Provider,
   request : AuthorizationRequest,
 ) -> Result[AuthorizedClient, OAuthError] {
+  guard !request.client_id.is_blank() else {
+    return Err(oauth_error("invalid_request", "client_id is required"))
+  }
   let client = match self.client(request.client_id) {
     Some(client) => client
     None => return Err(oauth_error("invalid_request", "Unknown client_id"))
+  }
+  guard !request.redirect_uri.is_blank() else {
+    return Err(oauth_error("invalid_request", "redirect_uri is required"))
   }
   guard client.redirect_uris.contains(request.redirect_uri) else {
     return Err(oauth_error("invalid_request", "Unregistered redirect_uri"))
@@ -115,6 +121,22 @@ fn validate_authorization_params(
   request : AuthorizationRequest,
 ) -> Result[ValidatedAuthorization, OAuthError] {
   let client = trusted.client
+  // A parameter that is simply absent is a different failure from one that is
+  // present but malformed, so the client can be told which it sent.
+  guard !request.response_type.is_blank() else {
+    return Err(oauth_error("invalid_request", "response_type is required"))
+  }
+  guard !request.scope.is_blank() else {
+    return Err(oauth_error("invalid_request", "scope is required"))
+  }
+  guard !request.code_challenge.is_blank() else {
+    return Err(oauth_error("invalid_request", "code_challenge is required"))
+  }
+  guard !request.code_challenge_method.is_blank() else {
+    return Err(
+      oauth_error("invalid_request", "code_challenge_method is required"),
+    )
+  }
   let response_type = match parse_response_type(request.response_type) {
     Some(response_type) => response_type
     None =>

@@ -1192,12 +1192,12 @@ fn authorization_request_from_fields(
 ) -> @oidc.AuthorizationRequest raise BadInput {
   {
     client_id,
-    redirect_uri: required(fields, "redirect_uri"),
-    response_type: required(fields, "response_type"),
+    redirect_uri: fields.get("redirect_uri").unwrap_or(""),
+    response_type: fields.get("response_type").unwrap_or(""),
     response_mode: fields.get("response_mode"),
-    scope: required(fields, "scope"),
-    code_challenge: required(fields, "code_challenge"),
-    code_challenge_method: required(fields, "code_challenge_method"),
+    scope: fields.get("scope").unwrap_or(""),
+    code_challenge: fields.get("code_challenge").unwrap_or(""),
+    code_challenge_method: fields.get("code_challenge_method").unwrap_or(""),
     state: fields.get("state"),
     nonce: fields.get("nonce"),
     prompt: fields.get("prompt"),
@@ -1281,8 +1281,10 @@ fn resolve_authorization_request(
           }
         }
         None =>
+          // A missing client_id reaches the engine as an empty value, so the
+          // error names the parameter instead of a generic parse failure.
           authorization_request_from_fields(
-            required(fields, "client_id"),
+            fields.get("client_id").unwrap_or(""),
             fields,
           )
       }
