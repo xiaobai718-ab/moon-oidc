@@ -269,6 +269,10 @@
 | — | 未知配置、未知 subject、令牌 scope 不含该凭证的 scope 都拒绝 | `an unknown credential configuration is refused` | ✅ |
 | SD-JWT §4 | 配置了 `selective` 的声明不出现在凭据正文，只以带盐披露的摘要留在 `_sd`，`_sd_alg=sha-256`，披露附在签发 JWT 之后（`<jwt>~<disclosure>~`） | `a selective claim leaves the credential as a digest`（`s26_wbtest.mbt`） | ✅ |
 | SD-JWT §5 | 摘要按规范对**base64url 编码后的披露串**做 SHA-256；披露本身是 `[salt, name, value]`，盐每次签发都不同 | 同上 | ✅ |
+| SD-JWT VC §3.2.1 | 凭证以 `cnf.jwk` 绑定到 proof 中证明持有权的公钥（签名时取 `kty`/`n`/`e`） | `the credential is bound to the key that proved possession`（`s28_wbtest.mbt`） | ✅ |
+| SD-JWT §6.3 | 展示必须带 `kb+jwt` 密钥绑定：`sd_hash` 覆盖 `<issuer-jwt>~…~`、`aud`/`nonce` 与验证方要求一致、`iat` 在 ±300 秒内，且签名密钥与 `cnf.jwk` 相同 | `a key-bound presentation verifies against its own nonce` | ✅ |
+| SD-JWT §4 | 验证方对每条展示的披露重算 SHA-256 摘要，必须命中 `_sd` 中的某一项 | `a presentation is refused when anything does not line up` | ✅ |
+| SD-JWT §6.3 | 验签走宿主注入的 `verify_issuer` 回调：`sd_jwt.mbt` 自身不持有任何密钥 | 同上 | ✅ |
 | — | 没有 `selective` 声明的配置仍签发普通 `jwt_vc_json`（不带 `~` 分隔） | `a credential without selective claims stays a plain JWT-VC` | ✅ |
 ## 3. 关键负向用例清单
 
@@ -373,6 +377,12 @@
 | 重复使用 pre-authorized code | `invalid_grant` | `a pre-authorized code is single use and expires` |
 | 过期的 pre-authorized code | `invalid_grant` | 同上 |
 | 请求未配置或不存在的 credential configuration | `invalid_request` | `an unknown credential configuration is refused` |
+| 展示的 `nonce` 或 `aud` 与验证方要求的不同 | 拒绝 | `a presentation is refused when anything does not line up`（`s28_wbtest.mbt`） |
+| 展示末尾没有 `kb-jwt`（不是三段 JWS） | 拒绝 | 同上 |
+| `kb-jwt` 由另一把密钥签名（与 `cnf.jwk` 不符） | 拒绝 | 同上 |
+| 披露被替换成 issuer 从未加过盐的声明 | 拒绝（摘要不命中 `_sd`） | 同上 |
+| `kb-jwt` 的 `sd_hash` 不覆盖本次展示（重放别人的展示） | 拒绝 | 同上 |
+| issuer 签名不被验证方回调接受 | 拒绝 | 同上 |
 ## 4. 未覆盖项与原因
 
 | 未覆盖项 | 原因 | 后续 |
@@ -381,7 +391,7 @@
 | JAR 的 ECDH-ES 密钥协商（`alg`=ECDH-ES…） | 只接受 `RSA-OAEP-256` 加密；ECDH-ES 需要客户端与服务端的临时密钥协商 | 可扩展 |
 | JARM（`response_mode=jwt`） | 未要求客户端预注册 `authorization_signed_response_alg`，请求即声明支持 | 与上游的已知差异 |
 | CIBA 的 `ping`/`push` 交付的**投递** | 引擎已能产生要送的东西（`CibaDelivery`），但送出去属于宿主：参考宿主默认 `ciba_delivery_modes=["poll"]`，开启 ping/push 的部署必须自己实现带通知令牌的 POST（含重试/超时） | 宿主实现 |
-| OID4VCI 的 authorization_code 变体、`credential_offer_uri`、deferred issuance、mdoc 格式与 SD-JWT 的 `kb-jwt` 密钥绑定 | 本实现覆盖 pre-authorized code + `jwt_vc_json`/`vc+sd-jwt`；其余需要额外的授权码流程、延迟签发存储、CBOR 编码或持有者密钥绑定 | 可扩展 |
+| OID4VCI 的 authorization_code 变体、`credential_offer_uri`、deferred issuance 与 mdoc 格式 | 本实现覆盖 pre-authorized code + `jwt_vc_json`/`vc+sd-jwt`（含 `cnf.jwk` 绑定与 `kb-jwt` 展示校验）；其余需要额外的授权码流程、延迟签发存储或 CBOR 编码 | 可扩展 |
 | token exchange 的 JWT subject token（`urn:ietf:params:oauth:token-type:jwt`） | 只接受本部署签发的 access token 作为主体/行动方；接受外部 JWT 需要一套独立的信任锚配置 | 可扩展 |
 | FAPI 的一致性认证 | `fapi` 开关只实现了引擎能自行判定的三条规则；PAR-only、响应模式限制、证书绑定 refresh token 属宿主策略；审计与认证需 OIDF 套件（Docker + Node） | 需外部流程 |
 | 第三方一致性认证 | 没有 OIDF 认证；未运行 conformance suite | 见 §5 |
@@ -393,7 +403,7 @@
 ```sh
 moon fmt --check
 moon check --target native --deny-warn
-moon test --target native --deny-warn   # 208 项，含本文引用的全部断言
+moon test --target native --deny-warn   # 211 项，含本文引用的全部断言
 moon build --target native --deny-warn
 ```
 

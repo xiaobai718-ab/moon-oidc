@@ -174,11 +174,11 @@ GitHub Actions 在 main 推送、PR 和手动触发时，使用固定的 MoonBit
 | GET /userinfo | 需带 `openid` scope 的 Access Token（否则 `insufficient_scope` 与 403）；可用 `scope` 收窄、用 `claims` 逐项点名（`essential` 缺失即 400）；DPoP 绑定的令牌必须附匹配 proof（含 `ath`），证书绑定的令牌必须附匹配证书 |
 | GET /health | 阶段自述与客户端/账号数量，供本地与 CI 探测 |
 | GET /.well-known/openid-credential-issuer | OID4VCI 发现文档：`credential_issuer`、`credential_endpoint`、`credential_configurations_supported` |
-| POST /credential | 用带 `c_nonce` 的 Access Token 换取 JWT-VC：`proof` 必须是内联 JWK 的 JWS（ES256/RS256/PS256），`aud` 为本 issuer、`nonce` 未用过；成功后返回新 `c_nonce` |
+| POST /credential | 用带 `c_nonce` 的 Access Token 换取 JWT-VC：`proof` 必须是内联 JWK 的 JWS（ES256/RS256/PS256），`aud` 为本 issuer、`nonce` 未用过；成功后返回新 `c_nonce`。凭证以 `cnf.jwk` 绑定到该 proof 的密钥，配置了 `selective` 的声明以 `vc+sd-jwt` 下发（披露附在签发 JWT 之后） |
 
 登录交互有效 300 秒，授权码 60 秒，Access Token 600 秒（RS256 JWT，含 `aud`/`scope`/`client_id`/`jti`，会话流带 `sid`），Refresh Token 30 天且每次刷新轮换，浏览器会话 8 小时；PAR 的 `request_uri` 90 秒一次性，device code 10 分钟。同一浏览器登录一次后，后续授权请求复用会话：已记住同意的客户端直接发码，未记住的只显示同意页（不再要密码）。退出只结束浏览器会话，不会让已签发的 JWT 立即失效。交互/code/access/refresh 均使用 OS 256-bit 随机数，熵源失败即停止；授权码重放会撤销关联 Access Token，Refresh Token 重放会撤销整个 token family。DPoP（ES256）绑定写入 `cnf.jkt`，绑定的 access/refresh 令牌必须带匹配 proof，proof 重放被拒绝。登录最多 5 次密码尝试；请求读取有大小与超时限制，重复参数被拒绝，状态设有数量上限及过期清理。服务不记录密码或凭据。
 
-单元测试（208 项）覆盖 RFC 7636 附录 B 哈希向量、RFC 7914 的 PBKDF2-HMAC-SHA256 向量、配置解析与冲突、账号认证与 scope 资料映射、交互/code/access 过期、一次性消费、重试限制、scope 和 NumericDate 数字编码、ID Token claims 集与 `c_hash`/`at_hash`、hybrid 与响应模式、六种客户端认证、PAR/JAR、动态注册、device 四态、会话与 back-channel logout、DPoP、快照/恢复与换 Store 实现，以及已消费码不复活、已用码墓标、密钥记录重生成与轮换窗口；规范条款与测试的对应关系见 `docs/CONFORMANCE.md`。独立 HTTP 客户端另验证 state/nonce、公钥验签、issuer/audience/exp、UserInfo、错误密码、跨浏览器/Origin、错误 verifier、客户端/回调绑定、拒绝授权、篡改 JWT、重复参数、重放，以及多账号 sub/资料、第二客户端 scope 隔离、跨客户端换码、confidential client 认证与 401 语义。scripts/smoke.py 为同一客户端验证的兼容入口。
+单元测试（211 项）覆盖 RFC 7636 附录 B 哈希向量、RFC 7914 的 PBKDF2-HMAC-SHA256 向量、配置解析与冲突、账号认证与 scope 资料映射、交互/code/access 过期、一次性消费、重试限制、scope 和 NumericDate 数字编码、ID Token claims 集与 `c_hash`/`at_hash`、hybrid 与响应模式、六种客户端认证、PAR/JAR、动态注册、device 四态、会话与 back-channel logout、DPoP、快照/恢复与换 Store 实现、OID4VCI 的 SD-JWT 披露与 `kb-jwt` 展示校验，以及已消费码不复活、已用码墓标、密钥记录重生成与轮换窗口；规范条款与测试的对应关系见 `docs/CONFORMANCE.md`。独立 HTTP 客户端另验证 state/nonce、公钥验签、issuer/audience/exp、UserInfo、错误密码、跨浏览器/Origin、错误 verifier、客户端/回调绑定、拒绝授权、篡改 JWT、重复参数、重放，以及多账号 sub/资料、第二客户端 scope 隔离、跨客户端换码、confidential client 认证与 401 语义。scripts/smoke.py 为同一客户端验证的兼容入口。
 
 ## 当前边界与后续工作
 
@@ -188,7 +188,7 @@ GitHub Actions 在 main 推送、PR 和手动触发时，使用固定的 MoonBit
 
 | 范围 | 证据 | 位置 |
 | --- | --- | --- |
-| 密码与配置解析 | RFC 7914 PBKDF2 向量、配置冲突用例（208 项单元测试） | `moon test --target native --deny-warn` |
+| 密码与配置解析 | RFC 7914 PBKDF2 向量、配置冲突用例（211 项单元测试） | `moon test --target native --deny-warn` |
 | 授权码 / PKCE / RS256 / UserInfo | 独立客户端 16 项 HTTP 检查 + 独立公钥验签 | `scripts/client_demo.py` |
 | 多账号 / 多客户端 / confidential 认证 | 8 项 HTTP 检查 | 同上（`scenario_m2`） |
 | Refresh 轮换 / 重放撤销 / 撤销 | 6 项 HTTP 检查 | 同上（`scenario_m4`） |

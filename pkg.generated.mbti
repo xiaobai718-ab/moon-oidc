@@ -126,6 +126,8 @@ pub fn verify_dpop_proof(String, String, String, String?, Map[String, Int64], In
 
 pub fn verify_password(String, String) -> Bool
 
+pub fn verify_sd_jwt_presentation(String, String, String, Int64, verify_issuer~ : (String) -> Bool) -> Result[@json.Json, String]
+
 // Errors
 pub suberror DpopNonceRejected {
   DpopNonceMissing(String)

@@ -278,7 +278,15 @@
 - `CredentialConfiguration` 新增 `selective`（配置同名键）：列出的声明不再内联，而是每份凭证生成独立盐、`[salt, name, value]` 披露、对**base64url 编码后的披露串**做 SHA-256，摘要进 `_sd`，并发布 `_sd_alg: "sha-256"`；
 - 响应格式随内容自动选择：有披露时 `format = "vc+sd-jwt"`，凭据是 `<issuer-jwt>~<disclosure>~`；没有披露时仍是 `jwt_vc_json`；
 - 验证方可以公开展示任意子集：摘要只覆盖披露串，持有披露即可自证；
-- 已完成（2026-12-09）：2 条新断言（`s26_wbtest.mbt`），合计 208 项测试。已知限制：无 `kb-jwt` 密钥绑定、无 mdoc。
+- 已完成（2026-12-09）：2 条新断言（`s26_wbtest.mbt`），合计 208 项测试。已知限制：无 `kb-jwt` 密钥绑定（由 S31 补齐）、无 mdoc。
+
+### S31 SD-JWT 的 `kb-jwt` 密钥绑定与展示校验
+
+- 签发侧把凭证绑定到钱包：`vci.mbt` 的 proof 校验现在把内联 JWK 一并交回，`cnf.jwk` 随凭证一起签名，所以每份凭证都指向一把具体的持有者密钥；
+- 新文件 `sd_jwt.mbt`（验证方）：`verify_sd_jwt_presentation` 依次检查 issuer 签名（由宿主注入的 `verify_issuer` 回调完成，本模块自身不持有任何密钥）、每条展示的披露的摘要命中 `_sd`、`kb+jwt` 自身签名、`sd_hash` 恰好覆盖 `<issuer-jwt>~…~`、`aud`/`nonce` 与验证方要求一致、`iat` 在 ±300 秒内，以及签名密钥等于 `cnf.jwk`；
+- `sd_hash` 与披露摘要都是对**base64url 编码后的字符串**做 SHA-256；`same_jwk` 只比较 `kty` 与 `n`/`e`（或 `crv`/`x`/`y`），`kid`、`use` 不参与比较；
+- 测试里的 issuer 用真 RSA 密钥签出紧凑 JWS，验证方的回调也用公钥真验签，所以正例走的是一条完整的签发→展示→校验链，而不是桩数据；
+- 已完成（2026-12-09）：3 条新断言（`s28_wbtest.mbt`），合计 211 项测试。已知限制：无 mdoc；`kb-jwt` 只接受 RS256/PS256/ES256 的内联 JWK，不校验 `x5c` 证书链或凭证状态列表。
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。

@@ -274,11 +274,12 @@ pub fn AuthorizationServer::pre_authorized_code_token(
 
 ///|
 /// Check the wallet's proof of possession: an inline-JWK JWS over the request,
-/// with this issuer as the audience and a live `c_nonce`. The nonce is spent.
+/// with this issuer as the audience and a live `c_nonce`. The nonce is spent and
+/// the key that signed the proof comes back, so the credential can be bound to it.
 fn AuthorizationServer::check_credential_proof(
   self : AuthorizationServer,
   jwt : String,
-) -> Result[Unit, OAuthError] {
+) -> Result[Map[String, Json], OAuthError] {
   let parts = jwt.split(".").collect()
   guard parts.length() == 3 else {
     return Err(oauth_error("invalid_proof", "The proof is not a JWS"))
@@ -349,7 +350,7 @@ fn AuthorizationServer::check_credential_proof(
   guard self.consume_vci_nonce(nonce) else {
     return Err(oauth_error("invalid_proof", "Unknown or expired c_nonce"))
   }
-  Ok(())
+  Ok(jwk)
 }
 
 ///|
@@ -418,8 +419,8 @@ pub fn AuthorizationServer::issue_credential(
     Some(String(value)) => value
     _ => return Err(oauth_error("invalid_proof", "The proof jwt is missing"))
   }
-  match self.check_credential_proof(jwt) {
-    Ok(_) => ()
+  let holder_key = match self.check_credential_proof(jwt) {
+    Ok(key) => key
     Err(error) => return Err(error)
   }
   let claims = match self.accounts.claims(grant.subject, configuration.claims) {
@@ -479,6 +480,9 @@ pub fn AuthorizationServer::issue_credential(
     document["_sd"] = Json::array(digests)
     document["_sd_alg"] = Json::string(sd_jwt_alg)
   }
+  // SD-JWT VC §3.2.1: the credential is bound to the key the wallet proved with,
+  // so a presentation can be tied back to a holder later.
+  document["cnf"] = Json::object({ "jwk": Json::object(holder_key) })
   let signed = (self.sign)(Json::object(document))
   // A selectively disclosable credential travels as its issuer JWT followed by its
   // disclosures, so the holder can present any subset later.
