@@ -74,7 +74,7 @@ pub fn memory_store() -> Store
 
 pub let par_lifetime : Int64
 
-pub fn parse_client_registration(@json.Json, String, String?, String?) -> Result[ClientRegistration, String]
+pub fn parse_client_registration(@json.Json, String, String?, String?, documents? : Map[String, String]) -> Result[ClientRegistration, String]
 
 pub let password_iterations : Int32
 
@@ -85,6 +85,8 @@ pub fn pbkdf2_sha256(BytesView, BytesView, Int32, Int32) -> Bytes
 pub fn pkce_challenge(String) -> String
 
 pub let refresh_lifetime : Int64
+
+pub fn registration_fetch_targets(@json.Json) -> Array[String]
 
 pub fn request_object_client_id(String) -> String?
 

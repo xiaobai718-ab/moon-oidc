@@ -143,6 +143,29 @@ fn registration_initial_access_ok(req : @http.RequestHeader) -> Bool {
 }
 
 ///|
+/// Read a helper document a registration named (its `jwks_uri` or
+/// `sector_identifier_uri`). Server-side fetching is the obvious SSRF hole, so
+/// this stays deliberately narrow: https and no fragment, one redirect-free GET,
+/// and at most 64 KiB. The engine never reaches the network on its own.
+async fn fetch_registration_document(
+  url : String,
+) -> Result[String, String] noraise {
+  guard url.has_prefix("https://") && !url.contains("#") else {
+    return Err("is not an https URL")
+  }
+  let (header, body) = @http.get(url) catch {
+    _ => return Err("could not be reached")
+  }
+  if header.code != 200 {
+    return Err("answered " + header.code.to_string())
+  }
+  let text = body.text() catch { _ => return Err("could not be read") }
+  guard text.length() <= 65536 else { return Err("is larger than 64 KiB") }
+  guard !text.is_empty() else { return Err("was empty") }
+  Ok(text)
+}
+
+///|
 async fn handle_register(
   conn : @http.ServerConnection,
   provider : @oidc.Provider,
@@ -159,6 +182,21 @@ async fn handle_register(
       return
     }
   }
+  // RFC 7591 §2: helper documents are read here, before the metadata is parsed,
+  // so the parser only ever sees data.
+  let documents : Map[String, String] = Map([])
+  for url in @oidc.registration_fetch_targets(json) {
+    match fetch_registration_document(url) {
+      Ok(document) => documents[url] = document
+      Err(reason) => {
+        registration_bad_metadata(
+          conn,
+          "The registration document " + url + " " + reason,
+        )
+        return
+      }
+    }
+  }
   let mut client_id = random_id()
   while provider.client(client_id) is Some(_) {
     client_id = random_id()
@@ -172,7 +210,13 @@ async fn handle_register(
     (None, None)
   }
   let parsed = match
-    @oidc.parse_client_registration(json, client_id, secret_hash, None) {
+    @oidc.parse_client_registration(
+      json,
+      client_id,
+      secret_hash,
+      None,
+      documents~,
+    ) {
     Ok(parsed) => parsed
     Err(message) => {
       registration_bad_metadata(conn, message)

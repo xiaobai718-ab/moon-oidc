@@ -341,30 +341,155 @@ fn registration_optional_array(
 }
 
 ///|
-fn registration_jwks(fields : Map[String, Json]) -> Result[Array[Jwk], String] {
-  let keys : Array[Jwk] = []
+/// RFC 7591 §2: a registration document may name helper documents by URL instead
+/// of inlining them. The engine never reaches the network itself, so the host
+/// reads these first and hands the bytes back in `documents`.
+pub fn registration_fetch_targets(json : Json) -> Array[String] {
+  let targets : Array[String] = []
+  match json {
+    Object(fields) =>
+      for name in ["jwks_uri", "sector_identifier_uri"] {
+        if fields.get(name) is Some(String(uri)) &&
+          valid_fetch_url(uri) &&
+          !targets.contains(uri) {
+          targets.push(uri)
+        }
+      }
+    _ => ()
+  }
+  targets
+}
+
+///|
+/// A helper document URL must be https and carry no fragment. Reaching plain http
+/// from a server that is itself supposed to be TLS-protected would let an attacker
+/// on the path choose a client's keys.
+fn valid_fetch_url(uri : String) -> Bool {
+  uri.has_prefix("https://") && uri.length() > 8 && !uri.contains("#")
+}
+
+///|
+/// Resolve the client's public keys: inline `jwks` wins, otherwise `jwks_uri` is
+/// read from the documents the host fetched. A `jwks_uri` without a document is a
+/// registration error rather than a client whose keys are silently missing.
+fn registration_jwks(
+  fields : Map[String, Json],
+  documents : Map[String, String],
+) -> Result[Array[Jwk], String] {
+  let inline : Array[Jwk] = []
+  let mut has_inline = false
   match fields.get("jwks") {
-    Some(Array(items)) =>
+    Some(Array(items)) => {
+      has_inline = true
       for item in items {
         match jwk_restore(item) {
-          Some(jwk) => keys.push(jwk)
+          Some(jwk) => inline.push(jwk)
           None => return Err("jwks contains an invalid RSA key")
         }
       }
+    }
     Some(_) => return Err("jwks must be an array")
     None => ()
   }
-  Ok(keys)
+  let jwks_uri = match registration_optional_string(fields, "jwks_uri") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  match jwks_uri {
+    None => Ok(inline)
+    Some(uri) => {
+      guard !has_inline else {
+        return Err("jwks and jwks_uri cannot both be registered")
+      }
+      guard valid_fetch_url(uri) else {
+        return Err("jwks_uri must be an https URL without a fragment")
+      }
+      let document = match documents.get(uri) {
+        Some(document) => document
+        None => return Err("jwks_uri could not be read")
+      }
+      let parsed = @json.parse(document) catch {
+        _ => return Err("jwks_uri did not return JSON")
+      }
+      let keys : Array[Jwk] = []
+      match parsed {
+        Object(body) =>
+          match body.get("keys") {
+            Some(Array(items)) =>
+              for item in items {
+                match jwk_restore(item) {
+                  Some(jwk) => keys.push(jwk)
+                  None => return Err("jwks_uri contains an invalid RSA key")
+                }
+              }
+            _ => return Err("jwks_uri must return a keys array")
+          }
+        _ => return Err("jwks_uri must return a JSON object")
+      }
+      guard !keys.is_empty() else { return Err("jwks_uri returned no keys") }
+      Ok(keys)
+    }
+  }
 }
+
+///|
+/// RFC 7591 §2: with a `sector_identifier_uri`, every redirect_uri of the client
+/// must appear in the array that URL returns. That is what lets clients that share
+/// a sector identifier be recognised as one party.
+fn check_sector_identifier(
+  fields : Map[String, Json],
+  redirect_uris : Array[String],
+  documents : Map[String, String],
+) -> Result[Unit, String] {
+  let sector = match
+    registration_optional_string(fields, "sector_identifier_uri") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  match sector {
+    None => Ok(())
+    Some(uri) => {
+      guard valid_fetch_url(uri) else {
+        return Err(
+          "sector_identifier_uri must be an https URL without a fragment",
+        )
+      }
+      let document = match documents.get(uri) {
+        Some(document) => document
+        None => return Err("sector_identifier_uri could not be read")
+      }
+      let parsed = @json.parse(document) catch {
+        _ => return Err("sector_identifier_uri did not return JSON")
+      }
+      let allowed = match parsed {
+        Array(items) =>
+          match string_array(items) {
+            Some(values) => values
+            None => return Err("sector_identifier_uri must list redirect URIs")
+          }
+        _ => return Err("sector_identifier_uri must return a JSON array")
+      }
+      guard redirect_uris.all(uri => allowed.contains(uri)) else {
+        return Err("a redirect_uri is not listed by sector_identifier_uri")
+      }
+      Ok(())
+    }
+  }
+}
+
+///|
 
 ///|
 /// Parse and validate RFC 7591 client metadata. `secret_hash` is supplied by the
 /// host for basic/post clients; the parser never sees the plaintext secret.
+/// `documents` carries the bytes of any helper URL the registration named, which
+/// the host fetched beforehand.
 pub fn parse_client_registration(
   json : Json,
   client_id : String,
   secret_hash : String?,
   jwt_secret : String?,
+  documents~ : Map[String, String] = Map([]),
 ) -> Result[ClientRegistration, String] {
   let fields = match json {
     Object(fields) => fields
@@ -406,8 +531,14 @@ pub fn parse_client_registration(
     Ok(value) => value
     Err(error) => return Err(error)
   }
-  let jwks = match registration_jwks(fields) {
+  let jwks = match registration_jwks(fields, documents) {
     Ok(keys) => keys
+    Err(error) => return Err(error)
+  }
+  // RFC 7591 §2: with a sector identifier, every redirect_uri must be one the
+  // sector document lists.
+  match check_sector_identifier(fields, redirect_uris, documents) {
+    Ok(_) => ()
     Err(error) => return Err(error)
   }
   let tls_client_subject = match

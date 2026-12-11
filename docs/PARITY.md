@@ -233,6 +233,14 @@
 - 发送方约束由一个 `require_sender_constraint` 统一判定，插在六条签发路径上：授权码兑换、刷新、client_credentials、device、CIBA、token exchange；
 - 明确没做也不声称：PAR-only、响应模式限制、证书绑定 refresh token 属宿主层策略；一致性认证需要 OIDF 套件，不在本仓库内；
 - 已完成（2026-12-09）：3 条新断言（`s24_wbtest.mbt`），合计 188 项测试。
+
+### S25 注册元数据的外部文档（jwks_uri / sector_identifier_uri）
+
+- 引擎不做网络 IO：新增 `registration_fetch_targets(json)` 告诉宿主该拉哪些 URL，宿主把字节放进 `documents` 再交给 `parse_client_registration`；
+- `jwks_uri`：必须是 https、无 fragment 的 URL；文档必须是含至少一个合法 RSA 公钥的 `{"keys":[...]}`；`jwks` 与 `jwks_uri` 互斥；
+- `sector_identifier_uri`：文档必须是字符串数组，且列出该客户端的每个 `redirect_uri`；
+- 宿主侧（`cmd/server`）的拉取是唯一出网处：https、无 fragment、单次 GET、上限 64 KiB，失败即注册失败；
+- 已完成（2026-12-09）：4 条新断言（`s25_wbtest.mbt`），合计 192 项测试。已知限制：不跟随跳转、不缓存文档、无 per-host 超时（由运行时套接字层决定）。
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。

@@ -162,6 +162,9 @@
 | RFC 7592 §2 | 注册后可读取、更新、删除 | `dynamic registry supports register use read update and delete` | ✅ |
 | RFC 7591 §3 | 响应不改变已存元数据 | `registration responses do not mutate stored metadata`（`cmd/server`） | ✅ |
 | RFC 7591 §3 | `initial access token` 保护注册入口：设置后只接受该 bearer，未设置/空值时不限制 | `the registration endpoint is closed once an initial access token is set`（`cmd/server`） | ✅ |
+| RFC 7591 §2 | `jwks_uri`：宿主先拉取，引擎只读字节；文档必须是 `{"keys":[...]}` 且含至少一个合法 RSA 公钥；`jwks` 与 `jwks_uri` 不能同时给出 | `a fetched jwks_uri becomes the client's keys`（`s25_wbtest.mbt`） | ✅ |
+| RFC 7591 §2 | `sector_identifier_uri`：拉取后的数组必须列出该客户端的每一个 `redirect_uri` | `a sector identifier must list every redirect_uri` | ✅ |
+| RFC 7591 §2 / SSRF | helper 文档 URL 必须为 https 且不带 fragment；未提供文档视为注册错误，而不是静默丢掉密钥 | `a plain http helper URL is refused`、`the host is told which registration documents to read` | ✅ |
 
 ### 2.9 会话、退出与 back-channel logout
 
@@ -329,6 +332,9 @@
 | `fapi` 部署加载共享密钥或 public client | 配置阶段 `InvalidClient` | `a FAPI deployment refuses symmetric and public clients` |
 | `fapi` 部署收到 hybrid 请求 | `invalid_request` | `a FAPI deployment takes only the code response type` |
 | `fapi` 部署签发未绑定 DPoP/mTLS 的 access token | `invalid_request` | `a FAPI deployment mints only sender-constrained tokens` |
+| 注册时 `jwks_uri` 拉不到 / 返回空 keys / 不是 JSON，或与 `jwks` 同时出现 | 注册拒绝 | `a fetched jwks_uri becomes the client's keys` |
+| 注册的 `redirect_uri` 不在 `sector_identifier_uri` 列表中 | 注册拒绝 | `a sector identifier must list every redirect_uri` |
+| 注册用明文 http 的 helper 文档 URL | 注册拒绝 | `a plain http helper URL is refused` |
 | 会话结束后继续使用会话绑定的 access token | `invalid_token`，内省 `active:false` | `a session-bound token stops working when the session ends` |
 | 会话结束后用会话绑定的 refresh token 换新 | `invalid_grant` | 同上 |
 | 注册入口设置了 initial access token 但请求不带/带错凭据 | 401，不入库 | `the registration endpoint is closed once an initial access token is set`（`cmd/server`） |
@@ -352,7 +358,7 @@
 ```sh
 moon fmt --check
 moon check --target native --deny-warn
-moon test --target native --deny-warn   # 188 项，含本文引用的全部断言
+moon test --target native --deny-warn   # 192 项，含本文引用的全部断言
 moon build --target native --deny-warn
 ```
 
