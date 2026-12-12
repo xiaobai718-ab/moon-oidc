@@ -35,7 +35,7 @@ jobs:
           sudo apt-get install -y libssl-dev pkg-config
 
       - name: Set up MoonBit
-        uses: hustcer/setup-moonbit@618b32d610fecdbe9069cefcc01b7bcdb03ede29 # v1
+        uses: hustcer/setup-moonbit@375ebd49a6cd419b3745ddccca6b581758c74129 # v1.26
         with:
           version: 1.0.0-rc1+3c0520448
           core-version: 1.0.0-rc1+3c0520448
