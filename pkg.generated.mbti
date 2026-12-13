@@ -426,6 +426,7 @@ pub fn Provider::client_auth_methods(Self) -> Array[String]
 pub fn Provider::client_ids(Self) -> Array[String]
 pub fn Provider::credential(Self, String) -> CredentialConfiguration?
 pub fn Provider::credential_issuer_metadata(Self) -> @json.Json
+pub fn Provider::credential_scope(Self, Array[String]) -> Bool
 pub fn Provider::delete_dynamic_client(Self, String) -> Bool
 pub fn Provider::fapi(Self) -> Bool
 pub fn Provider::issuer(Self) -> String

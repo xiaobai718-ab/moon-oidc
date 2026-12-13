@@ -1581,14 +1581,18 @@ pub fn AuthorizationServer::redeem(
     refresh_entry(refresh_token, refresh_grant),
   )
   let token_type = if dpop_jkt is Some(_) { "DPoP" } else { "Bearer" }
-  Ok({
+  let response : Map[String, Json] = {
     "access_token": access_token,
     "token_type": token_type,
     "id_token": id_token,
     "expires_in": 600,
     "refresh_token": refresh_token,
     "scope": ticket.scopes.join(" "),
-  })
+  }
+  // OID4VCI §6.1: the authorization-code variant hands out its `c_nonce` here, so
+  // the wallet can go straight to the credential endpoint.
+  self.add_credential_nonce(response, ticket.scopes)
+  Ok(Json::object(response))
 }
 
 ///|
@@ -1843,14 +1847,17 @@ pub fn AuthorizationServer::refresh(
     refresh_entry(rotated, rotated_grant),
   )
   let token_type = if jkt is Some(_) { "DPoP" } else { "Bearer" }
-  Ok({
+  let response : Map[String, Json] = {
     "access_token": access_token,
     "token_type": token_type,
     "expires_in": 600,
     "id_token": id_token,
     "refresh_token": rotated,
     "scope": scopes.join(" "),
-  })
+  }
+  // A refreshed token that still grants a credential scope carries a fresh nonce.
+  self.add_credential_nonce(response, scopes)
+  Ok(Json::object(response))
 }
 
 ///|

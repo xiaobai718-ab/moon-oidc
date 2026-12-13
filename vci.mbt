@@ -77,6 +77,30 @@ pub fn Provider::credential(
 }
 
 ///|
+/// Whether any credential this deployment issues is granted by one of these scopes.
+pub fn Provider::credential_scope(
+  self : Provider,
+  scopes : Array[String],
+) -> Bool {
+  self.credentials.any(credential => scopes.contains(credential.scope))
+}
+
+///|
+/// OID4VCI §6.1: a token that grants a credential scope carries a `c_nonce`, so a
+/// wallet can build its proof from the token response itself. That is all the
+/// authorization-code variant needs to reach the same credential endpoint as the
+/// pre-authorized one. Tokens granting no credential scope are left untouched.
+fn AuthorizationServer::add_credential_nonce(
+  self : AuthorizationServer,
+  response : Map[String, Json],
+  scopes : Array[String],
+) -> Unit {
+  guard self.provider.credential_scope(scopes) else { return }
+  response["c_nonce"] = Json::string(self.issue_vci_nonce())
+  response["c_nonce_expires_in"] = Json::number(vci_nonce_lifetime.to_double())
+}
+
+///|
 /// What a wallet needs to discover this deployment as a credential issuer
 /// (OID4VCI 1.0 §11.2).
 pub fn Provider::credential_issuer_metadata(self : Provider) -> Json {
@@ -105,6 +129,7 @@ pub fn Provider::credential_issuer_metadata(self : Provider) -> Json {
   {
     "credential_issuer": Json::string(self.issuer),
     "credential_endpoint": Json::string(self.issuer + "/credential"),
+    "authorization_servers": Json::array([Json::string(self.issuer)]),
     "token_endpoint": Json::string(self.issuer + "/token"),
     "credential_configurations_supported": Json::object(supported),
   }

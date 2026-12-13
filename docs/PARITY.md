@@ -311,6 +311,13 @@
 - 新端口 `credential_offer_at(id)` 兑现一次：记录在读到时即刻删除，所以被读过的 URI 再被看见也没用；生命周期独立于 pre-authorized code（默认 120 秒），过期未读也不再能兑现；
 - 参考宿主新增 `GET /credential_offer/<id>`，失败走与其它端点相同的错误映射；offer 记录与 pre-authorized code 共用现有 `Store` 前缀计数上限；
 - 已完成（2026-12-09）：2 条新断言（`s31_wbtest.mbt`），合计 219 项测试。已知限制：offer 只以 URI 或内联二选一交付（不做两者同时），也不会在授权请求里接受 `credential_offer_uri`（本部署不做 authorization_code 变体）。
+
+### S35 OID4VCI 的 authorization_code 变体
+
+- 不再需要单独的凭证端点：普通授权码流程换到的 token，只要其 scope 覆盖了某个凭证的 scope，token 响应就带上 `c_nonce`/`c_nonce_expires_in`（OID4VCI §6.1），钱包据此构造 proof，`/credential` 与 pre-authorized 变体走同一条路径；
+- 实现落在 token 响应的构造处（`add_credential_nonce`）：code 兑换与 refresh 轮换两处都会加，授予不到凭证 scope 的 token 一个字段都不多；`c_nonce` 仍是单次使用、300 秒过期；
+- 凭证发行方元数据新增 `authorization_servers`，明确由哪个授权服务器签发这些 token；
+- 已完成（2026-12-09）：2 条新断言（`s32_wbtest.mbt`），合计 221 项测试。已知限制：不做 RFC 9396 `authorization_details`（用 scope 选择凭证）；deferred issuance 仍未实现。
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。
