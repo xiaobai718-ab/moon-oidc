@@ -258,7 +258,7 @@
 | — | 动态注册的客户端可声明加密 ID Token（`id_token_encrypted_response_alg`/`_enc` + `jwks`），响应元数据回显 | `a registered client can ask for an encrypted ID Token`（`s5_wbtest.mbt`） | ✅ |
 
 
-### 2.6e OID4VCI（pre-authorized code + JWT-VC）
+### 2.6e OID4VCI（pre-authorized code + JWT-VC / SD-JWT / mdoc）
 
 | 条款 | 要求 | 证据 | 状态 |
 | --- | --- | --- | --- |
@@ -274,6 +274,11 @@
 | SD-JWT §4 | 验证方对每条展示的披露重算 SHA-256 摘要，必须命中 `_sd` 中的某一项 | `a presentation is refused when anything does not line up` | ✅ |
 | SD-JWT §6.3 | 验签走宿主注入的 `verify_issuer` 回调：`sd_jwt.mbt` 自身不持有任何密钥 | 同上 | ✅ |
 | — | 没有 `selective` 声明的配置仍签发普通 `jwt_vc_json`（不带 `~` 分隔） | `a credential without selective claims stays a plain JWT-VC` | ✅ |
+| 18013-5 §8.3 | 配置了 `doc_type` 的凭证以 `mso_mdoc` 签发：`Document` 包 `issuerSigned`，每条声明是带独立盐的 `IssuerSignedItem`（tag 24），摘要进 MSO 的 `valueDigests`，`digestAlgorithm=SHA-256` | `an mdoc credential carries its claims as signed elements`（`s29_wbtest.mbt`） | ✅ |
+| 18013-5 §9.1 | MSO 由 COSE_Sign1（tag 18，`alg=-257`）签名，签名输入是 `["Signature1", protected, h'', payload]`；`deviceKeyInfo.deviceKey` 是钱包在 proof 中证明的持有者密钥（COSE_Key） | 同上 | ✅ |
+| 18013-5 §9.3 | `validityInfo` 用 CBOR `tdate`（tag 0）写 `signed`/`validFrom`/`validUntil` | 同上 | ✅ |
+| §11.2 | 发现文档按配置如实发布格式：`mso_mdoc` + `doctype`，或 `vc+sd-jwt`/`jwt_vc_json` + `vct` | 同上 | ✅ |
+| 18013-5 §9.1 | 验证方 `verify_mdoc` 先验 issuer 签名，再对每条元素重算 SHA-256 并要求命中 MSO 中的摘要 | `an mdoc credential is refused when anything does not line up` | ✅ |
 ## 3. 关键负向用例清单
 
 按“攻击面 → 期望结论 → 证据”排列。每一条都在 `moon test --target native --deny-warn` 内执行，不依赖外部进程。
@@ -383,6 +388,10 @@
 | 披露被替换成 issuer 从未加过盐的声明 | 拒绝（摘要不命中 `_sd`） | 同上 |
 | `kb-jwt` 的 `sd_hash` 不覆盖本次展示（重放别人的展示） | 拒绝 | 同上 |
 | issuer 签名不被验证方回调接受 | 拒绝 | 同上 |
+| mdoc 由另一把密钥签名 | 拒绝（`the issuer signature does not verify`） | `an mdoc credential is refused when anything does not line up`（`s29_wbtest.mbt`） |
+| mdoc 字节被改动 | 拒绝（解析失败或摘要不命中） | 同上 |
+| mdoc 的元素不是 MSO 摘要过的那条（签名仍有效） | 拒绝（`an element does not match its digest`） | 同上 |
+| 配置了 `doc_type` 但部署没有注入凭证签名密钥 | `invalid_request` | `a deployment without a credential key cannot issue mdoc` |
 ## 4. 未覆盖项与原因
 
 | 未覆盖项 | 原因 | 后续 |
@@ -391,7 +400,7 @@
 | JAR 的 ECDH-ES 密钥协商（`alg`=ECDH-ES…） | 只接受 `RSA-OAEP-256` 加密；ECDH-ES 需要客户端与服务端的临时密钥协商 | 可扩展 |
 | JARM（`response_mode=jwt`） | 未要求客户端预注册 `authorization_signed_response_alg`，请求即声明支持 | 与上游的已知差异 |
 | CIBA 的 `ping`/`push` 交付的**投递** | 引擎已能产生要送的东西（`CibaDelivery`），但送出去属于宿主：参考宿主默认 `ciba_delivery_modes=["poll"]`，开启 ping/push 的部署必须自己实现带通知令牌的 POST（含重试/超时） | 宿主实现 |
-| OID4VCI 的 authorization_code 变体、`credential_offer_uri`、deferred issuance 与 mdoc 格式 | 本实现覆盖 pre-authorized code + `jwt_vc_json`/`vc+sd-jwt`（含 `cnf.jwk` 绑定与 `kb-jwt` 展示校验）；其余需要额外的授权码流程、延迟签发存储或 CBOR 编码 | 可扩展 |
+| OID4VCI 的 authorization_code 变体、`credential_offer_uri`、deferred issuance 与 mdoc 的 `DeviceAuth`/`x5c` | 本实现覆盖 pre-authorized code + `jwt_vc_json`/`vc+sd-jwt`/`mso_mdoc`（含 `cnf.jwk`、`kb-jwt` 与 mdoc 的 MSO 摘要）；其余需要额外的授权码流程、延迟签发存储，或一张本部署没有的证书链（设备签名属于钱包，状态列表属于另一套基础设施） | 可扩展 |
 | token exchange 的 JWT subject token（`urn:ietf:params:oauth:token-type:jwt`） | 只接受本部署签发的 access token 作为主体/行动方；接受外部 JWT 需要一套独立的信任锚配置 | 可扩展 |
 | FAPI 的一致性认证 | `fapi` 开关只实现了引擎能自行判定的三条规则；PAR-only、响应模式限制、证书绑定 refresh token 属宿主策略；审计与认证需 OIDF 套件（Docker + Node） | 需外部流程 |
 | 第三方一致性认证 | 没有 OIDF 认证；未运行 conformance suite | 见 §5 |
@@ -403,7 +412,7 @@
 ```sh
 moon fmt --check
 moon check --target native --deny-warn
-moon test --target native --deny-warn   # 211 项，含本文引用的全部断言
+moon test --target native --deny-warn   # 214 项，含本文引用的全部断言
 moon build --target native --deny-warn
 ```
 

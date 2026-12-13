@@ -56,6 +56,7 @@ fn sd_jwt_engine(now : Ref[Int64]) -> (AuthorizationServer, KeyRecord) raise {
       scope: "openid",
       claims: ["profile"],
       selective: ["name"],
+      doc_type: "",
     },
   ]).unwrap()
   let engine = AuthorizationServer::new(

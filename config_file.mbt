@@ -51,6 +51,21 @@ fn optional_string(
 }
 
 ///|
+/// A string option that defaults to "" — a credential names its type either with a
+/// `vct` or with an mdoc document type, and the engine decides which one is
+/// required, so the parser leaves that judgement to validation.
+fn optional_string_or_empty(
+  fields : Map[String, Json],
+  name : String,
+) -> Result[String, ConfigError] {
+  match optional_string(fields, name) {
+    Ok(Some(value)) => Ok(value)
+    Ok(None) => Ok("")
+    Err(error) => Err(error)
+  }
+}
+
+///|
 fn require_bool(
   fields : Map[String, Json],
   name : String,
@@ -379,7 +394,11 @@ pub fn load_config(
           Ok(value) => value
           Err(error) => return Err(error)
         }
-        let vct = match require_string(entry, "vct") {
+        let vct = match optional_string_or_empty(entry, "vct") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        let doc_type = match optional_string_or_empty(entry, "doc_type") {
           Ok(value) => value
           Err(error) => return Err(error)
         }
@@ -395,7 +414,7 @@ pub fn load_config(
           Ok(value) => value
           Err(error) => return Err(error)
         }
-        parsed.push({ id, vct, scope, claims, selective, })
+        parsed.push({ id, vct, scope, claims, selective, doc_type, })
       }
       parsed
     }

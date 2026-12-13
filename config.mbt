@@ -48,6 +48,11 @@ pub(all) struct CredentialConfiguration {
   /// Claims that are only selectively disclosable (SD-JWT): their values move
   /// into salted disclosures and only their digests stay in the credential.
   selective : Array[String]
+  /// ISO/IEC 18013-5 document type such as `org.iso.18013.5.1.mDL`. A non-empty
+  /// value makes this configuration issue an `mso_mdoc` credential instead of a
+  /// JWT-VC or SD-JWT, and its namespace is the document type without its last
+  /// component.
+  doc_type : String
 }
 
 ///|
@@ -137,9 +142,14 @@ pub fn Provider::new(
   // grants it.
   let credential_ids : Array[String] = []
   for credential in credentials {
+    // A credential has to name what it issues: a `vct` for JWT-VC/SD-JWT, a
+    // document type for mdoc. The two shapes are exclusive.
+    let named = !credential.vct.is_empty() || !credential.doc_type.is_empty()
     guard !credential.id.is_empty() &&
-      !credential.vct.is_empty() &&
+      named &&
+      !(credential.vct.is_empty() == credential.doc_type.is_empty()) &&
       !credential.scope.is_empty() &&
+      (credential.doc_type.is_empty() || credential.selective.is_empty()) &&
       !credential_ids.contains(credential.id) else {
       return Err(InvalidConfig("Invalid or duplicate credential configuration"))
     }

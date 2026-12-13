@@ -13,6 +13,7 @@ fn vci_engine(now : Ref[Int64]) -> AuthorizationServer {
       scope: "openid",
       claims: ["profile"],
       selective: [],
+      doc_type: "",
     },
   ]).unwrap()
   AuthorizationServer::new(
@@ -286,6 +287,7 @@ fn selective_engine(now : Ref[Int64]) -> AuthorizationServer {
       scope: "openid",
       claims: ["profile"],
       selective: ["name"],
+      doc_type: "",
     },
   ]).unwrap()
   AuthorizationServer::new(

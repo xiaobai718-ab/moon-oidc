@@ -11,6 +11,9 @@ pub struct AuthorizationServer {
   /// Opens an encrypted request object (a JWE compact value) into the signed JWT
   /// it wraps. Absent when the deployment publishes no encryption key.
   priv request_decrypt : ((String) -> Result[String, String])?
+  /// Signs the COSE Sig_structure of an `mso_mdoc` credential with the issuer's
+  /// credential key (RS256). Absent when this deployment issues no mdoc credentials.
+  priv mdoc_sign : ((Bytes) -> Bytes)?
   pending : Map[String, Interaction]
   store : Store
 }
@@ -76,6 +79,7 @@ pub fn AuthorizationServer::new(
   sign~ : JwtSigner,
   store~ : Store = memory_store(),
   request_decrypt~ : ((String) -> Result[String, String])? = None,
+  mdoc_sign~ : ((Bytes) -> Bytes)? = None,
 ) -> AuthorizationServer {
   {
     provider,
@@ -85,6 +89,7 @@ pub fn AuthorizationServer::new(
     sign,
     sign_response: sign,
     request_decrypt,
+    mdoc_sign,
     pending: Map([]),
     store,
   }

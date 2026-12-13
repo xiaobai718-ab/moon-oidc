@@ -12,6 +12,8 @@ pub fn active_key(Array[KeyRecord]) -> KeyRecord?
 
 pub fn authorization_request_from_request_object(Client, String, String, Int64) -> Result[AuthorizationRequest, OAuthError]
 
+pub fn cbor_of_json(@json.Json) -> Cbor
+
 pub let ciba_interval : Int64
 
 pub let ciba_lifetime : Int64
@@ -35,6 +37,8 @@ pub let client_auth_secret_jwt : String
 pub let client_auth_tls : String
 
 pub let credential_format_jwt_vc : String
+
+pub let credential_format_mdoc : String
 
 pub let credential_format_sd_jwt : String
 
@@ -75,6 +79,18 @@ pub fn keys_from_json(@json.Json) -> Result[Array[KeyRecord], String]
 pub fn keys_to_json(Array[KeyRecord]) -> @json.Json
 
 pub fn load_config(String, String?) -> Result[AppConfig, ConfigError]
+
+pub let mdoc_cose_es256 : Int64
+
+pub let mdoc_cose_rs256 : Int64
+
+pub let mdoc_digest_algorithm : String
+
+pub let mdoc_lifetime : Int64
+
+pub fn mdoc_namespace(String) -> String
+
+pub let mdoc_version : String
 
 pub fn memory_store() -> Store
 
@@ -123,6 +139,8 @@ pub let token_type_access : String
 pub let vci_nonce_lifetime : Int64
 
 pub fn verify_dpop_proof(String, String, String, String?, Map[String, Int64], Int64, nonce? : String?) -> String raise
+
+pub fn verify_mdoc(String, verify_issuer~ : (Bytes, Bytes, Bytes) -> Bool) -> Result[MdocCredential, String]
 
 pub fn verify_password(String, String) -> Bool
 
@@ -233,7 +251,7 @@ pub fn AuthorizationServer::introspect(Self, String, String) -> @json.Json
 pub fn AuthorizationServer::issue_credential(Self, String, @json.Json, dpop_jkt? : String?, mtls_cert? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::login(Self, String, String, String?, consent~ : Bool, session_id? : String?) -> Result[AuthorizationResponse, OAuthError]
 pub fn AuthorizationServer::logout_token(Self, String, String, String) -> Result[String, OAuthError]
-pub fn AuthorizationServer::new(Provider, accounts~ : AccountStore, clock~ : () -> Int64, random~ : () -> String, sign~ : (@json.Json) -> String, store? : Store, request_decrypt? : ((String) -> Result[String, String])?) -> Self
+pub fn AuthorizationServer::new(Provider, accounts~ : AccountStore, clock~ : () -> Int64, random~ : () -> String, sign~ : (@json.Json) -> String, store? : Store, request_decrypt? : ((String) -> Result[String, String])?, mdoc_sign? : ((Bytes) -> Bytes)?) -> Self
 pub fn AuthorizationServer::open_request_object(Self, String) -> Result[String, OAuthError]
 pub fn AuthorizationServer::open_session(Self, String) -> Session
 pub fn AuthorizationServer::pre_authorized_code_token(Self, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, dpop_jkt? : String?, mtls_cert? : String?) -> Result[@json.Json, OAuthError]
@@ -247,6 +265,22 @@ pub fn AuthorizationServer::set_response_signer(Self, (@json.Json) -> String) ->
 pub fn AuthorizationServer::snapshot(Self) -> @json.Json
 pub fn AuthorizationServer::token_exchange(Self, String, String, String, requested_token_type? : String?, scope? : String?, audience? : String?, actor_token? : String?, actor_token_type? : String?, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, dpop_jkt? : String?, mtls_cert? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::userinfo(Self, String, dpop_jkt? : String?, mtls_cert? : String?, scope? : String?, claims? : String?) -> Result[@json.Json, OAuthError]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Cbor {
+  Int(Int64)
+  Bytes(Bytes)
+  Text(String)
+  Array(Array[Cbor])
+  Map(Array[(Cbor, Cbor)])
+  Tag(Int64, Cbor)
+  Bool(Bool)
+  Null
+}
+pub fn Cbor::decode(BytesView) -> Result[(Self, Int32), String]
+pub fn Cbor::encode(Self) -> Bytes
+pub fn Cbor::field(Self, String) -> Self?
+pub fn Cbor::text_map(Array[(String, Self)]) -> Self
 
 pub(all) enum CibaDelivery {
   PollOnly
@@ -306,6 +340,7 @@ pub(all) struct CredentialConfiguration {
   scope : String
   claims : Array[String]
   selective : Array[String]
+  doc_type : String
 }
 
 pub(all) struct DeviceAuthorization {
@@ -340,6 +375,13 @@ pub(all) struct KeyRecord {
 }
 pub fn KeyRecord::private_key(Self) -> @rsa.PrivateKey raise
 pub fn KeyRecord::to_json(Self) -> @json.Json
+
+pub(all) struct MdocCredential {
+  doc_type : String
+  valid_from : String
+  valid_until : String
+  elements : Map[String, Map[String, Cbor]]
+}
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) struct OAuthError {

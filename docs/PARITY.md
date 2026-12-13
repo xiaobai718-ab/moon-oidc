@@ -286,7 +286,15 @@
 - 新文件 `sd_jwt.mbt`（验证方）：`verify_sd_jwt_presentation` 依次检查 issuer 签名（由宿主注入的 `verify_issuer` 回调完成，本模块自身不持有任何密钥）、每条展示的披露的摘要命中 `_sd`、`kb+jwt` 自身签名、`sd_hash` 恰好覆盖 `<issuer-jwt>~…~`、`aud`/`nonce` 与验证方要求一致、`iat` 在 ±300 秒内，以及签名密钥等于 `cnf.jwk`；
 - `sd_hash` 与披露摘要都是对**base64url 编码后的字符串**做 SHA-256；`same_jwk` 只比较 `kty` 与 `n`/`e`（或 `crv`/`x`/`y`），`kid`、`use` 不参与比较；
 - 测试里的 issuer 用真 RSA 密钥签出紧凑 JWS，验证方的回调也用公钥真验签，所以正例走的是一条完整的签发→展示→校验链，而不是桩数据；
-- 已完成（2026-12-09）：3 条新断言（`s28_wbtest.mbt`），合计 211 项测试。已知限制：无 mdoc；`kb-jwt` 只接受 RS256/PS256/ES256 的内联 JWK，不校验 `x5c` 证书链或凭证状态列表。
+- 已完成（2026-12-09）：3 条新断言（`s28_wbtest.mbt`），合计 211 项测试。已知限制：无 mdoc（由 S32 补齐）；`kb-jwt` 只接受 RS256/PS256/ES256 的内联 JWK，不校验 `x5c` 证书链或凭证状态列表。
+
+### S32 mdoc 凭证格式（ISO/IEC 18013-5）
+
+- 新文件 `cbor.mbt`：按 RFC 8949 手写的最小 CBOR 编解码（整数、字节串、文本串、数组、map、tag、布尔、null）；map 按编码后的键排序，同一份文档每次编码出的字节一致。没有引入第三方 CBOR 依赖，因为签名覆盖的正是这些字节，编码必须和签名代码放在一起看得懂；
+- 新文件 `mdoc.mbt`：`mso_mdoc` 的签发与校验。签发时每条声明一个带独立盐的 `IssuerSignedItem`（tag 24），摘要进 MSO 的 `valueDigests`；MSO 由 COSE_Sign1（tag 18，`alg=-257`）签名，签名输入是 `["Signature1", protected, h'', payload]`；`deviceKeyInfo.deviceKey` 是钱包在 proof 里证明的持有者密钥（COSE_Key），`validityInfo` 用 CBOR `tdate`；
+- 校验方 `verify_mdoc` 先验 issuer 签名（宿主注入回调，模块自己不持有密钥），再对每条元素重算 SHA-256 并比对 MSO 中的摘要；
+- 引擎新增 `mdoc_sign` 端口；配置新增 `doc_type`（非空即走 mdoc，与 `vct` 互斥，namespace 取 doc_type 去掉最后一段），发现文档按配置如实发布 `mso_mdoc`/`vc+sd-jwt`/`jwt_vc_json`；参考宿主用现有签名密钥接上 `mdoc_sign`；
+- 已完成（2026-12-09）：3 条新断言（`s29_wbtest.mbt`），合计 214 项测试。已知限制：无 `DeviceAuth`/`DeviceResponse`（那是钱包的签名）、无 `x5c` 证书链与状态列表。
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。

@@ -82,10 +82,24 @@ pub fn Provider::credential(
 pub fn Provider::credential_issuer_metadata(self : Provider) -> Json {
   let supported : Map[String, Json] = Map([])
   for credential in self.credentials {
-    supported[credential.id] = {
-      "format": Json::string(credential_format_jwt_vc),
-      "vct": Json::string(credential.vct),
-      "scope": Json::string(credential.scope),
+    // The format published is the one this configuration will actually issue.
+    if !credential.doc_type.is_empty() {
+      supported[credential.id] = {
+        "format": Json::string(credential_format_mdoc),
+        "doctype": Json::string(credential.doc_type),
+        "scope": Json::string(credential.scope),
+      }
+    } else {
+      let format = if credential.selective.is_empty() {
+        credential_format_jwt_vc
+      } else {
+        credential_format_sd_jwt
+      }
+      supported[credential.id] = {
+        "format": Json::string(format),
+        "vct": Json::string(credential.vct),
+        "scope": Json::string(credential.scope),
+      }
     }
   }
   {
@@ -426,6 +440,40 @@ pub fn AuthorizationServer::issue_credential(
   let claims = match self.accounts.claims(grant.subject, configuration.claims) {
     Some(claims) => claims
     None => return Err(oauth_error("invalid_token", "Unknown subject"))
+  }
+  // mdoc (ISO/IEC 18013-5): one salted, digested element per claim inside a CBOR
+  // document whose MSO is signed with the credential key and bound to the key the
+  // wallet just proved.
+  if !configuration.doc_type.is_empty() {
+    let sign = match self.mdoc_sign {
+      Some(sign) => sign
+      None =>
+        return Err(
+          oauth_error(
+            "invalid_request", "This deployment cannot sign mdoc credentials",
+          ),
+        )
+    }
+    let issued = (self.clock)()
+    let document = build_mdoc(
+      configuration.doc_type,
+      mdoc_namespace(configuration.doc_type),
+      claims,
+      holder_key,
+      issued,
+      issued + mdoc_lifetime,
+      () => (self.random)(),
+      sign,
+    )
+    let nonce = self.issue_vci_nonce()
+    return Ok({
+      "format": Json::string(credential_format_mdoc),
+      "credential": Json::string(
+        @base64.encode(document, padding=false, url_safe=true),
+      ),
+      "c_nonce": Json::string(nonce),
+      "c_nonce_expires_in": Json::number(vci_nonce_lifetime.to_double()),
+    })
   }
   // SD-JWT: a selectively disclosable claim leaves the credential as a digest and
   // travels beside it as a salted disclosure. The salt is per disclosure, so two

@@ -136,6 +136,9 @@ async fn main {
     clock=now,
     random=random_id,
     sign=claims => sign_jwt(signing_key, active_key.kid, "JWT", claims),
+    // OID4VCI mdoc: the same credential key signs the COSE Sig_structure, so an
+    // issued document verifies against the key this deployment already publishes.
+    mdoc_sign=Some(bytes => signing_key.sign(bytes)),
     request_decrypt=Some(value => {
       let plain = @jwe.decrypt(
         value,
