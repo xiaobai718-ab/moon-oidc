@@ -12,7 +12,11 @@ pub fn active_key(Array[KeyRecord]) -> KeyRecord?
 
 pub let agreement_curve : String
 
+pub fn apply_journal(Store, Array[JournalOp]) -> Unit
+
 pub fn authorization_request_from_request_object(Client, String, String, Int64) -> Result[AuthorizationRequest, OAuthError]
+
+pub fn cached_store(Store, Store) -> Store
 
 pub fn cbor_of_json(@json.Json) -> Cbor
 
@@ -77,6 +81,8 @@ pub let grant_type_pre_authorized_code : String
 pub let grant_type_token_exchange : String
 
 pub fn hash_password(String, Bytes, iterations? : Int32) -> String
+
+pub fn journal_store() -> (Store, Journal)
 
 pub fn jwks_for(Array[KeyRecord], Int64) -> @json.Json
 
@@ -395,6 +401,18 @@ pub(all) struct DpopNonce {
 }
 
 type Interaction
+
+pub struct Journal {
+  // private fields
+}
+pub fn Journal::drain(Self) -> Array[JournalOp]
+pub fn Journal::is_empty(Self) -> Bool
+pub fn Journal::length(Self) -> Int32
+
+pub(all) enum JournalOp {
+  Put(String, @json.Json)
+  Delete(String)
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Jwk {
