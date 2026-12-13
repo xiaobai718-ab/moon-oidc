@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # One toolchain version for every runner; both installers honour this variable.
+  MOONBIT_VERSION: 1.0.0-rc1+3c0520448
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -35,12 +39,22 @@ jobs:
           sudo apt-get install -y libssl-dev pkg-config
 
       - name: Set up MoonBit
-        uses: hustcer/setup-moonbit@375ebd49a6cd419b3745ddccca6b581758c74129 # v1.26
-        with:
-          version: 1.0.0-rc1+3c0520448
-          core-version: 1.0.0-rc1+3c0520448
+        if: runner.os != 'Windows'
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          MOONBIT_INSTALL_VERSION: ${{ env.MOONBIT_VERSION }}
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+
+      - name: Set up MoonBit
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MOONBIT_INSTALL_VERSION: ${{ env.MOONBIT_VERSION }}
+        run: |
+          Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+          irm https://cli.moonbitlang.com/install/powershell.ps1 | iex
+          "$env:USERPROFILE\.moon\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
       - name: Set up Python
         uses: actions/setup-python@v5
