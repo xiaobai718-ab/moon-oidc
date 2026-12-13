@@ -200,8 +200,9 @@ pub fn AuthorizationServer::begin(
   self : AuthorizationServer,
   request : AuthorizationRequest,
   browser : String,
+  claims~ : String? = None,
 ) -> Result[String, OAuthError] {
-  match self.begin_session(request, browser, None) {
+  match self.begin_session(request, browser, None, claims~) {
     Ok(NeedsLogin(id)) => Ok(id)
     Ok(NeedsConsent(id)) => Ok(id)
     Ok(CodeIssued(_)) =>
@@ -227,6 +228,7 @@ pub fn AuthorizationServer::authorize(
   request : AuthorizationRequest,
   browser : String,
   session : String?,
+  claims~ : String? = None,
 ) -> Result[AuthorizationOutcome, AuthorizationFailure] {
   let trusted = match self.provider.validate_client_and_redirect(request) {
     Ok(trusted) => trusted
@@ -236,6 +238,16 @@ pub fn AuthorizationServer::authorize(
     self.provider.validate_authorization_params(trusted, request) {
     Ok(validated) => validated
     Err(error) => return Err(self.reported(trusted, error))
+  }
+  // OIDC Core 5.5: the requested claims are checked here, so a malformed parameter is a
+  // request error, and then travel with the grant that shapes the ID Token.
+  let validated = match claims {
+    Some(raw) =>
+      match parse_claims_parameter(raw) {
+        Ok(_) => { ..validated, claims: Some(raw), }
+        Err(error) => return Err(self.reported(trusted, error))
+      }
+    None => validated
   }
   match self.decide(validated, browser, session) {
     Ok(outcome) => Ok(outcome)
@@ -271,8 +283,9 @@ pub fn AuthorizationServer::begin_session(
   request : AuthorizationRequest,
   browser : String,
   session : String?,
+  claims~ : String? = None,
 ) -> Result[AuthorizationOutcome, OAuthError] {
-  match self.authorize(request, browser, session) {
+  match self.authorize(request, browser, session, claims~) {
     Ok(outcome) => Ok(outcome)
     Err(Untrusted(error)) => Err(error)
     Err(Reported(_, error)) => Err(error)
@@ -645,6 +658,25 @@ fn AuthorizationServer::id_token_for(
   }
   if access_token is Some(token) {
     claims["at_hash"] = Json::string(hash_half(token))
+  }
+  // OIDC Core 5.5: the claims the client named for the ID Token, filtered to what this
+  // account can actually say. The registered claims above win, so a client cannot ask for
+  // a different `sub`.
+  if request.claims is Some(raw) {
+    let requested = match parse_claims_parameter(raw) {
+      Ok(parsed) => parsed
+      Err(error) => return Err(error)
+    }
+    if !requested.id_token.is_empty() {
+      let available = match self.accounts.claims(subject, request.scopes) {
+        Some(available) => available
+        None => Map([])
+      }
+      match merge_id_token_claims(claims, available, requested.id_token) {
+        Ok(_) => ()
+        Err(error) => return Err(error)
+      }
+    }
   }
   self.seal_id_token(request.client_id, (self.sign)(Json::object(claims)))
 }
@@ -1041,6 +1073,9 @@ pub(all) struct CodeTicket {
   sid : String?
   resources : Array[String]
   authorization_details : Array[Json]
+  /// The `claims` parameter as the client sent it, so the token endpoint mints the ID
+  /// Token the authorization promised.
+  claims : String?
 }
 
 ///|
@@ -1100,6 +1135,9 @@ fn grant_snapshot(grant : CodeGrant) -> Json {
       grant.request.authorization_details,
     )
   }
+  if grant.request.claims is Some(raw) {
+    fields["claims"] = Json::string(raw)
+  }
   Json::object(fields)
 }
 
@@ -1144,6 +1182,10 @@ fn grant_restore(json : Json) -> CodeGrant? {
     { "authorization_details": Array(items), .. } => items
     _ => []
   }
+  let claims = match json {
+    { "claims": String(raw), .. } => Some(raw)
+    _ => None
+  }
   Some({
     request: {
       client_id,
@@ -1158,6 +1200,7 @@ fn grant_restore(json : Json) -> CodeGrant? {
       max_age: None,
       resources,
       authorization_details,
+      claims,
     },
     subject,
     auth_time: auth_time.to_int64(),
@@ -1485,6 +1528,7 @@ fn CodeGrant::ticket(self : CodeGrant, code : String) -> CodeTicket {
     sid: self.sid,
     resources: self.request.resources,
     authorization_details: self.request.authorization_details.copy(),
+    claims: self.request.claims,
   }
 }
 
@@ -1504,6 +1548,7 @@ fn CodeTicket::grant(self : CodeTicket) -> CodeGrant {
       max_age: None,
       resources: self.resources,
       authorization_details: self.authorization_details.copy(),
+      claims: self.claims,
     },
     subject: self.subject,
     auth_time: self.auth_time,
@@ -1616,6 +1661,25 @@ pub fn AuthorizationServer::redeem(
   }
   if ticket.sid is Some(sid) {
     claims["sid"] = Json::string(sid)
+  }
+  // OIDC Core 5.5: the claims the client named for the ID Token, filtered to what this
+  // account can say. Registered claims above win, so `sub` cannot be overridden.
+  if ticket.claims is Some(raw) {
+    let requested = match parse_claims_parameter(raw) {
+      Ok(parsed) => parsed
+      Err(error) => return Err(error)
+    }
+    if !requested.id_token.is_empty() {
+      let available = match
+        self.accounts.claims(ticket.subject, ticket.scopes) {
+        Some(available) => available
+        None => Map([])
+      }
+      match merge_id_token_claims(claims, available, requested.id_token) {
+        Ok(_) => ()
+        Err(error) => return Err(error)
+      }
+    }
   }
   let access_token = self.issue_access_token(
     ticket.grant().request,
@@ -1897,6 +1961,7 @@ pub fn AuthorizationServer::refresh(
     // The refreshed access token carries the same granted details, so the credential
     // endpoint can still accept what the authorization allowed.
     authorization_details: grant.details.copy(),
+    claims: None,
   }
   let access_token = self.issue_access_token(
     request,

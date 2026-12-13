@@ -116,9 +116,13 @@ pub let mdoc_version : String
 
 pub fn memory_store() -> Store
 
+pub fn merge_id_token_claims(Map[String, @json.Json], Map[String, @json.Json], Array[RequestedClaim]) -> Result[Unit, OAuthError]
+
 pub fn open_request_object(StringView, rsa? : @rsa.PrivateKey?, agreement? : AgreementKey?) -> Result[String, String]
 
 pub let par_lifetime : Int64
+
+pub fn parse_claims_parameter(String) -> Result[RequestedClaims, OAuthError]
 
 pub fn parse_client_registration(@json.Json, String, String?, String?, documents? : Map[String, String]) -> Result[ClientRegistration, String]
 
@@ -157,6 +161,8 @@ pub let response_mode_query_jwt : String
 pub fn retire_active(Array[KeyRecord], Int64) -> Array[KeyRecord]
 
 pub let sd_jwt_alg : String
+
+pub fn select_claims(Map[String, @json.Json], Array[RequestedClaim]) -> Result[Map[String, @json.Json], OAuthError]
 
 pub let session_lifetime : Int64
 
@@ -275,10 +281,10 @@ pub struct AuthorizationServer {
   // private fields
 }
 pub fn AuthorizationServer::approve(Self, String, String, consent~ : Bool) -> Result[AuthorizationResponse, OAuthError]
-pub fn AuthorizationServer::authorize(Self, AuthorizationRequest, String, String?) -> Result[AuthorizationOutcome, AuthorizationFailure]
+pub fn AuthorizationServer::authorize(Self, AuthorizationRequest, String, String?, claims? : String?) -> Result[AuthorizationOutcome, AuthorizationFailure]
 pub fn AuthorizationServer::backchannel_authenticate(Self, String, String?, login_hint? : String?, binding_message? : String?, requested_expiry? : Int64?, client_notification_token? : String?, resources? : Array[String]) -> Result[@json.Json, OAuthError]
-pub fn AuthorizationServer::begin(Self, AuthorizationRequest, String) -> Result[String, OAuthError]
-pub fn AuthorizationServer::begin_session(Self, AuthorizationRequest, String, String?) -> Result[AuthorizationOutcome, OAuthError]
+pub fn AuthorizationServer::begin(Self, AuthorizationRequest, String, claims? : String?) -> Result[String, OAuthError]
+pub fn AuthorizationServer::begin_session(Self, AuthorizationRequest, String, String?, claims? : String?) -> Result[AuthorizationOutcome, OAuthError]
 pub fn AuthorizationServer::ciba_approve(Self, String, String, Int64, consent~ : Bool) -> Result[CibaDelivery, OAuthError]
 pub fn AuthorizationServer::ciba_info(Self, String) -> @json.Json?
 pub fn AuthorizationServer::ciba_token(Self, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, dpop_jkt? : String?, mtls_cert? : String?) -> Result[@json.Json, OAuthError]
@@ -375,6 +381,7 @@ pub(all) struct CodeTicket {
   sid : String?
   resources : Array[String]
   authorization_details : Array[@json.Json]
+  claims : String?
 }
 
 #derive(Eq, @debug.Debug)
@@ -523,6 +530,17 @@ pub fn Provider::update_dynamic_client(Self, String, ClientRegistration) -> Resu
 pub fn Provider::validate_authorization(Self, AuthorizationRequest) -> Result[ValidatedAuthorization, OAuthError]
 pub fn Provider::verify_registration_token(Self, String, String) -> Bool
 
+pub(all) struct RequestedClaim {
+  name : String
+  essential : Bool
+}
+
+pub(all) struct RequestedClaims {
+  id_token : Array[RequestedClaim]
+  userinfo : Array[RequestedClaim]
+}
+pub fn RequestedClaims::is_empty(Self) -> Bool
+
 pub(all) struct Session {
   sid : String
   subject : String
@@ -555,6 +573,7 @@ pub(all) struct ValidatedAuthorization {
   max_age : Int64?
   resources : Array[String]
   authorization_details : Array[@json.Json]
+  claims : String?
 }
 
 // Type aliases

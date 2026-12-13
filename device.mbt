@@ -251,6 +251,7 @@ fn synthetic_authorization(
     max_age: None,
     resources,
     authorization_details: [],
+    claims: None,
   }
 }
 

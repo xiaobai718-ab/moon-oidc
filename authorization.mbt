@@ -35,6 +35,9 @@ pub(all) struct ValidatedAuthorization {
   max_age : Int64?
   resources : Array[String]
   authorization_details : Array[Json]
+  /// The raw `claims` parameter (OIDC Core 5.5), validated when the request is accepted
+  /// and applied when the ID Token is minted.
+  claims : String?
 }
 
 ///|
@@ -276,6 +279,7 @@ fn Provider::validate_authorization_params(
     max_age,
     resources,
     authorization_details,
+    claims: None,
   })
 }
 

@@ -357,6 +357,7 @@ pub fn AuthorizationServer::pre_authorized_code_token(
     max_age: None,
     resources: [],
     authorization_details: [],
+    claims: None,
   }
   let access_token = self.issue_access_token(
     request,

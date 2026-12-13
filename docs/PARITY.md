@@ -372,6 +372,13 @@
 - 引擎新增 `set_interaction_checks`（替换策略）与 `interaction_reasons(id)`（取某个待交互的命中名字）；`decide` 只负责按理由分派：需要登录 → `NeedsLogin`，只需要同意 → `NeedsConsent`，都不需要 → 直接发码，`prompt=none` → 按同一套理由返回 `login_required`/`consent_required`；
 - 默认集与旧行为**逐条等价**：重构后原有 236 条测试全部通过、未改一条断言，新行为只来自宿主新增的检查；
 - 已完成（2026-12-09）：3 条新断言（`s39_wbtest.mbt`），合计 239 项测试。已知限制：没有上游那样按“每个 prompt 一套 checks”分组，也不支持自定义 prompt 名；交互页面仍是宿主固定视图。
+
+### S43 claims 框架（`claims` 参数的 ID Token 半）
+
+- 新文件 `claims.mbt`：`parse_claims_parameter` 把 OIDC Core 5.5 的 `claims` 参数解成 `id_token`/`userinfo` 两个成员（每项 `null` 或带可选 `essential` 的对象）；`select_claims` 把“账号能说什么”按“客户端要什么”过滤，必需的缺失就报 `invalid_request` 而不是少发；`merge_id_token_claims` 把结果合进已构建的 ID Token，**已注册声明优先**，客户端不能改 `sub`；
+- `authorize`/`begin`/`begin_session` 新增可选 `claims~` 参数：在授权时**先校验**（畸形参数当场 `invalid_request`），原样存进 `ValidatedAuthorization`，经 `CodeTicket` 与 `grant_snapshot` 持久化，重启后仍在；
+- ID Token 在 code 兑换与混合响应的前通道两条路径上都应用它（`id_token_for` 与 `redeem` 内联的两处）；
+- 已完成（2026-12-09）：3 条新断言（`s40_wbtest.mbt`），合计 242 项测试。已知限制：刷新路径不重发 ID Token（因此 claims 也不重新应用）；`value`/`values` 未支持；`/userinfo` 仍用它自己的查询参数解析，未改成共用 `claims.mbt`。
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。
