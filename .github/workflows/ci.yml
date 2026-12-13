@@ -52,9 +52,24 @@ jobs:
         env:
           MOONBIT_INSTALL_VERSION: ${{ env.MOONBIT_VERSION }}
         run: |
-          Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-          irm https://cli.moonbitlang.com/install/powershell.ps1 | iex
-          "$env:USERPROFILE\.moon\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          $log = Join-Path $env:RUNNER_TEMP 'moon-setup.log'
+          New-Item -ItemType File -Path $log -Force | Out-Null
+          try { Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -ErrorAction Stop } catch { }
+          try {
+            $installer = irm https://cli.moonbitlang.com/install/powershell.ps1
+            & ([scriptblock]::Create($installer)) *>&1 | Tee-Object -FilePath $log
+          } catch {
+            ($_ | Out-String) | Tee-Object -FilePath $log -Append
+          }
+          $bin = Join-Path $env:USERPROFILE '.moon\bin'
+          $moon = Join-Path $bin 'moon.exe'
+          if (-not (Test-Path $moon)) {
+            Get-Content $log -Tail 8 |
+              ForEach-Object { Write-Output "::error title=moon-setup::$_" }
+            exit 1
+          }
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          & $moon version --all
 
       - name: Set up Python
         uses: actions/setup-python@v5
