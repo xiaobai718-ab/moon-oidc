@@ -357,6 +357,13 @@
 - 刷新签发的 **access token** 也带上同一份 details（`ValidatedAuthorization` 不再置空），否则刷新后的 token 在凭证端点会被当成 `insufficient_scope` —— 这是实现时被测试抓住的一个真实缺口（s37 首次运行就 panic 在 `issue_credential` 的 `unwrap` 上）；
 - 刷新响应按 RFC 9396 §7 回显 `authorization_details`，并且因为仍是一次凭证授权，也会带新的 `c_nonce`；
 - 已完成（2026-12-09）：2 条新断言（`s37_wbtest.mbt`），合计 234 项测试。已知限制：device 流签发的 refresh 不带 details（它本来就没有授权请求）。
+
+### S41 ECDH-ES 的 AES 密钥包装族
+
+- 之前只做直接协商（`ECDH-ES`）；现在 `ECDH-ES+A128KW`/`A192KW`/`A256KW` 也能开：协商出 KEK 后解开发送方选的 CEK，与上游经 jose 支持的算法集对齐；
+- `open_request_object` 的分支从“算法等于 `ECDH-ES`”改成“前缀是 `ECDH-ES`”，发现文档同步发布这五个算法，且与 `request_object_encryption_algs` 同源（测试直接比对这个常量与元数据）；
+- 测试对三种包装各封一个真实的 JWE：先断言头部声明的确实是那个算法，再用部署的 EC 密钥开回内层 JWT；另一条断言封给另一把密钥时打不开；
+- 已完成（2026-12-09）：2 条新断言（`s38_wbtest.mbt`），合计 236 项测试。已知限制：仍不支持 `PBES2` 与 `RSA1_5`（后者是故意拒绝的）。
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。

@@ -318,6 +318,9 @@ pub fn Provider::metadata(self : Provider) -> Json {
     fields["request_object_encryption_alg_values_supported"] = Json::array([
       Json::string("RSA-OAEP-256"),
       Json::string("ECDH-ES"),
+      Json::string("ECDH-ES+A128KW"),
+      Json::string("ECDH-ES+A192KW"),
+      Json::string("ECDH-ES+A256KW"),
     ])
     fields["request_object_encryption_enc_values_supported"] = Json::array([
       Json::string("A256GCM"),

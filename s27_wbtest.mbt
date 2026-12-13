@@ -138,6 +138,9 @@ test "the deployment advertises request object encryption only when it can" {
       "request_object_encryption_alg_values_supported": [
         String("RSA-OAEP-256"),
         String("ECDH-ES"),
+        String("ECDH-ES+A128KW"),
+        String("ECDH-ES+A192KW"),
+        String("ECDH-ES+A256KW"),
       ],
       "request_object_encryption_enc_values_supported": [String("A256GCM")],
       ..

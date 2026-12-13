@@ -9,9 +9,11 @@
 /// a deployment that publishes both opens either.
 
 ///|
-/// The key-management algorithms an encrypted request object may name.
+/// The key-management algorithms an encrypted request object may name: the RSA one, and
+/// the elliptic-curve family — direct agreement plus the three AES key-wrap variants
+/// RFC 7518 §4.6 defines.
 pub let request_object_encryption_algs : Array[String] = [
-  "RSA-OAEP-256", "ECDH-ES",
+  "RSA-OAEP-256", "ECDH-ES", "ECDH-ES+A128KW", "ECDH-ES+A192KW", "ECDH-ES+A256KW",
 ]
 
 ///|
@@ -56,7 +58,7 @@ pub fn open_request_object(
   let alg = @jwe.Alg::of(algorithm) catch {
     _ => return Err("the request object uses an unsupported key algorithm")
   }
-  let identity = if algorithm == "ECDH-ES" {
+  let identity = if algorithm.has_prefix("ECDH-ES") {
     match agreement {
       Some(key) => {
         let scalar = key.private_scalar() catch {

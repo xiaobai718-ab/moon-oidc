@@ -162,6 +162,7 @@
 | JAR §5.3 | Discovery 只在具备加密密钥时发布 `request_object_encryption_alg_values_supported`（`RSA-OAEP-256`、`ECDH-ES`）与 `_enc_values_supported`（`A256GCM`） | `the deployment advertises request object encryption only when it can` | ✅ |
 | RFC 7518 §4.6 | `alg=ECDH-ES` 的直接密钥协商：客户端在 JWE 头里带临时公钥点，部署用自己的 EC 私钥完成协商（P-256），派生的 CEK 不是外部给的 | `an ECDH-ES request object opens into the signed JWT it wraps`（`s30_wbtest.mbt`） | ✅ |
 | RFC 7518 §4.6 | 算法从 JWE 头读，而不是假定：同一个部署能开 RSA-OAEP-256 与 ECDH-ES 两种封装 | `an ECDH-ES request object needs the key it was sealed to` | ✅ |
+| RFC 7518 §4.6 | ECDH-ES 的 AES 密钥包装族（`ECDH-ES+A128KW`/`A192KW`/`A256KW`）：协商出 KEK 后解开发送方选的 CEK，与上游（经 jose）支持的算法集对齐 | `every ECDH-ES key-wrap algorithm opens a request object`（`s38_wbtest.mbt`） | ✅ |
 
 ### 2.8 动态注册（RFC 7591 / RFC 7592）
 
