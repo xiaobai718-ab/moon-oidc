@@ -295,6 +295,15 @@
 - 校验方 `verify_mdoc` 先验 issuer 签名（宿主注入回调，模块自己不持有密钥），再对每条元素重算 SHA-256 并比对 MSO 中的摘要；
 - 引擎新增 `mdoc_sign` 端口；配置新增 `doc_type`（非空即走 mdoc，与 `vct` 互斥，namespace 取 doc_type 去掉最后一段），发现文档按配置如实发布 `mso_mdoc`/`vc+sd-jwt`/`jwt_vc_json`；参考宿主用现有签名密钥接上 `mdoc_sign`；
 - 已完成（2026-12-09）：3 条新断言（`s29_wbtest.mbt`），合计 214 项测试。已知限制：无 `DeviceAuth`/`DeviceResponse`（那是钱包的签名）、无 `x5c` 证书链与状态列表。
+
+### S33 JAR 的 ECDH-ES 密钥协商（RFC 7518 §4.6）
+
+- 引擎不再把密钥管理算法写死在发现文档里：具备加密密钥时同时发布 `RSA-OAEP-256` 与 `ECDH-ES`；
+- 新文件 `request_encryption.mbt`：`open_request_object` 从 JWE 头读 `alg`/`enc`，选 RSA 还是协商密钥来开，并把明文解成 UTF-8；不支持的算法、或者头部要的密钥本部署没有，都是明确的 `Err`，不去猜；
+- `keystore.mbt` 新增 `AgreementKey`（P-256）：只存私标量不存种子（协商密钥不靠重放熵旋转），恢复时重建公钥并验它仍匹配，`jwk()` 只输出公开那一半（`use: enc`、`alg: ECDH-ES`）；
+- 参考宿主把 EC 密钥存在 `data/enc-ec.json`，与签名密钥轮换完全分开，发布在 JWKS 里，解密时把 RSA 与协商两把密钥都交给同一个端口；
+- 测试用真临时标量封出 `ECDH-ES` 的紧凑 JWE，再由协商密钥打开、经 `/authorize` 入口解析成授权请求；负例包括封给另一把 EC 密钥、只有协商密钥却收到 RSA 封装、头部声明不支持的算法；
+- 已完成（2026-12-09）：3 条新断言（`s30_wbtest.mbt`），合计 217 项测试。已知限制：只做直接协商 `ECDH-ES`，不做 `ECDH-ES+A128KW` 等带包装的形式；曲线固定 P-256。
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。

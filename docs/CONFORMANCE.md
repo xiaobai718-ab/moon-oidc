@@ -159,7 +159,9 @@
 | JAR §5 | HS256 共享密钥客户端 | `client_secret_jwt clients can sign request objects with HS256` | ✅ |
 | PAR + JAR | 已验证的 request object 可推送并消费 | `a verified request object can be pushed and consumed` | ✅ |
 | JAR §5.3 | 加密的 request object：五段式 JWE 用本部署的解密密钥打开，内层签名 JWT 再按原规则验证；未启用时返回 `invalid_request` 而不是当成畸形参数 | `an encrypted request object opens into the signed JWT it wraps`（`s27_wbtest.mbt`） | ✅ |
-| JAR §5.3 | Discovery 只在具备加密密钥时发布 `request_object_encryption_alg_values_supported`（`RSA-OAEP-256`）与 `_enc_values_supported`（`A256GCM`） | `the deployment advertises request object encryption only when it can` | ✅ |
+| JAR §5.3 | Discovery 只在具备加密密钥时发布 `request_object_encryption_alg_values_supported`（`RSA-OAEP-256`、`ECDH-ES`）与 `_enc_values_supported`（`A256GCM`） | `the deployment advertises request object encryption only when it can` | ✅ |
+| RFC 7518 §4.6 | `alg=ECDH-ES` 的直接密钥协商：客户端在 JWE 头里带临时公钥点，部署用自己的 EC 私钥完成协商（P-256），派生的 CEK 不是外部给的 | `an ECDH-ES request object opens into the signed JWT it wraps`（`s30_wbtest.mbt`） | ✅ |
+| RFC 7518 §4.6 | 算法从 JWE 头读，而不是假定：同一个部署能开 RSA-OAEP-256 与 ECDH-ES 两种封装 | `an ECDH-ES request object needs the key it was sealed to` | ✅ |
 
 ### 2.8 动态注册（RFC 7591 / RFC 7592）
 
@@ -392,12 +394,15 @@
 | mdoc 字节被改动 | 拒绝（解析失败或摘要不命中） | 同上 |
 | mdoc 的元素不是 MSO 摘要过的那条（签名仍有效） | 拒绝（`an element does not match its digest`） | 同上 |
 | 配置了 `doc_type` 但部署没有注入凭证签名密钥 | `invalid_request` | `a deployment without a credential key cannot issue mdoc` |
+| ECDH-ES 的 request object 被封给另一把 EC 密钥 | 拒绝（`the request object cannot be opened`） | `an ECDH-ES request object needs the key it was sealed to`（`s30_wbtest.mbt`） |
+| 部署只有协商密钥、却收到 RSA 封装的 request object（反之亦然） | 拒绝（缺对应密钥） | 同上 |
+| request object 的 JWE 头声明本实现不支持的算法 | 拒绝 | 同上 |
 ## 4. 未覆盖项与原因
 
 | 未覆盖项 | 原因 | 后续 |
 | --- | --- | --- |
 | JWE ID Token（`id_token_encrypted_response_alg`） | 已实现（S16/S19，见 §2.14）：`RSA-OAEP(-256)` 配 `A256GCM` 或 CBC-HMAC 三档 | — |
-| JAR 的 ECDH-ES 密钥协商（`alg`=ECDH-ES…） | 只接受 `RSA-OAEP-256` 加密；ECDH-ES 需要客户端与服务端的临时密钥协商 | 可扩展 |
+| mdoc 的 `DeviceAuth`/`x5c` 与凭证状态列表 | 签发与校验到 issuer 为止：设备签名是钱包的、证书链与状态列表需要一套本部署没有的 PKI | 可扩展 |
 | JARM（`response_mode=jwt`） | 未要求客户端预注册 `authorization_signed_response_alg`，请求即声明支持 | 与上游的已知差异 |
 | CIBA 的 `ping`/`push` 交付的**投递** | 引擎已能产生要送的东西（`CibaDelivery`），但送出去属于宿主：参考宿主默认 `ciba_delivery_modes=["poll"]`，开启 ping/push 的部署必须自己实现带通知令牌的 POST（含重试/超时） | 宿主实现 |
 | OID4VCI 的 authorization_code 变体、`credential_offer_uri`、deferred issuance 与 mdoc 的 `DeviceAuth`/`x5c` | 本实现覆盖 pre-authorized code + `jwt_vc_json`/`vc+sd-jwt`/`mso_mdoc`（含 `cnf.jwk`、`kb-jwt` 与 mdoc 的 MSO 摘要）；其余需要额外的授权码流程、延迟签发存储，或一张本部署没有的证书链（设备签名属于钱包，状态列表属于另一套基础设施） | 可扩展 |
@@ -412,7 +417,7 @@
 ```sh
 moon fmt --check
 moon check --target native --deny-warn
-moon test --target native --deny-warn   # 214 项，含本文引用的全部断言
+moon test --target native --deny-warn   # 217 项，含本文引用的全部断言
 moon build --target native --deny-warn
 ```
 

@@ -313,9 +313,11 @@ pub fn Provider::metadata(self : Provider) -> Json {
     ],
   }
   if self.request_object_encryption {
-    // RFC 9101 §5.3: a client may encrypt the request object to this deployment.
+    // RFC 9101 §5.3: a client may encrypt the request object to this deployment,
+    // either with the RSA encryption key or by agreeing a key (RFC 7518 §4.6).
     fields["request_object_encryption_alg_values_supported"] = Json::array([
       Json::string("RSA-OAEP-256"),
+      Json::string("ECDH-ES"),
     ])
     fields["request_object_encryption_enc_values_supported"] = Json::array([
       Json::string("A256GCM"),

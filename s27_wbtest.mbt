@@ -135,7 +135,10 @@ test "the deployment advertises request object encryption only when it can" {
   assert_true(
     with_key.metadata()
     is {
-      "request_object_encryption_alg_values_supported": [String("RSA-OAEP-256")],
+      "request_object_encryption_alg_values_supported": [
+        String("RSA-OAEP-256"),
+        String("ECDH-ES"),
+      ],
       "request_object_encryption_enc_values_supported": [String("A256GCM")],
       ..
     },

@@ -10,6 +10,8 @@ import {
 // Values
 pub fn active_key(Array[KeyRecord]) -> KeyRecord?
 
+pub let agreement_curve : String
+
 pub fn authorization_request_from_request_object(Client, String, String, Int64) -> Result[AuthorizationRequest, OAuthError]
 
 pub fn cbor_of_json(@json.Json) -> Cbor
@@ -54,6 +56,8 @@ pub fn dpop_nonce_for(DpopNonce, () -> String, Int64) -> String
 
 pub fn form_encode(String) -> String
 
+pub fn generate_agreement_key(String, Int64) -> AgreementKey raise
+
 pub fn generate_key(String, Int64, bits? : Int32) -> KeyRecord raise
 
 pub let grant_type_ciba : String
@@ -94,6 +98,8 @@ pub let mdoc_version : String
 
 pub fn memory_store() -> Store
 
+pub fn open_request_object(StringView, rsa? : @rsa.PrivateKey?, agreement? : AgreementKey?) -> Result[String, String]
+
 pub let par_lifetime : Int64
 
 pub fn parse_client_registration(@json.Json, String, String?, String?, documents? : Map[String, String]) -> Result[ClientRegistration, String]
@@ -111,6 +117,8 @@ pub let refresh_lifetime : Int64
 pub fn registration_fetch_targets(@json.Json) -> Array[String]
 
 pub fn request_object_client_id(String) -> String?
+
+pub let request_object_encryption_algs : Array[String]
 
 pub let response_mode_form_post : String
 
@@ -177,6 +185,20 @@ pub fn AccountStore::authenticate(Self, String, String) -> Account?
 pub fn AccountStore::claims(Self, String, Array[String]) -> Map[String, @json.Json]?
 pub fn AccountStore::length(Self) -> Int32
 pub fn AccountStore::new(Array[Account]) -> Result[Self, ConfigError]
+
+pub(all) struct AgreementKey {
+  kid : String
+  curve : String
+  d : String
+  x : String
+  y : String
+  created_at : Int64
+}
+pub fn AgreementKey::from_json(@json.Json) -> Self?
+pub fn AgreementKey::jwk(Self) -> @json.Json
+pub fn AgreementKey::private_scalar(Self) -> Bytes raise
+pub fn AgreementKey::public_point(Self) -> Bytes raise
+pub fn AgreementKey::to_json(Self) -> @json.Json
 
 pub struct AppConfig {
   // private fields

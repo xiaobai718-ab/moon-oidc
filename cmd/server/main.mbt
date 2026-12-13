@@ -112,6 +112,32 @@ async fn main {
   let enc_private = enc_key.private_key() catch {
     _ => abort("Cannot restore the request encryption key from " + enc_path)
   }
+  // RFC 7518 §4.6: the same request objects may instead be sealed to an
+  // elliptic-curve key, where the client sends an ephemeral point and this side
+  // completes the agreement. A separate file keeps it out of the signing rotation.
+  let agreement_path = data_dir + "/enc-ec.json"
+  let agreement_text = @fs.read_text(agreement_path) catch { _ => "" }
+  let agreement_key = match
+    @oidc.AgreementKey::from_json(
+      @json.parse(agreement_text) catch {
+        _ => Json::null()
+      },
+    ) {
+    Some(key) => key
+    None => {
+      println("Generating P-256 request key agreement key...")
+      let key = @oidc.generate_agreement_key(
+        "enc-ec-" + random_id()[:12].to_owned(),
+        now(),
+      ) catch {
+        _ => abort("Request key agreement key generation failed")
+      }
+      @fs.write_text(agreement_path, key.to_json().stringify()) catch {
+        _ => abort("Cannot write key file " + agreement_path)
+      }
+      key
+    }
+  }
   let jwks : Json = match @oidc.jwks_for(keys, now()) {
     Object(fields) => {
       let entries : Array[Json] = match fields.get("keys") {
@@ -126,6 +152,7 @@ async fn main {
         "n": Json::string(enc_key.n),
         "e": Json::string(enc_key.e),
       })
+      entries.push(agreement_key.jwk())
       Json::object({ "keys": Json::array(entries) })
     }
     other => other
@@ -140,16 +167,11 @@ async fn main {
     // issued document verifies against the key this deployment already publishes.
     mdoc_sign=Some(bytes => signing_key.sign(bytes)),
     request_decrypt=Some(value => {
-      let plain = @jwe.decrypt(
+      @oidc.open_request_object(
         value,
-        key=@jwe.Identity::Rsa(enc_private),
-        alg=@jwe.Alg::of("RSA-OAEP-256"),
-        enc=@jwe.A256Gcm,
-      ) catch {
-        _ => return Err("Cannot open the request object")
-      }
-      let text = @utf8.decode(plain) catch { _ => return Err("Not UTF-8") }
-      Ok(text)
+        rsa=Some(enc_private),
+        agreement=Some(agreement_key),
+      )
     }),
   )
   engine.set_response_signer(claims => {

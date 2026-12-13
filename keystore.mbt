@@ -227,3 +227,111 @@ pub fn retire_active(keys : Array[KeyRecord], now : Int64) -> Array[KeyRecord] {
     }
   })
 }
+
+///|
+/// A persisted ECDH-ES agreement key (RFC 7518 §4.6). Only the public point is
+/// published; the private scalar stays here, the same way a signing key does.
+///
+/// P-256 is the one curve every JOSE stack implements, so it is the only one this
+/// build issues. The scalar is stored rather than a seed: an agreement key is not
+/// rotated by replaying entropy, and a restore re-derives the key from it.
+pub(all) struct AgreementKey {
+  kid : String
+  curve : String
+  d : String
+  x : String
+  y : String
+  created_at : Int64
+}
+
+///|
+pub let agreement_curve : String = "P-256"
+
+///|
+pub fn generate_agreement_key(kid : String, now : Int64) -> AgreementKey raise {
+  let recorder = EntropyRecorder::{ log: [], }
+  let key = @ecdsa.PrivateKey::generate(recorder, curve=@curve.P256)
+  let (x, y) = key.public().xy()
+  {
+    kid,
+    curve: agreement_curve,
+    d: encode_key_part(key.bytes()),
+    x: encode_key_part(x),
+    y: encode_key_part(y),
+    created_at: now,
+  }
+}
+
+///|
+/// The private scalar, big-endian and as long as the curve: what
+/// `Identity::Agreement` takes. The key is rebuilt first, so a scalar that no longer
+/// matches the stored point is refused instead of producing a token nobody can open.
+pub fn AgreementKey::private_scalar(self : AgreementKey) -> Bytes raise {
+  let scalar = decode_key_part(self.d)
+  let key = @ecdsa.PrivateKey::new(scalar, curve=@curve.P256)
+  let (x, y) = key.public().xy()
+  guard encode_key_part(x) == self.x && encode_key_part(y) == self.y else {
+    raise KeyRestoreFailed
+  }
+  scalar
+}
+
+///|
+/// The uncompressed public point, `04 ∥ X ∥ Y`: what `Key::Agreement` takes and what
+/// a JWK's `x`/`y` describe between them.
+pub fn AgreementKey::public_point(self : AgreementKey) -> Bytes raise {
+  let x = decode_key_part(self.x)
+  let y = decode_key_part(self.y)
+  let point : Array[Byte] = [0x04]
+  for byte in x {
+    point.push(byte)
+  }
+  for byte in y {
+    point.push(byte)
+  }
+  Bytes::from_array(point)
+}
+
+///|
+pub fn AgreementKey::to_json(self : AgreementKey) -> Json {
+  {
+    "kid": Json::string(self.kid),
+    "curve": Json::string(self.curve),
+    "d": Json::string(self.d),
+    "x": Json::string(self.x),
+    "y": Json::string(self.y),
+    "created_at": Json::number(self.created_at.to_double()),
+  }
+}
+
+///|
+pub fn AgreementKey::from_json(json : Json) -> AgreementKey? {
+  guard json
+    is {
+      "kid": String(kid),
+      "curve": String(curve),
+      "d": String(d),
+      "x": String(x),
+      "y": String(y),
+      "created_at": Number(created_at, ..),
+      ..
+    } else {
+    return None
+  }
+  Some({ kid, curve, d, x, y, created_at: created_at.to_int64(), })
+}
+
+///|
+/// The JWK a client encrypts to: the public half only, marked for encryption and for
+/// ECDH-ES key agreement.
+pub fn AgreementKey::jwk(self : AgreementKey) -> Json {
+  {
+    "kty": Json::string("EC"),
+    "use": Json::string("enc"),
+    "alg": Json::string("ECDH-ES"),
+    "crv": Json::string(self.curve),
+    "kid": Json::string(self.kid),
+    "x": Json::string(self.x),
+    "y": Json::string(self.y),
+  }
+}

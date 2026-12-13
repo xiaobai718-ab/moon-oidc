@@ -11,7 +11,6 @@ import {
   "moonbitlang/core/encoding/base64",
   "moonbitstack/mooncrypt/rsa",
   "moonbitstack/mooncrypt/hash/sha2",
-  "moonbitstack/mooncred/jwe",
 }
 
 pkgtype(kind: "executable")
