@@ -304,6 +304,13 @@
 - 参考宿主把 EC 密钥存在 `data/enc-ec.json`，与签名密钥轮换完全分开，发布在 JWKS 里，解密时把 RSA 与协商两把密钥都交给同一个端口；
 - 测试用真临时标量封出 `ECDH-ES` 的紧凑 JWE，再由协商密钥打开、经 `/authorize` 入口解析成授权请求；负例包括封给另一把 EC 密钥、只有协商密钥却收到 RSA 封装、头部声明不支持的算法；
 - 已完成（2026-12-09）：3 条新断言（`s30_wbtest.mbt`），合计 217 项测试。已知限制：只做直接协商 `ECDH-ES`，不做 `ECDH-ES+A128KW` 等带包装的形式；曲线固定 P-256。
+
+### S34 OID4VCI 的 `credential_offer_uri`
+
+- 引擎新增 `credential_offer_uri(configuration, subject)`：先照常生成一份 offer（同一个 pre-authorized code 流程），再把它存在不可猜的 id 下，返回 `<issuer>/credential_offer/<id>`；
+- 新端口 `credential_offer_at(id)` 兑现一次：记录在读到时即刻删除，所以被读过的 URI 再被看见也没用；生命周期独立于 pre-authorized code（默认 120 秒），过期未读也不再能兑现；
+- 参考宿主新增 `GET /credential_offer/<id>`，失败走与其它端点相同的错误映射；offer 记录与 pre-authorized code 共用现有 `Store` 前缀计数上限；
+- 已完成（2026-12-09）：2 条新断言（`s31_wbtest.mbt`），合计 219 项测试。已知限制：offer 只以 URI 或内联二选一交付（不做两者同时），也不会在授权请求里接受 `credential_offer_uri`（本部署不做 authorization_code 变体）。
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。

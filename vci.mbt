@@ -5,7 +5,7 @@
 /// issues a JWT-VC once the wallet proves possession of a key with that nonce.
 ///
 /// This is not the whole of OID4VCI: the authorization-code flow, deferred
-/// issuance, `credential_offer_uri`, SD-JWT and mdoc formats are not here, and the
+/// issuance, `credential_offer_uri` and the mdoc formats are not all here, and the
 /// docs say so rather than implying coverage.
 
 ///|
@@ -135,6 +135,74 @@ fn AuthorizationServer::consume_vci_nonce(
   }
   (self.store.delete)(store_key("cnonce", nonce))
   true
+}
+
+///|
+/// How long a `credential_offer_uri` can be dereferenced (OID4VCI §4.1.2). Short,
+/// because the URI is itself a bearer capability: whoever holds it reads the offer,
+/// and the offer carries a pre-authorized code.
+pub let credential_offer_uri_lifetime : Int64 = 120L
+
+///|
+fn credential_offer_key(id : String) -> String {
+  store_key("offer", id)
+}
+
+///|
+/// Deliver an offer as a URI instead of inline (OID4VCI §4.1.2). The offer itself is
+/// stored under an unguessable id and handed out once, so a wallet that loses the
+/// response asks for another offer rather than replaying a URI.
+pub fn AuthorizationServer::credential_offer_uri(
+  self : AuthorizationServer,
+  configuration_id : String,
+  subject : String,
+  expires~ : Int64 = 120L,
+) -> Result[String, OAuthError] {
+  guard self.store.count("offer") < 4096 else {
+    return Err(
+      oauth_error("temporarily_unavailable", "Too many credential offers"),
+    )
+  }
+  let offer = match self.credential_offer(configuration_id, subject, expires~) {
+    Ok(offer) => offer
+    Err(error) => return Err(error)
+  }
+  let id = (self.random)()
+  (self.store.put)(credential_offer_key(id), {
+    "offer": offer,
+    "expires": Json::number(
+      ((self.clock)() + credential_offer_uri_lifetime).to_double(),
+    ),
+  })
+  Ok(self.provider.issuer + "/credential_offer/" + id)
+}
+
+///|
+/// The offer behind a `credential_offer_uri`, once. The record is dropped on the first
+/// read, so a URI that leaks after the wallet used it buys nothing.
+pub fn AuthorizationServer::credential_offer_at(
+  self : AuthorizationServer,
+  id : String,
+) -> Result[Json, OAuthError] {
+  let record = match (self.store.get)(credential_offer_key(id)) {
+    Some(record) => record
+    None =>
+      return Err(oauth_error("invalid_request", "Unknown credential offer"))
+  }
+  (self.store.delete)(credential_offer_key(id))
+  let expires = match record {
+    { "expires": Number(value, ..), .. } => value.to_int64()
+    _ => 0L
+  }
+  guard expires > (self.clock)() else {
+    return Err(
+      oauth_error("invalid_request", "The credential offer has expired"),
+    )
+  }
+  match record {
+    { "offer": offer, .. } => Ok(offer)
+    _ => Err(oauth_error("invalid_request", "Unknown credential offer"))
+  }
 }
 
 ///|

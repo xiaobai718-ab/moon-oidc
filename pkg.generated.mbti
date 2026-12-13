@@ -44,6 +44,8 @@ pub let credential_format_mdoc : String
 
 pub let credential_format_sd_jwt : String
 
+pub let credential_offer_uri_lifetime : Int64
+
 pub let device_interval : Int64
 
 pub let device_lifetime : Int64
@@ -264,6 +266,8 @@ pub fn AuthorizationServer::close_session(Self, String) -> Unit
 pub fn AuthorizationServer::consume(Self, String) -> CodeTicket?
 pub fn AuthorizationServer::consume_pushed_authorization(Self, String, String?) -> Result[AuthorizationRequest, OAuthError]
 pub fn AuthorizationServer::credential_offer(Self, String, String, expires? : Int64) -> Result[@json.Json, OAuthError]
+pub fn AuthorizationServer::credential_offer_at(Self, String) -> Result[@json.Json, OAuthError]
+pub fn AuthorizationServer::credential_offer_uri(Self, String, String, expires? : Int64) -> Result[String, OAuthError]
 pub fn AuthorizationServer::device_approve(Self, String, String, Int64, consent~ : Bool) -> Result[Unit, OAuthError]
 pub fn AuthorizationServer::device_authorize(Self, String, String?, resources? : Array[String]) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::device_info(Self, String) -> DeviceAuthorization?

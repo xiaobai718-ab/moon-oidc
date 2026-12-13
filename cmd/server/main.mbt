@@ -1105,6 +1105,14 @@ async fn main {
           path == "/.well-known/openid-credential-issuer" {
           // OID4VCI §11.2: what a wallet reads before it asks for anything.
           respond(conn, 200, provider.credential_issuer_metadata())
+        } else if req.meth == Get && path.has_prefix("/credential_offer/") {
+          // OID4VCI §4.1.2: the wallet dereferences the offer URI it was handed. The
+          // record is single use, so a second read of the same URI finds nothing.
+          let id = path[18:].to_owned()
+          match engine.credential_offer_at(id) {
+            Ok(offer) => respond(conn, 200, offer)
+            Err(e) => respond_error(conn, e, basic=false)
+          }
         } else if req.meth == Post && path == "/credential" {
           guard req.headers
             .get("Content-Type")

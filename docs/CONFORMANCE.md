@@ -281,6 +281,8 @@
 | 18013-5 §9.3 | `validityInfo` 用 CBOR `tdate`（tag 0）写 `signed`/`validFrom`/`validUntil` | 同上 | ✅ |
 | §11.2 | 发现文档按配置如实发布格式：`mso_mdoc` + `doctype`，或 `vc+sd-jwt`/`jwt_vc_json` + `vct` | 同上 | ✅ |
 | 18013-5 §9.1 | 验证方 `verify_mdoc` 先验 issuer 签名，再对每条元素重算 SHA-256 并要求命中 MSO 中的摘要 | `an mdoc credential is refused when anything does not line up` | ✅ |
+| §4.1.2 | `credential_offer_uri`：offer 以不可猜的 id 存在部署里，返回 `<issuer>/credential_offer/<id>`；钱包兑现一次拿到与内联 offer 完全相同的文档，记录随即删除 | `a credential offer travels as a URI and is read once`（`s31_wbtest.mbt`） | ✅ |
+| §4.1.2 | offer URI 的生命周期独立于 pre-authorized code：默认 120 秒，过期后即使没被读过也不再能兑现 | `a credential offer URI expires and cannot be guessed` | ✅ |
 ## 3. 关键负向用例清单
 
 按“攻击面 → 期望结论 → 证据”排列。每一条都在 `moon test --target native --deny-warn` 内执行，不依赖外部进程。
@@ -397,6 +399,10 @@
 | ECDH-ES 的 request object 被封给另一把 EC 密钥 | 拒绝（`the request object cannot be opened`） | `an ECDH-ES request object needs the key it was sealed to`（`s30_wbtest.mbt`） |
 | 部署只有协商密钥、却收到 RSA 封装的 request object（反之亦然） | 拒绝（缺对应密钥） | 同上 |
 | request object 的 JWE 头声明本实现不支持的算法 | 拒绝 | 同上 |
+| 猜一个不存在的 `credential_offer` id | `invalid_request` | `a credential offer URI expires and cannot be guessed`（`s31_wbtest.mbt`） |
+| 同一个 offer URI 兑现两次 | 第二次 `invalid_request`（记录已删） | `a credential offer travels as a URI and is read once` |
+| 过期未被读过的 offer URI | `invalid_request` | `a credential offer URI expires and cannot be guessed` |
+| 为未配置的凭证或未知 subject 申请 offer URI | `invalid_request`，不写入任何记录 | 同上 |
 ## 4. 未覆盖项与原因
 
 | 未覆盖项 | 原因 | 后续 |
@@ -405,7 +411,7 @@
 | mdoc 的 `DeviceAuth`/`x5c` 与凭证状态列表 | 签发与校验到 issuer 为止：设备签名是钱包的、证书链与状态列表需要一套本部署没有的 PKI | 可扩展 |
 | JARM（`response_mode=jwt`） | 未要求客户端预注册 `authorization_signed_response_alg`，请求即声明支持 | 与上游的已知差异 |
 | CIBA 的 `ping`/`push` 交付的**投递** | 引擎已能产生要送的东西（`CibaDelivery`），但送出去属于宿主：参考宿主默认 `ciba_delivery_modes=["poll"]`，开启 ping/push 的部署必须自己实现带通知令牌的 POST（含重试/超时） | 宿主实现 |
-| OID4VCI 的 authorization_code 变体、`credential_offer_uri`、deferred issuance 与 mdoc 的 `DeviceAuth`/`x5c` | 本实现覆盖 pre-authorized code + `jwt_vc_json`/`vc+sd-jwt`/`mso_mdoc`（含 `cnf.jwk`、`kb-jwt` 与 mdoc 的 MSO 摘要）；其余需要额外的授权码流程、延迟签发存储，或一张本部署没有的证书链（设备签名属于钱包，状态列表属于另一套基础设施） | 可扩展 |
+| OID4VCI 的 authorization_code 变体与 deferred issuance | 本实现覆盖 pre-authorized code + `jwt_vc_json`/`vc+sd-jwt`/`mso_mdoc`（含 `cnf.jwk`、`kb-jwt`、MSO 摘要与 `credential_offer_uri`）；其余需要额外的授权码流程与延迟签发存储 | 可扩展 |
 | token exchange 的 JWT subject token（`urn:ietf:params:oauth:token-type:jwt`） | 只接受本部署签发的 access token 作为主体/行动方；接受外部 JWT 需要一套独立的信任锚配置 | 可扩展 |
 | FAPI 的一致性认证 | `fapi` 开关只实现了引擎能自行判定的三条规则；PAR-only、响应模式限制、证书绑定 refresh token 属宿主策略；审计与认证需 OIDF 套件（Docker + Node） | 需外部流程 |
 | 第三方一致性认证 | 没有 OIDF 认证；未运行 conformance suite | 见 §5 |
@@ -417,7 +423,7 @@
 ```sh
 moon fmt --check
 moon check --target native --deny-warn
-moon test --target native --deny-warn   # 217 项，含本文引用的全部断言
+moon test --target native --deny-warn   # 219 项，含本文引用的全部断言
 moon build --target native --deny-warn
 ```
 
