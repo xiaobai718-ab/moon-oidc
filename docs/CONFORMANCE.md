@@ -286,6 +286,8 @@
 | §6.1 | authorization_code 变体：授予的 scope 覆盖某个凭证的 scope 时，code 流换到的 token 响应直接带 `c_nonce`/`c_nonce_expires_in`，钱包据此构造 proof，`/credential` 与 pre-authorized 变体完全同一条路径 | `a code-flow token carries the credential nonce`（`s32_wbtest.mbt`） | ✅ |
 | §6.1 | 刷新出来的 token 若仍授予该凭证 scope，会拿到一个新的 `c_nonce`（旧的已随凭证请求花掉） | 同上 | ✅ |
 | §11.2 | 凭证发行方元数据发布 `authorization_servers`，指明由哪个授权服务器（本部署）签发用于换取凭证的 token | `a token without a credential scope carries no nonce` | ✅ |
+| §9 | deferred issuance：部署当下无法签发时返回 `transaction_id` 与 `interval`；proof 在受理时校验并花掉，轮询不带 proof（持有者密钥已随事务保存） | `a deferred credential is polled until the issuer releases it`（`s33_wbtest.mbt`） | ✅ |
+| §9.1 | 轮询：未就绪时仍然回同一个事务（而不是错误），已就绪时签发一次并删除事务；token 必须仍授予该凭证 scope 且属于当初受理的客户端 | 同上 | ✅ |
 ## 3. 关键负向用例清单
 
 按“攻击面 → 期望结论 → 证据”排列。每一条都在 `moon test --target native --deny-warn` 内执行，不依赖外部进程。
@@ -408,6 +410,10 @@
 | 为未配置的凭证或未知 subject 申请 offer URI | `invalid_request`，不写入任何记录 | 同上 |
 | 授权码流程换到的 token 不含任何凭证 scope | 响应里没有 `c_nonce`（不会凭空给凭证开道） | `a token without a credential scope carries no nonce`（`s32_wbtest.mbt`） |
 | 用同一个 `c_nonce` 连续请求两次凭证 | 第二次 `invalid_proof` | `a code-flow token carries the credential nonce` |
+| 用已经花掉过的 proof 再申请一次延时签发 | `invalid_proof` | `a deferred credential cannot be claimed without its transaction`（`s33_wbtest.mbt`） |
+| 轮询一个不存在的 transaction id | `invalid_request` | 同上 |
+| 事务超过 600 秒仍未释放 | `invalid_request`，事务被删除 | 同上 |
+| 对过期/不存在的事务调 `release_deferred` | 返回 false | 同上 |
 ## 4. 未覆盖项与原因
 
 | 未覆盖项 | 原因 | 后续 |
@@ -416,7 +422,7 @@
 | mdoc 的 `DeviceAuth`/`x5c` 与凭证状态列表 | 签发与校验到 issuer 为止：设备签名是钱包的、证书链与状态列表需要一套本部署没有的 PKI | 可扩展 |
 | JARM（`response_mode=jwt`） | 未要求客户端预注册 `authorization_signed_response_alg`，请求即声明支持 | 与上游的已知差异 |
 | CIBA 的 `ping`/`push` 交付的**投递** | 引擎已能产生要送的东西（`CibaDelivery`），但送出去属于宿主：参考宿主默认 `ciba_delivery_modes=["poll"]`，开启 ping/push 的部署必须自己实现带通知令牌的 POST（含重试/超时） | 宿主实现 |
-| OID4VCI 的 deferred issuance | 本实现覆盖 pre-authorized code 与 authorization_code 两种变体、`jwt_vc_json`/`vc+sd-jwt`/`mso_mdoc`（含 `cnf.jwk`、`kb-jwt`、MSO 摘要与 `credential_offer_uri`）；延迟签发需要一套待处理凭证的存储与轮询语义 | 可扩展 |
+| OID4VCI 的 `authorization_details`（RFC 9396） | 凭证用 scope 选择（`credential_configurations_supported[].scope`）；用 `authorization_details` 点名凭证需要额外的请求参数解析与同意渲染 | 可扩展 |
 | token exchange 的 JWT subject token（`urn:ietf:params:oauth:token-type:jwt`） | 只接受本部署签发的 access token 作为主体/行动方；接受外部 JWT 需要一套独立的信任锚配置 | 可扩展 |
 | FAPI 的一致性认证 | `fapi` 开关只实现了引擎能自行判定的三条规则；PAR-only、响应模式限制、证书绑定 refresh token 属宿主策略；审计与认证需 OIDF 套件（Docker + Node） | 需外部流程 |
 | 第三方一致性认证 | 没有 OIDF 认证；未运行 conformance suite | 见 §5 |
@@ -428,7 +434,7 @@
 ```sh
 moon fmt --check
 moon check --target native --deny-warn
-moon test --target native --deny-warn   # 221 项，含本文引用的全部断言
+moon test --target native --deny-warn   # 223 项，含本文引用的全部断言
 moon build --target native --deny-warn
 ```
 

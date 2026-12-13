@@ -318,6 +318,14 @@
 - 实现落在 token 响应的构造处（`add_credential_nonce`）：code 兑换与 refresh 轮换两处都会加，授予不到凭证 scope 的 token 一个字段都不多；`c_nonce` 仍是单次使用、300 秒过期；
 - 凭证发行方元数据新增 `authorization_servers`，明确由哪个授权服务器签发这些 token；
 - 已完成（2026-12-09）：2 条新断言（`s32_wbtest.mbt`），合计 221 项测试。已知限制：不做 RFC 9396 `authorization_details`（用 scope 选择凭证）；deferred issuance 仍未实现。
+
+### S36 OID4VCI 的 deferred issuance
+
+- 引擎新增三个入口：`defer_credential`（受理但不签发）、`release_deferred`（宿主在条件满足时放行）、`deferred_credential`（轮询，返回 `DeferredOutcome`：`Pending` 或 `Ready`）；
+- 受理时把 token、scope、configuration 与 **proof** 一条不漏地查一遍 —— proof 当场花掉，持有者密钥随事务保存，所以后续轮询不需要（也不能带）proof；`issue_credential` 因此多了一个可选的 `holder` 参数，两条路最终签的是同一份文档，不会出现「延时签发的凭证和立即签发的不一样」；
+- 轮询要求 token 仍授予该凭证 scope、且与事务同客户端同主体；未就绪时把同一个 `transaction_id` 连同 `interval` 再回一遍（而不是报错），就绪时签发一次并删掉事务；事务 600 秒过期，`release_deferred` 对过期/不存在的事务返回 false；
+- 参考宿主在 `/credential` 上按请求体分流：带 `transaction_id` 走轮询，`Pending` → 202、`Ready` → 200；
+- 已完成（2026-12-09）：2 条新断言（`s33_wbtest.mbt`），合计 223 项测试。已知限制：何时延期由宿主决定（库只提供三个入口），参考宿主默认不延期；不做 `authorization_details`。
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。

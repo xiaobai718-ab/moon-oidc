@@ -469,6 +469,9 @@ pub fn AuthorizationServer::issue_credential(
   request : Json,
   dpop_jkt~ : String? = None,
   mtls_cert~ : String? = None,
+  // A deferred credential was bound to a holder key when the wallet first asked, so
+  // polling carries no proof: the key comes from the stored transaction.
+  holder~ : Map[String, Json]? = None,
 ) -> Result[Json, OAuthError] {
   let grant = match self.live_access_grant(token) {
     Some(grant) => grant
@@ -511,24 +514,32 @@ pub fn AuthorizationServer::issue_credential(
       ),
     )
   }
-  let proof = match request {
-    { "proof": Object(fields), .. } => fields
-    _ => return Err(oauth_error("invalid_proof", "A proof is required"))
-  }
-  let proof_type = match proof.get("proof_type") {
-    Some(String(value)) => value
-    _ => ""
-  }
-  guard proof_type == "jwt" else {
-    return Err(oauth_error("invalid_proof", "Only jwt proofs are supported"))
-  }
-  let jwt = match proof.get("jwt") {
-    Some(String(value)) => value
-    _ => return Err(oauth_error("invalid_proof", "The proof jwt is missing"))
-  }
-  let holder_key = match self.check_credential_proof(jwt) {
-    Ok(key) => key
-    Err(error) => return Err(error)
+  let holder_key = match holder {
+    Some(key) => key
+    None => {
+      let proof = match request {
+        { "proof": Object(fields), .. } => fields
+        _ => return Err(oauth_error("invalid_proof", "A proof is required"))
+      }
+      let proof_type = match proof.get("proof_type") {
+        Some(String(value)) => value
+        _ => ""
+      }
+      guard proof_type == "jwt" else {
+        return Err(
+          oauth_error("invalid_proof", "Only jwt proofs are supported"),
+        )
+      }
+      let jwt = match proof.get("jwt") {
+        Some(String(value)) => value
+        _ =>
+          return Err(oauth_error("invalid_proof", "The proof jwt is missing"))
+      }
+      match self.check_credential_proof(jwt) {
+        Ok(key) => key
+        Err(error) => return Err(error)
+      }
+    }
   }
   let claims = match self.accounts.claims(grant.subject, configuration.claims) {
     Some(claims) => claims
@@ -644,4 +655,281 @@ pub fn AuthorizationServer::issue_credential(
     "c_nonce": Json::string(nonce),
     "c_nonce_expires_in": Json::number(vci_nonce_lifetime.to_double()),
   })
+}
+
+///|
+/// How long a deferred credential (OID4VCI §9) stays claimable.
+pub let deferred_credential_lifetime : Int64 = 600L
+
+///|
+/// The polling interval a deferred response suggests.
+pub let deferred_credential_interval : Int64 = 5L
+
+///|
+/// What a deferred credential request returns: the credential itself, or the same
+/// transaction to keep polling. A caller maps the two onto 200 and 202.
+pub(all) enum DeferredOutcome {
+  Ready(Json)
+  Pending(Json)
+}
+
+///|
+/// A credential the issuer took responsibility for but could not issue yet.
+priv struct DeferredCredential {
+  subject : String
+  client_id : String
+  configuration : String
+  holder : Map[String, Json]
+  expires : Int64
+  mut ready : Bool
+}
+
+///|
+fn deferred_key(transaction_id : String) -> String {
+  store_key("deferred", transaction_id)
+}
+
+///|
+fn deferred_entry(record : DeferredCredential) -> Json {
+  {
+    "subject": Json::string(record.subject),
+    "client_id": Json::string(record.client_id),
+    "configuration": Json::string(record.configuration),
+    "holder": Json::object(record.holder),
+    "expires": Json::number(record.expires.to_double()),
+    "ready": Json::boolean(record.ready),
+  }
+}
+
+///|
+fn deferred_restore(json : Json) -> DeferredCredential? {
+  guard json
+    is {
+      "subject": String(subject),
+      "client_id": String(client_id),
+      "configuration": String(configuration),
+      "holder": Object(holder),
+      "expires": Number(expires, ..),
+      ..
+    } else {
+    return None
+  }
+  let ready = match json {
+    { "ready": True, .. } => true
+    _ => false
+  }
+  Some({
+    subject,
+    client_id,
+    configuration,
+    holder,
+    expires: expires.to_int64(),
+    ready,
+  })
+}
+
+///|
+fn deferred_pending(transaction_id : String) -> Json {
+  {
+    "transaction_id": Json::string(transaction_id),
+    "interval": Json::number(deferred_credential_interval.to_double()),
+  }
+}
+
+///|
+/// Accept a credential request this deployment cannot answer yet (OID4VCI §9). The
+/// token, scope, configuration and proof are checked exactly as for an immediate
+/// issuance — so a deferral is never a way to skip the proof — the holder key is
+/// remembered, and the wallet gets a transaction to poll.
+pub fn AuthorizationServer::defer_credential(
+  self : AuthorizationServer,
+  token : String,
+  request : Json,
+  dpop_jkt~ : String? = None,
+  mtls_cert~ : String? = None,
+) -> Result[Json, OAuthError] {
+  let grant = match self.live_access_grant(token) {
+    Some(grant) => grant
+    None =>
+      return Err(
+        oauth_error("invalid_token", "Invalid or expired access token"),
+      )
+  }
+  if grant.jkt is Some(expected) && dpop_jkt != Some(expected) {
+    return Err(
+      oauth_error("invalid_token", "A matching DPoP proof is required"),
+    )
+  }
+  if grant.cert is Some(expected) &&
+    self.bound_cert(mtls_cert) != Some(expected) {
+    return Err(
+      oauth_error("invalid_token", "A matching client certificate is required"),
+    )
+  }
+  let configuration_id = match request {
+    { "credential_configuration_id": String(value), .. } => value
+    _ =>
+      return Err(
+        oauth_error(
+          "invalid_request", "credential_configuration_id is required",
+        ),
+      )
+  }
+  let configuration = match self.provider.credential(configuration_id) {
+    Some(configuration) => configuration
+    None =>
+      return Err(
+        oauth_error("invalid_request", "Unknown credential configuration"),
+      )
+  }
+  guard grant.request.scopes.contains(configuration.scope) else {
+    return Err(
+      oauth_error(
+        "insufficient_scope", "This token does not grant that credential",
+      ),
+    )
+  }
+  let proof = match request {
+    { "proof": Object(fields), .. } => fields
+    _ => return Err(oauth_error("invalid_proof", "A proof is required"))
+  }
+  let proof_type = match proof.get("proof_type") {
+    Some(String(value)) => value
+    _ => ""
+  }
+  guard proof_type == "jwt" else {
+    return Err(oauth_error("invalid_proof", "Only jwt proofs are supported"))
+  }
+  let jwt = match proof.get("jwt") {
+    Some(String(value)) => value
+    _ => return Err(oauth_error("invalid_proof", "The proof jwt is missing"))
+  }
+  let holder_key = match self.check_credential_proof(jwt) {
+    Ok(key) => key
+    Err(error) => return Err(error)
+  }
+  guard self.store.count("deferred") < 4096 else {
+    return Err(
+      oauth_error("temporarily_unavailable", "Too many deferred credentials"),
+    )
+  }
+  let transaction_id = (self.random)()
+  (self.store.put)(
+    deferred_key(transaction_id),
+    deferred_entry({
+      subject: grant.subject,
+      client_id: grant.request.client_id,
+      configuration: configuration.id,
+      holder: holder_key,
+      expires: (self.clock)() + deferred_credential_lifetime,
+      ready: false,
+    }),
+  )
+  Ok(deferred_pending(transaction_id))
+}
+
+///|
+/// Mark a deferred credential as ready to be handed over. Issuance is not the
+/// wallet's decision, so the host calls this once whatever it was waiting for has
+/// happened. Returns whether the transaction was still live.
+pub fn AuthorizationServer::release_deferred(
+  self : AuthorizationServer,
+  transaction_id : String,
+) -> Bool {
+  match (self.store.get)(deferred_key(transaction_id)) {
+    Some(record) =>
+      match deferred_restore(record) {
+        Some(entry) => {
+          guard entry.expires > (self.clock)() else {
+            (self.store.delete)(deferred_key(transaction_id))
+            return false
+          }
+          entry.ready = true
+          (self.store.put)(deferred_key(transaction_id), deferred_entry(entry))
+          true
+        }
+        None => false
+      }
+    None => false
+  }
+}
+
+///|
+/// Poll a deferred credential (OID4VCI §9.1). The token has to grant the credential
+/// and to belong to the client that deferred it; an unready transaction answers with
+/// itself, a ready one is issued once and then forgotten.
+pub fn AuthorizationServer::deferred_credential(
+  self : AuthorizationServer,
+  token : String,
+  transaction_id : String,
+  dpop_jkt~ : String? = None,
+  mtls_cert~ : String? = None,
+) -> Result[DeferredOutcome, OAuthError] {
+  let grant = match self.live_access_grant(token) {
+    Some(grant) => grant
+    None =>
+      return Err(
+        oauth_error("invalid_token", "Invalid or expired access token"),
+      )
+  }
+  if grant.jkt is Some(expected) && dpop_jkt != Some(expected) {
+    return Err(
+      oauth_error("invalid_token", "A matching DPoP proof is required"),
+    )
+  }
+  if grant.cert is Some(expected) &&
+    self.bound_cert(mtls_cert) != Some(expected) {
+    return Err(
+      oauth_error("invalid_token", "A matching client certificate is required"),
+    )
+  }
+  let entry = match (self.store.get)(deferred_key(transaction_id)) {
+    Some(record) =>
+      match deferred_restore(record) {
+        Some(entry) => entry
+        None =>
+          return Err(oauth_error("invalid_request", "Unknown transaction"))
+      }
+    None => return Err(oauth_error("invalid_request", "Unknown transaction"))
+  }
+  guard entry.expires > (self.clock)() else {
+    (self.store.delete)(deferred_key(transaction_id))
+    return Err(oauth_error("invalid_request", "The transaction has expired"))
+  }
+  guard entry.client_id == grant.request.client_id &&
+    entry.subject == grant.subject else {
+    return Err(
+      oauth_error("invalid_token", "This token does not own the transaction"),
+    )
+  }
+  let configuration = match self.provider.credential(entry.configuration) {
+    Some(configuration) => configuration
+    None =>
+      return Err(
+        oauth_error("invalid_request", "Unknown credential configuration"),
+      )
+  }
+  guard grant.request.scopes.contains(configuration.scope) else {
+    return Err(
+      oauth_error(
+        "insufficient_scope", "This token does not grant that credential",
+      ),
+    )
+  }
+  guard entry.ready else {
+    return Ok(Pending(deferred_pending(transaction_id)))
+  }
+  let document = match
+    self.issue_credential(
+      token,
+      { "credential_configuration_id": Json::string(configuration.id) },
+      dpop_jkt~,
+      mtls_cert~,
+      holder=Some(entry.holder),
+    ) {
+    Ok(document) => document
+    Err(error) => return Err(error)
+  }
+  (self.store.delete)(deferred_key(transaction_id))
+  Ok(Ready(document))
 }

@@ -1155,20 +1155,47 @@ async fn main {
           let request = registration_body(conn) catch {
             _ => raise BadInput("Malformed credential request")
           }
-          match
-            engine.issue_credential(
-              credential_token,
-              request,
-              dpop_jkt~,
-              mtls_cert=credential_cert,
-            ) {
-            Ok(document) => respond(conn, 200, document)
-            Err(e) =>
-              respond_error(
-                conn,
-                e,
-                basic=req.headers.get("Authorization") is Some(_),
-              )
+          // OID4VCI §9: a deferred credential is polled by transaction id, with no
+          // proof — the holder key was captured when the wallet first asked.
+          let deferred = match request {
+            { "transaction_id": String(transaction_id), .. } =>
+              Some(transaction_id)
+            _ => None
+          }
+          match deferred {
+            Some(transaction_id) =>
+              match
+                engine.deferred_credential(
+                  credential_token,
+                  transaction_id,
+                  dpop_jkt~,
+                  mtls_cert=credential_cert,
+                ) {
+                Ok(@oidc.Pending(body)) => respond(conn, 202, body)
+                Ok(@oidc.Ready(document)) => respond(conn, 200, document)
+                Err(e) =>
+                  respond_error(
+                    conn,
+                    e,
+                    basic=req.headers.get("Authorization") is Some(_),
+                  )
+              }
+            None =>
+              match
+                engine.issue_credential(
+                  credential_token,
+                  request,
+                  dpop_jkt~,
+                  mtls_cert=credential_cert,
+                ) {
+                Ok(document) => respond(conn, 200, document)
+                Err(e) =>
+                  respond_error(
+                    conn,
+                    e,
+                    basic=req.headers.get("Authorization") is Some(_),
+                  )
+              }
           }
         } else if req.meth == Post && path == "/revoke" {
           guard req.headers

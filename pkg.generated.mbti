@@ -46,6 +46,10 @@ pub let credential_format_sd_jwt : String
 
 pub let credential_offer_uri_lifetime : Int64
 
+pub let deferred_credential_interval : Int64
+
+pub let deferred_credential_lifetime : Int64
+
 pub let device_interval : Int64
 
 pub let device_lifetime : Int64
@@ -268,13 +272,15 @@ pub fn AuthorizationServer::consume_pushed_authorization(Self, String, String?) 
 pub fn AuthorizationServer::credential_offer(Self, String, String, expires? : Int64) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::credential_offer_at(Self, String) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::credential_offer_uri(Self, String, String, expires? : Int64) -> Result[String, OAuthError]
+pub fn AuthorizationServer::defer_credential(Self, String, @json.Json, dpop_jkt? : String?, mtls_cert? : String?) -> Result[@json.Json, OAuthError]
+pub fn AuthorizationServer::deferred_credential(Self, String, String, dpop_jkt? : String?, mtls_cert? : String?) -> Result[DeferredOutcome, OAuthError]
 pub fn AuthorizationServer::device_approve(Self, String, String, Int64, consent~ : Bool) -> Result[Unit, OAuthError]
 pub fn AuthorizationServer::device_authorize(Self, String, String?, resources? : Array[String]) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::device_info(Self, String) -> DeviceAuthorization?
 pub fn AuthorizationServer::device_token(Self, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, dpop_jkt? : String?, mtls_cert? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::exchange(Self, String, String, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, dpop_jkt? : String?, mtls_cert? : String?, resources? : Array[String]) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::introspect(Self, String, String) -> @json.Json
-pub fn AuthorizationServer::issue_credential(Self, String, @json.Json, dpop_jkt? : String?, mtls_cert? : String?) -> Result[@json.Json, OAuthError]
+pub fn AuthorizationServer::issue_credential(Self, String, @json.Json, dpop_jkt? : String?, mtls_cert? : String?, holder? : Map[String, @json.Json]?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::login(Self, String, String, String?, consent~ : Bool, session_id? : String?) -> Result[AuthorizationResponse, OAuthError]
 pub fn AuthorizationServer::logout_token(Self, String, String, String) -> Result[String, OAuthError]
 pub fn AuthorizationServer::new(Provider, accounts~ : AccountStore, clock~ : () -> Int64, random~ : () -> String, sign~ : (@json.Json) -> String, store? : Store, request_decrypt? : ((String) -> Result[String, String])?, mdoc_sign? : ((Bytes) -> Bytes)?) -> Self
@@ -284,6 +290,7 @@ pub fn AuthorizationServer::pre_authorized_code_token(Self, String, String, clie
 pub fn AuthorizationServer::push_authorization(Self, AuthorizationRequest, String) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::redeem(Self, CodeTicket, String, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, dpop_jkt? : String?, mtls_cert? : String?, resources? : Array[String]) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::refresh(Self, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, dpop_jkt? : String?, mtls_cert? : String?, resources? : Array[String], scope? : String?) -> Result[@json.Json, OAuthError]
+pub fn AuthorizationServer::release_deferred(Self, String) -> Bool
 pub fn AuthorizationServer::restore(Self, @json.Json) -> Result[Unit, String]
 pub fn AuthorizationServer::revoke(Self, String, String) -> Unit
 pub fn AuthorizationServer::session(Self, String) -> Session?
@@ -367,6 +374,11 @@ pub(all) struct CredentialConfiguration {
   claims : Array[String]
   selective : Array[String]
   doc_type : String
+}
+
+pub(all) enum DeferredOutcome {
+  Ready(@json.Json)
+  Pending(@json.Json)
 }
 
 pub(all) struct DeviceAuthorization {
