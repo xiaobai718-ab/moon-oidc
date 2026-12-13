@@ -14,6 +14,8 @@ pub let agreement_curve : String
 
 pub fn apply_journal(Store, Array[JournalOp]) -> Unit
 
+pub fn authorization_details_grant(Array[@json.Json], String) -> Bool
+
 pub fn authorization_request_from_request_object(Client, String, String, Int64) -> Result[AuthorizationRequest, OAuthError]
 
 pub fn cached_store(Store, Store) -> Store
@@ -244,6 +246,7 @@ pub(all) struct AuthorizationRequest {
   prompt : String?
   max_age : Int64?
   resources : Array[String]
+  authorization_details : Array[@json.Json]
 }
 
 pub(all) struct AuthorizationResponse {
@@ -361,6 +364,7 @@ pub(all) struct CodeTicket {
   expires : Int64
   sid : String?
   resources : Array[String]
+  authorization_details : Array[@json.Json]
 }
 
 #derive(Eq, @debug.Debug)
@@ -510,6 +514,7 @@ pub(all) struct ValidatedAuthorization {
   prompt : Array[String]
   max_age : Int64?
   resources : Array[String]
+  authorization_details : Array[@json.Json]
 }
 
 // Type aliases

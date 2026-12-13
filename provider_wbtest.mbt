@@ -37,6 +37,7 @@ fn valid_request() -> AuthorizationRequest {
     prompt: None,
     max_age: None,
     resources: [],
+    authorization_details: [],
   }
 }
 

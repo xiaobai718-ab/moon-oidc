@@ -250,6 +250,7 @@ fn synthetic_authorization(
     prompt: [],
     max_age: None,
     resources,
+    authorization_details: [],
   }
 }
 

@@ -226,5 +226,6 @@ pub fn authorization_request_from_request_object(
     prompt,
     max_age,
     resources,
+    authorization_details: [],
   })
 }

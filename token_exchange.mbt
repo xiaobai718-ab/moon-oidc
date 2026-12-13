@@ -166,6 +166,7 @@ pub fn AuthorizationServer::token_exchange(
     prompt: [],
     max_age: None,
     resources,
+    authorization_details: [],
   }
   match self.require_sender_constraint(dpop_jkt, self.bound_cert(mtls_cert)) {
     Ok(_) => ()

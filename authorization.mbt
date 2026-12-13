@@ -14,6 +14,9 @@ pub(all) struct AuthorizationRequest {
   prompt : String?
   max_age : Int64?
   resources : Array[String]
+  /// RFC 9396 authorization details. This profile understands the one type OID4VCI
+  /// defines: `openid_credential` naming a configuration this issuer publishes.
+  authorization_details : Array[Json]
 }
 
 ///|
@@ -31,6 +34,7 @@ pub(all) struct ValidatedAuthorization {
   prompt : Array[String]
   max_age : Int64?
   resources : Array[String]
+  authorization_details : Array[Json]
 }
 
 ///|
@@ -254,6 +258,11 @@ fn Provider::validate_authorization_params(
     Ok(resources) => resources
     Err(error) => return Err(error)
   }
+  let authorization_details = match
+    self.validate_authorization_details(request.authorization_details) {
+    Ok(details) => details
+    Err(error) => return Err(error)
+  }
   Ok({
     client_id: request.client_id,
     redirect_uri: request.redirect_uri,
@@ -266,6 +275,64 @@ fn Provider::validate_authorization_params(
     prompt,
     max_age,
     resources,
+    authorization_details,
+  })
+}
+
+///|
+/// RFC 9396 §2, read narrowly: this profile understands exactly one authorization
+/// detail type — the one OID4VCI defines for asking for a credential by configuration
+/// — and refuses anything else rather than ignoring it, so a wallet never believes it
+/// asked for something it did not get.
+fn Provider::validate_authorization_details(
+  self : Provider,
+  details : Array[Json],
+) -> Result[Array[Json], OAuthError] {
+  let accepted : Array[Json] = []
+  for detail in details {
+    let (kind, configuration) = match detail {
+      { "type": String(kind), "credential_configuration_id": String(id), .. } =>
+        (kind, id)
+      _ =>
+        return Err(
+          oauth_error(
+            "invalid_authorization_details", "Each authorization detail needs a type and a credential_configuration_id",
+          ),
+        )
+    }
+    guard kind == "openid_credential" else {
+      return Err(
+        oauth_error(
+          "invalid_authorization_details", "Only openid_credential authorization details are supported here",
+        ),
+      )
+    }
+    guard self.credential(configuration) is Some(_) else {
+      return Err(
+        oauth_error(
+          "invalid_authorization_details", "Unknown credential configuration",
+        ),
+      )
+    }
+    accepted.push(detail)
+  }
+  Ok(accepted)
+}
+
+///|
+/// Whether an `openid_credential` authorization detail names this configuration. A
+/// token grants a credential either by scope or by the details the wallet asked for,
+/// and the credential endpoint has to accept both.
+pub fn authorization_details_grant(
+  details : Array[Json],
+  configuration : String,
+) -> Bool {
+  details.any(detail => {
+    match detail {
+      { "type": String(kind), "credential_configuration_id": String(id), .. } =>
+        kind == "openid_credential" && id == configuration
+      _ => false
+    }
   })
 }
 

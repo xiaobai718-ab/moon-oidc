@@ -92,6 +92,7 @@ fn authorization_request_restore(json : Json) -> AuthorizationRequest? {
     prompt,
     max_age,
     resources,
+    authorization_details: [],
   })
 }
 

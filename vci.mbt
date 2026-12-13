@@ -94,8 +94,11 @@ fn AuthorizationServer::add_credential_nonce(
   self : AuthorizationServer,
   response : Map[String, Json],
   scopes : Array[String],
+  details : Array[Json],
 ) -> Unit {
-  guard self.provider.credential_scope(scopes) else { return }
+  guard self.provider.credential_scope(scopes) || !details.is_empty() else {
+    return
+  }
   response["c_nonce"] = Json::string(self.issue_vci_nonce())
   response["c_nonce_expires_in"] = Json::number(vci_nonce_lifetime.to_double())
 }
@@ -353,6 +356,7 @@ pub fn AuthorizationServer::pre_authorized_code_token(
     prompt: [],
     max_age: None,
     resources: [],
+    authorization_details: [],
   }
   let access_token = self.issue_access_token(
     request,
@@ -507,7 +511,11 @@ pub fn AuthorizationServer::issue_credential(
         oauth_error("invalid_request", "Unknown credential configuration"),
       )
   }
-  guard grant.request.scopes.contains(configuration.scope) else {
+  guard grant.request.scopes.contains(configuration.scope) ||
+    authorization_details_grant(
+      grant.request.authorization_details,
+      configuration.id,
+    ) else {
     return Err(
       oauth_error(
         "insufficient_scope", "This token does not grant that credential",
@@ -784,7 +792,11 @@ pub fn AuthorizationServer::defer_credential(
         oauth_error("invalid_request", "Unknown credential configuration"),
       )
   }
-  guard grant.request.scopes.contains(configuration.scope) else {
+  guard grant.request.scopes.contains(configuration.scope) ||
+    authorization_details_grant(
+      grant.request.authorization_details,
+      configuration.id,
+    ) else {
     return Err(
       oauth_error(
         "insufficient_scope", "This token does not grant that credential",
@@ -912,7 +924,11 @@ pub fn AuthorizationServer::deferred_credential(
         oauth_error("invalid_request", "Unknown credential configuration"),
       )
   }
-  guard grant.request.scopes.contains(configuration.scope) else {
+  guard grant.request.scopes.contains(configuration.scope) ||
+    authorization_details_grant(
+      grant.request.authorization_details,
+      configuration.id,
+    ) else {
     return Err(
       oauth_error(
         "insufficient_scope", "This token does not grant that credential",

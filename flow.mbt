@@ -1007,6 +1007,7 @@ pub(all) struct CodeTicket {
   expires : Int64
   sid : String?
   resources : Array[String]
+  authorization_details : Array[Json]
 }
 
 ///|
@@ -1061,6 +1062,11 @@ fn grant_snapshot(grant : CodeGrant) -> Json {
   }
   write_resources(fields, grant.request.resources)
   write_act(fields, grant.act)
+  if !grant.request.authorization_details.is_empty() {
+    fields["authorization_details"] = Json::array(
+      grant.request.authorization_details,
+    )
+  }
   Json::object(fields)
 }
 
@@ -1101,6 +1107,10 @@ fn grant_restore(json : Json) -> CodeGrant? {
     _ => None
   }
   let resources = read_resources(json)
+  let authorization_details = match json {
+    { "authorization_details": Array(items), .. } => items
+    _ => []
+  }
   Some({
     request: {
       client_id,
@@ -1114,6 +1124,7 @@ fn grant_restore(json : Json) -> CodeGrant? {
       prompt: [],
       max_age: None,
       resources,
+      authorization_details,
     },
     subject,
     auth_time: auth_time.to_int64(),
@@ -1432,6 +1443,7 @@ fn CodeGrant::ticket(self : CodeGrant, code : String) -> CodeTicket {
     expires: self.expires,
     sid: self.sid,
     resources: self.request.resources,
+    authorization_details: self.request.authorization_details.copy(),
   }
 }
 
@@ -1450,6 +1462,7 @@ fn CodeTicket::grant(self : CodeTicket) -> CodeGrant {
       prompt: [],
       max_age: None,
       resources: self.resources,
+      authorization_details: self.authorization_details.copy(),
     },
     subject: self.subject,
     auth_time: self.auth_time,
@@ -1610,7 +1623,18 @@ pub fn AuthorizationServer::redeem(
   }
   // OID4VCI §6.1: the authorization-code variant hands out its `c_nonce` here, so
   // the wallet can go straight to the credential endpoint.
-  self.add_credential_nonce(response, ticket.scopes)
+  self.add_credential_nonce(
+    response,
+    ticket.scopes,
+    ticket.authorization_details,
+  )
+  // RFC 9396 §7: what was granted comes back with the token, so the wallet can tell
+  // what it may ask for.
+  if !ticket.authorization_details.is_empty() {
+    response["authorization_details"] = Json::array(
+      ticket.authorization_details,
+    )
+  }
   self.tell("token.issued")
   Ok(Json::object(response))
 }
@@ -1828,6 +1852,9 @@ pub fn AuthorizationServer::refresh(
     prompt: [],
     max_age: None,
     resources: grant.resources,
+    // A refresh grant does not carry the authorization details; a wallet that needs
+    // them again asks with them again. Documented as a known limit in `PARITY.md`.
+    authorization_details: [],
   }
   let access_token = self.issue_access_token(
     request,
@@ -1876,7 +1903,7 @@ pub fn AuthorizationServer::refresh(
     "scope": scopes.join(" "),
   }
   // A refreshed token that still grants a credential scope carries a fresh nonce.
-  self.add_credential_nonce(response, scopes)
+  self.add_credential_nonce(response, scopes, [])
   self.tell("refresh.issued")
   Ok(Json::object(response))
 }

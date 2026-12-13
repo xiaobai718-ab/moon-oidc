@@ -1623,6 +1623,19 @@ fn authorization_request_from_fields(
     prompt: fields.get("prompt"),
     max_age: parse_max_age(fields.get("max_age")),
     resources: fields.resources,
+    // RFC 9396: the parameter is a JSON array carried in the query string.
+    authorization_details: match fields.get("authorization_details") {
+      Some(text) => {
+        let parsed = @json.parse(text) catch {
+          _ => raise BadInput("authorization_details must be a JSON array")
+        }
+        match parsed {
+          Array(items) => items
+          _ => raise BadInput("authorization_details must be a JSON array")
+        }
+      }
+      None => []
+    },
   }
 }
 

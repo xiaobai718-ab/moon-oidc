@@ -342,6 +342,14 @@
 - 分工写清楚：引擎上报**它做出的决定**，宿主上报**它给出的回答** —— 参考宿主在 `respond_error` 里记 `oauth.error.<code>`，两者相加才是完整的“成功 + 失败”视角；
 - 参考宿主新增 `GET /metrics`（`text/plain; version=0.0.4`），并把 `observe` 接到同一个计数器上；
 - 已完成（2026-12-09）：3 条新断言（`s35_wbtest.mbt`），合计 230 项测试。已知限制：没有 span/分布式 tracing（只有事件名，没有 trace id 与时间戳），没有直方图/耗时指标。
+
+### S39 RFC 9396 的 `authorization_details`（OID4VCI §5.1）
+
+- 授权请求新增 `authorization_details`：只接受 OID4VCI 定义的一种 type `openid_credential`，且 `credential_configuration_id` 必须是本部署会签发的配置；其它 type、未知配置、缺字段一律 `invalid_authorization_details`，不静默忽略；
+- 结果沿授权码流程传递：`ValidatedAuthorization` → `CodeTicket` → `CodeGrant`（快照里序列化，重启后仍在）→ token 响应按 RFC 9396 §7 回显 `authorization_details`；带 detail 的 token 同时得到 `c_nonce`（它确实是一次凭证授权）；
+- 凭证端点与延时签发都接受两种授权：scope 覆盖，或 details 点名该配置（`authorization_details_grant`）；
+- 参考宿主从查询参数里解析 `authorization_details`（JSON 数组），格式不对即 `BadInput`；
+- 已完成（2026-12-09）：2 条新断言（`s36_wbtest.mbt`），合计 232 项测试。已知限制：刷新得到的 token 不携带 details（需要时重新授权）；同意页不单独渲染 details；只支持 `openid_credential` 一种 type。
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。
