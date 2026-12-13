@@ -291,6 +291,7 @@
 | RFC 9396 §2 | `authorization_details`：只接受 `type=openid_credential` 且 `credential_configuration_id` 为本部署会签发的那一个；否则 `invalid_authorization_details`，不静默忽略 | `an authorization detail is checked before anything is granted`（`s36_wbtest.mbt`） | ✅ |
 | RFC 9396 §7 | 授予的 details 随 token 响应回给钱包；同时该 token 也带 `c_nonce`（它是一次凭证授权） | `an authorization detail grants a credential its scope would not` | ✅ |
 | OID4VCI §5.1 | 凭证端点接受两种授权：token 的 scope 覆盖该配置，或 details 点名该配置 | 同上 | ✅ |
+| RFC 9396 §7 | 刷新轮换后 token 仍回显同一份 details，并仍带新的 `c_nonce`；刷新签发的 access token 也保留这份授权 | `a refreshed token keeps the authorization details`（`s37_wbtest.mbt`） | ✅ |
 ## 3. 关键负向用例清单
 
 按“攻击面 → 期望结论 → 证据”排列。每一条都在 `moon test --target native --deny-warn` 内执行，不依赖外部进程。
@@ -439,7 +440,7 @@
 ```sh
 moon fmt --check
 moon check --target native --deny-warn
-moon test --target native --deny-warn   # 232 项，含本文引用的全部断言
+moon test --target native --deny-warn   # 234 项，含本文引用的全部断言
 moon build --target native --deny-warn
 ```
 

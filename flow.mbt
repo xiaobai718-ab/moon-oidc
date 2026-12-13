@@ -64,6 +64,9 @@ priv struct RefreshGrant {
   cert : String?
   resources : Array[String]
   act : Json?
+  /// RFC 9396 details granted with the authorization, carried across rotations so a
+  /// refreshed token still says what it may be used for.
+  details : Array[Json]
   mut used : Bool
 }
 
@@ -1194,6 +1197,10 @@ fn refresh_restore(json : Json) -> RefreshGrant? {
     _ => None
   }
   let resources = read_resources(json)
+  let details = match json {
+    { "details": Array(items), .. } => items
+    _ => []
+  }
   Some({
     family,
     client_id,
@@ -1206,6 +1213,7 @@ fn refresh_restore(json : Json) -> RefreshGrant? {
     cert,
     resources,
     act: read_act(json),
+    details,
     used,
   })
 }
@@ -1245,6 +1253,9 @@ fn refresh_entry(token : String, grant : RefreshGrant) -> Json {
   }
   write_resources(fields, grant.resources)
   write_act(fields, grant.act)
+  if !grant.details.is_empty() {
+    fields["details"] = Json::array(grant.details)
+  }
   Json::object(fields)
 }
 
@@ -1605,6 +1616,7 @@ pub fn AuthorizationServer::redeem(
     cert,
     resources: ticket.grant().request.resources,
     act: None,
+    details: ticket.authorization_details.copy(),
     used: false,
   }
   (self.store.put)(store_key("family", access_token), Json::string(family))
@@ -1852,9 +1864,9 @@ pub fn AuthorizationServer::refresh(
     prompt: [],
     max_age: None,
     resources: grant.resources,
-    // A refresh grant does not carry the authorization details; a wallet that needs
-    // them again asks with them again. Documented as a known limit in `PARITY.md`.
-    authorization_details: [],
+    // The refreshed access token carries the same granted details, so the credential
+    // endpoint can still accept what the authorization allowed.
+    authorization_details: grant.details.copy(),
   }
   let access_token = self.issue_access_token(
     request,
@@ -1887,6 +1899,7 @@ pub fn AuthorizationServer::refresh(
     cert,
     resources: grant.resources,
     act: grant.act,
+    details: grant.details.copy(),
     used: false,
   }
   (self.store.put)(
@@ -1902,8 +1915,12 @@ pub fn AuthorizationServer::refresh(
     "refresh_token": rotated,
     "scope": scopes.join(" "),
   }
-  // A refreshed token that still grants a credential scope carries a fresh nonce.
-  self.add_credential_nonce(response, scopes, [])
+  // A refreshed token that still grants a credential scope carries a fresh nonce, and
+  // the details granted with the authorization come along with it.
+  self.add_credential_nonce(response, scopes, grant.details)
+  if !grant.details.is_empty() {
+    response["authorization_details"] = Json::array(grant.details)
+  }
   self.tell("refresh.issued")
   Ok(Json::object(response))
 }

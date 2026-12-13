@@ -349,7 +349,14 @@
 - 结果沿授权码流程传递：`ValidatedAuthorization` → `CodeTicket` → `CodeGrant`（快照里序列化，重启后仍在）→ token 响应按 RFC 9396 §7 回显 `authorization_details`；带 detail 的 token 同时得到 `c_nonce`（它确实是一次凭证授权）；
 - 凭证端点与延时签发都接受两种授权：scope 覆盖，或 details 点名该配置（`authorization_details_grant`）；
 - 参考宿主从查询参数里解析 `authorization_details`（JSON 数组），格式不对即 `BadInput`；
-- 已完成（2026-12-09）：2 条新断言（`s36_wbtest.mbt`），合计 232 项测试。已知限制：刷新得到的 token 不携带 details（需要时重新授权）；同意页不单独渲染 details；只支持 `openid_credential` 一种 type。
+- 已完成（2026-12-09）：2 条新断言（`s36_wbtest.mbt`），合计 232 项测试。已知限制：刷新得到的 token 不携带 details（由 S40 补齐）；同意页不单独渲染 details；只支持 `openid_credential` 一种 type。
+
+### S40 刷新携带 `authorization_details`
+
+- `RefreshGrant` 新增 `details`，在 `refresh_entry`/`refresh_restore` 里随记录序列化，所以**重启后仍在**；code 兑换时从 `CodeTicket` 带入，轮换时原样传给新 grant；
+- 刷新签发的 **access token** 也带上同一份 details（`ValidatedAuthorization` 不再置空），否则刷新后的 token 在凭证端点会被当成 `insufficient_scope` —— 这是实现时被测试抓住的一个真实缺口（s37 首次运行就 panic 在 `issue_credential` 的 `unwrap` 上）；
+- 刷新响应按 RFC 9396 §7 回显 `authorization_details`，并且因为仍是一次凭证授权，也会带新的 `c_nonce`；
+- 已完成（2026-12-09）：2 条新断言（`s37_wbtest.mbt`），合计 234 项测试。已知限制：device 流签发的 refresh 不带 details（它本来就没有授权请求）。
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。
