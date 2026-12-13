@@ -334,6 +334,14 @@
 - 测试里抽出 `store_contract(store)`（命名空间隔离、覆盖写、`take` 只成功一次、删除幂等、`clear` 只清一种、列目录排序），**跑在内存、日志、以及“缓存叠在日志上”三种后端上**；另外一条集成用例让真实授权码流程跑在日志 store 上，`drain` 后回放进空 store，第二个引擎用回放后的 store 仍能内省到那个 access token —— 即“换后端不换引擎”是被验证的，不是声称的；
 - 为什么没有文件/Redis 适配器：`Store` 是同步端口，而本运行时的文件系统是异步的，直接在端口里做阻塞 IO 会把这个不变量破掉；真正的外部后端应该实现成 `cached_store` 后面的那个 `back`（或其它的五个闭包），本地需要一个宿主用异步 IO 把日志落盘/落库；
 - 已完成（2026-12-09）：4 条新断言（`s34_wbtest.mbt`），合计 227 项测试。已知限制：参考宿主仍用内存 + 整快照；多实例一致性仍需共享后端。
+
+### S38 可观测性（metrics / 事件）
+
+- 引擎新增 `observe~` 端口：在每个“它自己做了决定”的地方上报一个命名事件 —— `token.issued`（code 兑换）、`refresh.issued`、`credential.issued`、`credential.deferred`、`credential.pending`；延时签发的交付走 `issue_credential`，所以只计一次，不会重复；
+- 新文件 `events.mbt`：`EventCounter` 提供 `record/count/total/snapshot/prometheus`，Prometheus 文本是单一家族 `moon_oidc_events_total{event="..."}`（HELP/TYPE 齐全），缺失的事件就不出时间序列；
+- 分工写清楚：引擎上报**它做出的决定**，宿主上报**它给出的回答** —— 参考宿主在 `respond_error` 里记 `oauth.error.<code>`，两者相加才是完整的“成功 + 失败”视角；
+- 参考宿主新增 `GET /metrics`（`text/plain; version=0.0.4`），并把 `observe` 接到同一个计数器上；
+- 已完成（2026-12-09）：3 条新断言（`s35_wbtest.mbt`），合计 230 项测试。已知限制：没有 span/分布式 tracing（只有事件名，没有 trace id 与时间戳），没有直方图/耗时指标。
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。

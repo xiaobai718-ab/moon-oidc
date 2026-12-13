@@ -12,6 +12,12 @@ suberror BadInput {
 }
 
 ///|
+/// Protocol events, counted for the `/metrics` scrape. The engine reports the
+/// decisions it makes through the `observe` port; the host counts the answers it gave
+/// inside `respond_error`.
+let metrics : @oidc.EventCounter = @oidc.EventCounter::new()
+
+///|
 async fn main {
   let port = @env.get_env_var("MOON_OIDC_PORT").unwrap_or("3000")
   let path = @env.get_env_var("MOON_OIDC_CONFIG").unwrap_or("config/demo.json")
@@ -173,6 +179,9 @@ async fn main {
         agreement=Some(agreement_key),
       )
     }),
+    // The engine reports the decisions it makes; `respond_error` counts the answers
+    // the host gave, so the two together cover successes and failures.
+    observe=Some(event => metrics.record(event)),
   )
   engine.set_response_signer(claims => {
     sign_jwt(signing_key, active_key.kid, "oauth-authz-resp+jwt", claims)
@@ -219,6 +228,8 @@ async fn main {
             "clients": provider.client_ids().length(),
             "accounts": accounts.length(),
           })
+        } else if req.meth == Get && path == "/metrics" {
+          respond_text(conn, metrics.prometheus())
         } else if req.meth == Get && path == "/.well-known/openid-configuration" {
           respond(conn, 200, metadata)
         } else if req.meth == Get && path == "/jwks" {
@@ -1776,6 +1787,7 @@ async fn respond_error(
   error : @oidc.OAuthError,
   basic~ : Bool = false,
 ) -> Unit {
+  metrics.record("oauth.error." + error.error)
   if error.error == "invalid_client" {
     if basic {
       conn.send_response(401, "Unauthorized", extra_headers={
@@ -1936,6 +1948,20 @@ fn hex_digit(n : Int32) -> Int32 {
   } else {
     -1
   }
+}
+
+///|
+/// A text answer, for the metrics scrape: the content type and the body are both
+/// plainly not JSON.
+async fn respond_text(conn : @http.ServerConnection, body : String) -> Unit {
+  conn.send_response(200, "OK", extra_headers={
+    "Content-Type": "text/plain; version=0.0.4; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Connection": "close",
+    "X-Content-Type-Options": "nosniff",
+  })
+  conn.write(@utf8.encode(body))
+  conn.end_response()
 }
 
 ///|

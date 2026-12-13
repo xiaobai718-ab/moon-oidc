@@ -570,6 +570,7 @@ pub fn AuthorizationServer::issue_credential(
       sign,
     )
     let nonce = self.issue_vci_nonce()
+    self.tell("credential.issued")
     return Ok({
       "format": Json::string(credential_format_mdoc),
       "credential": Json::string(
@@ -649,6 +650,7 @@ pub fn AuthorizationServer::issue_credential(
     credential_format_sd_jwt
   }
   let nonce = self.issue_vci_nonce()
+  self.tell("credential.issued")
   Ok({
     "format": Json::string(format),
     "credential": Json::string(credential),
@@ -825,6 +827,7 @@ pub fn AuthorizationServer::defer_credential(
       ready: false,
     }),
   )
+  self.tell("credential.deferred")
   Ok(deferred_pending(transaction_id))
 }
 
@@ -917,6 +920,7 @@ pub fn AuthorizationServer::deferred_credential(
     )
   }
   guard entry.ready else {
+    self.tell("credential.pending")
     return Ok(Pending(deferred_pending(transaction_id)))
   }
   let document = match
@@ -931,5 +935,7 @@ pub fn AuthorizationServer::deferred_credential(
     Err(error) => return Err(error)
   }
   (self.store.delete)(deferred_key(transaction_id))
+  // `issue_credential` already reports `credential.issued`; reporting it here too
+  // would count one credential twice.
   Ok(Ready(document))
 }

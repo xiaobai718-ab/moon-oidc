@@ -11,6 +11,9 @@ pub struct AuthorizationServer {
   /// Opens an encrypted request object (a JWE compact value) into the signed JWT
   /// it wraps. Absent when the deployment publishes no encryption key.
   priv request_decrypt : ((String) -> Result[String, String])?
+  /// Reports protocol events an operator counts (a token issued, a credential
+  /// issued, ...). Absent when nobody is watching.
+  priv observe : ((String) -> Unit)?
   /// Signs the COSE Sig_structure of an `mso_mdoc` credential with the issuer's
   /// credential key (RS256). Absent when this deployment issues no mdoc credentials.
   priv mdoc_sign : ((Bytes) -> Bytes)?
@@ -67,6 +70,20 @@ priv struct RefreshGrant {
 ///|
 
 ///|
+/// Report one observable event. The engine emits at the points where it makes a
+/// decision an operator counts; failures are counted by the host, which is where the
+/// HTTP outcome is known.
+fn AuthorizationServer::tell(
+  self : AuthorizationServer,
+  event : String,
+) -> Unit {
+  match self.observe {
+    Some(observe) => observe(event)
+    None => ()
+  }
+}
+
+///|
 /// Produces a signed JWT from a claims set.
 pub type JwtSigner = (Json) -> String
 
@@ -79,6 +96,7 @@ pub fn AuthorizationServer::new(
   sign~ : JwtSigner,
   store~ : Store = memory_store(),
   request_decrypt~ : ((String) -> Result[String, String])? = None,
+  observe~ : ((String) -> Unit)? = None,
   mdoc_sign~ : ((Bytes) -> Bytes)? = None,
 ) -> AuthorizationServer {
   {
@@ -89,6 +107,7 @@ pub fn AuthorizationServer::new(
     sign,
     sign_response: sign,
     request_decrypt,
+    observe,
     mdoc_sign,
     pending: Map([]),
     store,
@@ -1592,6 +1611,7 @@ pub fn AuthorizationServer::redeem(
   // OID4VCI §6.1: the authorization-code variant hands out its `c_nonce` here, so
   // the wallet can go straight to the credential endpoint.
   self.add_credential_nonce(response, ticket.scopes)
+  self.tell("token.issued")
   Ok(Json::object(response))
 }
 
@@ -1857,6 +1877,7 @@ pub fn AuthorizationServer::refresh(
   }
   // A refreshed token that still grants a credential scope carries a fresh nonce.
   self.add_credential_nonce(response, scopes)
+  self.tell("refresh.issued")
   Ok(Json::object(response))
 }
 
