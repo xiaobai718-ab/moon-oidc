@@ -65,6 +65,7 @@
 | 3.1.2.1 | `prompt=consent` 在已记住同意时仍显示同意页 | `prompt=consent asks again despite a stored consent` | ✅ |
 | 3.1.2.1 | `prompt` 取值为集合；未知值、`none` 与其他值并用、空值均 `invalid_request` | `unknown prompt values and negative max_age are request errors` | ✅ |
 | 3.1.2.1 | `max_age` 过期必须主动重认证；负数 `invalid_request`；`prompt`/`max_age` 经 PAR 与 request object 传入一致 | `max_age forces re-authentication once the session is older`、`unknown prompt values and negative max_age are request errors`、`pushed authorization keeps prompt and max_age`、`a request object can carry prompt and max_age` | ✅ |
+| — | 上述判定由可替换的交互策略表达：默认检查集 = 本节这些规则，命中哪几条就报告哪些理由；宿主可增删检查（如强制 MFA），自定义检查以**自己的名字**上报 | `the default policy reports why an interaction is needed`、`a deployment can add its own interaction check`（`s39_wbtest.mbt`） | ✅ |
 | 3.1.2.6 | `response_mode=form_post` 自提交表单 | `response_mode is preserved for form_post and denied consent` | ✅ |
 | 3.1.2.6 | 表单渲染转义参数 | `form_post rendering escapes parameters`（`cmd/server`） | ✅ |
 | 3.1.3.6 | ID Token 必需 claims（`iss`/`sub`/`aud`/`iat`/`exp`/`auth_time`） | `the ID Token carries the claim set OIDC Core 3.1.3.6 requires`（`s8_wbtest.mbt`） | ✅ |

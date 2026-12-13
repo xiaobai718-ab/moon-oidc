@@ -364,6 +364,14 @@
 - `open_request_object` 的分支从“算法等于 `ECDH-ES`”改成“前缀是 `ECDH-ES`”，发现文档同步发布这五个算法，且与 `request_object_encryption_algs` 同源（测试直接比对这个常量与元数据）；
 - 测试对三种包装各封一个真实的 JWE：先断言头部声明的确实是那个算法，再用部署的 EC 密钥开回内层 JWT；另一条断言封给另一把密钥时打不开；
 - 已完成（2026-12-09）：2 条新断言（`s38_wbtest.mbt`），合计 236 项测试。已知限制：仍不支持 `PBES2` 与 `RSA1_5`（后者是故意拒绝的）。
+
+### S42 交互策略引擎
+
+- 把原本硬编码在 `decide` 里的判定（无会话、`prompt=login`/`select_account`、`max_age` 过期、`prompt=consent`/未记住同意）改成**数据**：`interaction.mbt` 定义 `InteractionContext`（请求 + 会话 + 是否已同意 + 时钟）、`InteractionCheck`（名字 + 谓词，命中时返回一个 `InteractionReason`）、`default_interaction_checks()`（就是 OIDC Core 3.1.2.1 那四条）；
+- `evaluate_interaction` 不短路：命中几条就报几条，所以宿主可以一次告诉用户“要重新登录**且**要重新同意”；`InteractionDecision` 同时带**命中的检查名**（宿主渲染用）与**理由**（路由用）；
+- 引擎新增 `set_interaction_checks`（替换策略）与 `interaction_reasons(id)`（取某个待交互的命中名字）；`decide` 只负责按理由分派：需要登录 → `NeedsLogin`，只需要同意 → `NeedsConsent`，都不需要 → 直接发码，`prompt=none` → 按同一套理由返回 `login_required`/`consent_required`；
+- 默认集与旧行为**逐条等价**：重构后原有 236 条测试全部通过、未改一条断言，新行为只来自宿主新增的检查；
+- 已完成（2026-12-09）：3 条新断言（`s39_wbtest.mbt`），合计 239 项测试。已知限制：没有上游那样按“每个 prompt 一套 checks”分组，也不支持自定义 prompt 名；交互页面仍是宿主固定视图。
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。

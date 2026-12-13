@@ -17,6 +17,8 @@ pub struct AuthorizationServer {
   /// Signs the COSE Sig_structure of an `mso_mdoc` credential with the issuer's
   /// credential key (RS256). Absent when this deployment issues no mdoc credentials.
   priv mdoc_sign : ((Bytes) -> Bytes)?
+  /// The interaction policy: which user interaction a request needs, and why.
+  priv mut interaction_checks : Array[InteractionCheck]
   pending : Map[String, Interaction]
   store : Store
 }
@@ -28,6 +30,8 @@ struct Interaction {
   expires : Int64
   mut attempts : Int32
   session : String?
+  /// The policy reasons that put this interaction in front of the user.
+  reasons : Array[String]
 }
 
 ///|
@@ -101,6 +105,7 @@ pub fn AuthorizationServer::new(
   request_decrypt~ : ((String) -> Result[String, String])? = None,
   observe~ : ((String) -> Unit)? = None,
   mdoc_sign~ : ((Bytes) -> Bytes)? = None,
+  interaction_checks~ : Array[InteractionCheck] = default_interaction_checks(),
 ) -> AuthorizationServer {
   {
     provider,
@@ -112,6 +117,7 @@ pub fn AuthorizationServer::new(
     request_decrypt,
     observe,
     mdoc_sign,
+    interaction_checks,
     pending: Map([]),
     store,
   }
@@ -274,6 +280,30 @@ pub fn AuthorizationServer::begin_session(
 }
 
 ///|
+/// Replace the interaction policy. The default set is `default_interaction_checks()`; a
+/// deployment adds its own rules — an `acr` requirement, a second factor on one client —
+/// by returning them from this call.
+pub fn AuthorizationServer::set_interaction_checks(
+  self : AuthorizationServer,
+  checks : Array[InteractionCheck],
+) -> Unit {
+  self.interaction_checks = checks
+}
+
+///|
+/// The policy reasons that put a pending interaction in front of the user, or nothing
+/// when the interaction is unknown or already finished.
+pub fn AuthorizationServer::interaction_reasons(
+  self : AuthorizationServer,
+  id : String,
+) -> Array[String]? {
+  match self.pending.get(id) {
+    Some(interaction) => Some(interaction.reasons.copy())
+    None => None
+  }
+}
+
+///|
 /// The decision for an already validated request.
 fn AuthorizationServer::decide(
   self : AuthorizationServer,
@@ -287,32 +317,32 @@ fn AuthorizationServer::decide(
     Some(sid) => self.session(sid)
     None => None
   }
-  // `prompt=login`/`select_account` and an expired `max_age` both mean the
-  // stored session cannot stand in for a fresh authentication, and
-  // `prompt=consent` means a stored consent cannot stand in for a decision
-  // (OIDC Core 3.1.2.1).
-  let stale = match signed_in {
-    Some(session) => auth_too_old(session.auth_time, request.max_age, now)
+  // The policy decides: every check that applies contributes a reason, and the reasons
+  // together say whether the user has to authenticate, to decide about consent, or
+  // nothing at all (OIDC Core 3.1.2.1).
+  let consented = match signed_in {
+    Some(session) => self.consent_allows(session.subject, request)
     None => false
   }
-  let wants_consent = request.prompt.contains("consent")
-  let forced_login = request.prompt.contains("login") ||
-    request.prompt.contains("select_account") ||
-    stale
-  let completes = match signed_in {
-    Some(session) =>
-      !forced_login &&
-      !wants_consent &&
-      self.consent_allows(session.subject, request)
-    None => false
+  let context : InteractionContext = {
+    client_id: request.client_id,
+    scopes: request.scopes,
+    prompts: request.prompt,
+    max_age: request.max_age,
+    session: signed_in,
+    consented,
+    now,
   }
+  let decision = evaluate_interaction(self.interaction_checks, context)
+  let reasons = decision.reasons
+  let names = decision.names.copy()
   // `prompt=none` forbids any UI, so a request that would need one answers with
   // an error response instead of a form (OIDC Core 3.1.2.6).
   if request.prompt.contains("none") {
-    guard signed_in is Some(session) && !forced_login else {
+    guard signed_in is Some(session) && !reasons_need_login(reasons) else {
       return Ok(Denied(self.authorization_error(request, "login_required")))
     }
-    guard self.consent_allows(session.subject, request) else {
+    guard !reasons_need_consent(reasons) else {
       return Ok(Denied(self.authorization_error(request, "consent_required")))
     }
     return match
@@ -326,50 +356,50 @@ fn AuthorizationServer::decide(
       Err(error) => Err(error)
     }
   }
-  match signed_in {
-    Some(session) if completes =>
-      match
-        self.authorization_response(
-          request,
-          session.subject,
-          session.auth_time,
-          Some(session.sid),
-        ) {
-        Ok(response) => Ok(CodeIssued(response))
-        Err(error) => Err(error)
-      }
-    Some(session) if !forced_login => {
-      guard self.pending.length() < 1024 else {
-        return Err(
-          oauth_error("temporarily_unavailable", "Too many login interactions"),
-        )
-      }
-      let id = (self.random)()
-      self.pending[id] = {
-        request,
-        browser,
-        expires: now + 300,
-        attempts: 0,
-        session: Some(session.sid),
-      }
-      Ok(NeedsConsent(id))
+  guard !reasons.is_empty() else {
+    // Nothing to ask: the session and the stored consent cover the request.
+    let session = match signed_in {
+      Some(session) => session
+      None =>
+        return Err(oauth_error("invalid_request", "A session is required"))
     }
-    _ => {
-      guard self.pending.length() < 1024 else {
-        return Err(
-          oauth_error("temporarily_unavailable", "Too many login interactions"),
-        )
-      }
-      let id = (self.random)()
-      self.pending[id] = {
+    return match
+      self.authorization_response(
         request,
-        browser,
-        expires: now + 300,
-        attempts: 0,
-        session: None,
-      }
-      Ok(NeedsLogin(id))
+        session.subject,
+        session.auth_time,
+        Some(session.sid),
+      ) {
+      Ok(response) => Ok(CodeIssued(response))
+      Err(error) => Err(error)
     }
+  }
+  guard self.pending.length() < 1024 else {
+    return Err(
+      oauth_error("temporarily_unavailable", "Too many login interactions"),
+    )
+  }
+  let id = (self.random)()
+  let keep = if reasons_need_login(reasons) {
+    None
+  } else {
+    match signed_in {
+      Some(session) => Some(session.sid)
+      None => None
+    }
+  }
+  self.pending[id] = {
+    request,
+    browser,
+    expires: now + 300,
+    attempts: 0,
+    session: keep,
+    reasons: names,
+  }
+  if reasons_need_login(reasons) || keep is None {
+    Ok(NeedsLogin(id))
+  } else {
+    Ok(NeedsConsent(id))
   }
 }
 
