@@ -443,6 +443,23 @@ pub fn EventCounter::record(Self, String) -> Unit
 pub fn EventCounter::snapshot(Self) -> @json.Json
 pub fn EventCounter::total(Self) -> Int64
 
+pub struct Features {
+  // private fields
+}
+pub fn Features::backchannel_logout(Self) -> Bool
+pub fn Features::ciba(Self) -> Bool
+pub fn Features::default() -> Self
+pub fn Features::device_flow(Self) -> Bool
+pub fn Features::introspection(Self) -> Bool
+pub fn Features::new(userinfo? : Bool?, introspection? : Bool?, revocation? : Bool?, device_flow? : Bool?, ciba? : Bool?, pushed_authorization_requests? : Bool?, registration? : Bool?, registration_management? : Bool?, rp_initiated_logout? : Bool?, backchannel_logout? : Bool?) -> Result[Self, String]
+pub fn Features::pushed_authorization_requests(Self) -> Bool
+pub fn Features::registration(Self) -> Bool
+pub fn Features::registration_management(Self) -> Bool
+pub fn Features::revocation(Self) -> Bool
+pub fn Features::rp_initiated_logout(Self) -> Bool
+pub fn Features::to_json(Self) -> @json.Json
+pub fn Features::userinfo(Self) -> Bool
+
 type Interaction
 
 pub struct InteractionCheck {
@@ -537,9 +554,10 @@ pub fn Provider::credential_issuer_metadata(Self) -> @json.Json
 pub fn Provider::credential_scope(Self, Array[String]) -> Bool
 pub fn Provider::delete_dynamic_client(Self, String) -> Bool
 pub fn Provider::fapi(Self) -> Bool
+pub fn Provider::features(Self) -> Features
 pub fn Provider::issuer(Self) -> String
 pub fn Provider::metadata(Self) -> @json.Json
-pub fn Provider::new(String, Array[Client], allow_loopback_http? : Bool, trust_proxy_client_cert? : Bool, certificate_bound_access_tokens? : Bool, require_dpop_nonce? : Bool, session_bound_tokens? : Bool, fapi? : Bool, request_object_encryption? : Bool, ciba_delivery_modes? : Array[String], credentials? : Array[CredentialConfiguration], resources? : Array[String], registration_rules? : Array[RegistrationRule], pkce_required? : ((Client) -> Bool)?, ttl? : Ttl, routes? : Routes) -> Result[Self, ConfigError]
+pub fn Provider::new(String, Array[Client], allow_loopback_http? : Bool, trust_proxy_client_cert? : Bool, certificate_bound_access_tokens? : Bool, require_dpop_nonce? : Bool, session_bound_tokens? : Bool, fapi? : Bool, request_object_encryption? : Bool, ciba_delivery_modes? : Array[String], credentials? : Array[CredentialConfiguration], resources? : Array[String], registration_rules? : Array[RegistrationRule], pkce_required? : ((Client) -> Bool)?, ttl? : Ttl, routes? : Routes, features? : Features) -> Result[Self, ConfigError]
 pub fn Provider::register_dynamic_client(Self, ClientRegistration, String) -> Result[Unit, ConfigError]
 pub fn Provider::registration_metadata(Self, String) -> @json.Json?
 pub fn Provider::require_dpop_nonce(Self) -> Bool

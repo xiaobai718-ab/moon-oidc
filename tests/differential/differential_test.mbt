@@ -380,3 +380,48 @@ test "response type validation and metadata match the new set" {
     "code", "code id_token", "code token", "code id_token token", "id_token", "none",
   ])
 }
+
+///|
+test "disabled features leave the discovery document and the grant list" {
+  let features = @oidc.Features::new(
+    userinfo=Some(false),
+    introspection=Some(false),
+    revocation=Some(false),
+    device_flow=Some(false),
+    ciba=Some(false),
+    pushed_authorization_requests=Some(false),
+    registration=Some(false),
+    registration_management=Some(false),
+    rp_initiated_logout=Some(false),
+  ).unwrap()
+  let provider = @oidc.Provider::new("https://id.example.com", [], features~).unwrap()
+  let metadata = provider.metadata()
+  guard metadata is Object(fields) else { fail("expected metadata") }
+  for
+    name in [
+      "userinfo_endpoint", "introspection_endpoint", "revocation_endpoint", "device_authorization_endpoint",
+      "backchannel_authentication_endpoint", "pushed_authorization_request_endpoint",
+      "registration_endpoint", "end_session_endpoint",
+    ] {
+    assert_false(fields.contains(name))
+  }
+  // The core endpoints stay.
+  assert_true(fields.contains("authorization_endpoint"))
+  assert_true(fields.contains("token_endpoint"))
+  // Grant types follow: device_code and ciba disappear with their features.
+  guard fields["grant_types_supported"] is Array(items) else {
+    fail("expected grant_types_supported")
+  }
+  let grants : Array[String] = []
+  for item in items {
+    match item {
+      String(value) => grants.push(value)
+      _ => ()
+    }
+  }
+  assert_false(grants.contains("urn:ietf:params:oauth:grant-type:device_code"))
+  assert_false(grants.contains("urn:openid:params:grant-type:ciba"))
+  assert_true(grants.contains("authorization_code"))
+  // Registration management cannot be on without registration.
+  assert_true(@oidc.Features::new(registration=Some(false)) is Err(_))
+}

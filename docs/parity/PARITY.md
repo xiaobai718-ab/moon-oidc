@@ -12,9 +12,9 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | status | count |
 | --- | --- |
 | verified | 0 |
-| implemented-unverified | 53 |
+| implemented-unverified | 54 |
 | partial | 42 |
-| missing | 25 |
+| missing | 24 |
 | blocked | 0 |
 | **total** | **120** |
 
@@ -29,7 +29,7 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | response_type | 4 | 0 | 4 | 0 | 0 | 0 |
 | model | 17 | 0 | 11 | 6 | 0 | 0 |
 | adapter | 2 | 0 | 0 | 2 | 0 | 0 |
-| config | 27 | 0 | 4 | 11 | 12 | 0 |
+| config | 27 | 0 | 5 | 11 | 11 | 0 |
 | api | 10 | 0 | 2 | 4 | 4 | 0 |
 | event | 3 | 0 | 0 | 1 | 2 | 0 |
 
@@ -163,7 +163,7 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | `config.cookies` | stable | **partial** | defaults.js#cookies (names, long/short secrets, domain, sameSite) | fixed cookie names and attributes (cmd/server/main.mbt) | Cookie names/attributes are hardcoded in the host; no short/long cookie split and no rotation keys. |
 | `config.discovery` | stable | **missing** | defaults.js#discovery (custom metadata merging) | metadata() built from provider state (config.mbt) | No way to add or override discovery members. |
 | `config.extraParams` | stable | **missing** | defaults.js#extraParams |  |  |
-| `config.features` | stable | **missing** | defaults.js#features (per-feature enable/disable) | individual booleans (fapi, request_object_encryption, ciba_delivery_modes, ...) (config.mbt) | There is no feature map; capability is implied by the implementation and a few booleans. Features cannot be switched off per deployment. |
+| `config.features` | stable | **implemented-unverified** | defaults.js#features (per-feature enable/disable) | Features + Provider::new(features~) + config key "features"; host dispatch and discovery honour the switches (features.mbt, config.mbt, config_file.mbt, cmd/server/main.mbt) | Ten switches gate the endpoints MoonOIDC implements (userinfo, introspection, revocation, deviceFlow, ciba, pushedAuthorizationRequests, registration, registrationManagement, rpInitiatedLogout, backchannelLogout). Disabling one unmounts its route, drops its discovery member, and drops the grant types that depend on it. Config accepts both upstream shapes (boolean or {enabled: boolean}); unknown names and registrationManagement without registration are refused. Defaults are all-on rather than upstream's opt-in defaults (recorded as D-012). |
 | `config.formats` | stable | **missing** | defaults.js#formats (jwt/opaque per token type) | JWT access tokens only (flow.mbt) |  |
 | `config.jwks` | stable | **partial** | defaults.js#jwks (inline keys or {keys:...} path) | data/keys.json, data/enc.json, data/enc-ec.json (keystore.mbt, cmd/server/main.mbt) | Keys are loaded from host-managed files with rotation; upstream takes jwks in configuration. |
 | `config.scopes` | stable | **partial** | defaults.js#scopes (global scope registry) | union of client scopes (config.mbt) | Scopes are derived from clients; there is no global registry or per-scope claim mapping in configuration. |

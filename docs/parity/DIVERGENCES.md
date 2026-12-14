@@ -17,7 +17,8 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 | D-005 | `/.well-known/oauth-authorization-server` | fixed | medium |
 | D-006 | UserInfo POST | open | medium |
 | D-007 | end_session confirm/success | open | medium |
-| D-008 | feature toggles | open | high |
+| D-008 | feature toggles | fixed | high |
+| D-012 | feature defaults (all-on vs opt-in) | accepted | medium |
 | D-009 | JWT introspection response profile | open | medium |
 | D-010 | cookie names/attributes | open | medium |
 | D-011 | dynamic TTL / per-client policy hooks | open | high |
@@ -128,10 +129,35 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 
 - **Upstream**: `features` map; disabling a feature removes routes and discovery members
   (e.g. `features.userinfo: { enabled: false }`).
-- **MoonOIDC**: behaviour is implied by the implementation plus a few booleans; every
-  endpoint is always mounted.
-- **Reproduction**: there is no configuration that removes `/userinfo` or its metadata.
-- **Decision**: add a typed feature configuration that gates routes and metadata.
+- **MoonOIDC before the fix**: behaviour was implied by the implementation plus a few
+  booleans; every endpoint was always mounted.
+- **Reproduction**: there was no configuration that removed `/me` or its metadata.
+- **Fixed**: `features.mbt` carries ten switches (userinfo, introspection, revocation,
+  deviceFlow, ciba, pushedAuthorizationRequests, registration, registrationManagement,
+  rpInitiatedLogout, backchannelLogout). `Provider::new(features~)` carries them, the config
+  file accepts both upstream shapes (`"userinfo": false` and
+  `"userinfo": {"enabled": false}`), the host unmounts disabled routes (falling through to
+  404), discovery drops the endpoint members and the grant types that depend on them
+  (`device_code`, `ciba`), and unknown names or `registrationManagement` without
+  `registration` are refused.
+- **Evidence**: `disabled features leave the discovery document and the grant list`
+  (`tests/differential/differential_test.mbt`) and
+  `feature switches can be disabled and shape the metadata` (`config_file_wbtest.mbt`).
+
+## D-012 — Feature defaults are all-on, upstream's are opt-in
+
+- **Upstream** (`defaults.js#features`): most features default to `enabled: false` (ciba,
+  introspection, revocation, deviceFlow, registration, registrationManagement, encryption,
+  fapi, ...); only a few default on (userinfo, dPoP, rpInitiatedLogout, PAR,
+  resourceIndicators, devInteractions).
+- **MoonOIDC**: every feature it implements defaults to on, so a deployment that writes no
+  `features` table behaves like this project always did. Disabling is one config key per
+  feature (D-008).
+- **Decision**: accepted for now, recorded explicitly: existing tests, demo config,
+  scripts and the README describe a deployment with these features on, and silently
+  turning them off by default would break every existing integration. A deployment can
+  opt into upstream's exact defaults with a `features` table. If exact default parity is
+  required later this entry is the switch to flip.
 
 ## D-009 — JWT introspection response profile is not measured against upstream
 

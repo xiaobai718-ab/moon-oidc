@@ -874,9 +874,10 @@
       "dimension": "config",
       "classification": "stable",
       "upstream": { "ref": "defaults.js#features (per-feature enable/disable)" },
-      "moonoidc": { "source": ["config.mbt"], "entry": "individual booleans (fapi, request_object_encryption, ciba_delivery_modes, ...)" },
-      "status": "missing",
-      "note": "There is no feature map; capability is implied by the implementation and a few booleans. Features cannot be switched off per deployment."
+      "moonoidc": { "source": ["features.mbt", "config.mbt", "config_file.mbt", "cmd/server/main.mbt"], "entry": "Features + Provider::new(features~) + config key \"features\"; host dispatch and discovery honour the switches" },
+      "status": "implemented-unverified",
+      "note": "Ten switches gate the endpoints MoonOIDC implements (userinfo, introspection, revocation, deviceFlow, ciba, pushedAuthorizationRequests, registration, registrationManagement, rpInitiatedLogout, backchannelLogout). Disabling one unmounts its route, drops its discovery member, and drops the grant types that depend on it. Config accepts both upstream shapes (boolean or {enabled: boolean}); unknown names and registrationManagement without registration are refused. Defaults are all-on rather than upstream's opt-in defaults (recorded as D-012).",
+      "remaining": ["upstream's remaining feature names (encryption, fapi, jwtResponseModes, ...) remain separate booleans or are always on", "differential run against the reference server"]
     },
     {
       "id": "config.formats",

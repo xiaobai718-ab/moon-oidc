@@ -157,6 +157,108 @@ fn parse_jwks(
 }
 
 ///|
+/// Parse the optional `features` table (upstream `configuration.features`). Accepts both
+/// upstream shapes: `"userinfo": false` and `"userinfo": { "enabled": false }`.
+fn parse_features(fields : Map[String, Json]) -> Result[Features, ConfigError] {
+  let table = match fields.get("features") {
+    None =>
+      match Features::new() {
+        Ok(features) => return Ok(features)
+        Err(reason) => return Err(InvalidConfig(reason))
+      }
+    Some(Object(table)) => table
+    Some(_) => return Err(InvalidConfig("features must be an object"))
+  }
+  let read = fn(name : String) -> Result[Bool?, ConfigError] {
+    match table.get(name) {
+      None => Ok(None)
+      Some(True) => Ok(Some(true))
+      Some(False) => Ok(Some(false))
+      Some(Object(entry)) =>
+        match entry.get("enabled") {
+          None => Ok(None)
+          Some(True) => Ok(Some(true))
+          Some(False) => Ok(Some(false))
+          Some(_) =>
+            Err(InvalidConfig("features.\{name}.enabled must be a boolean"))
+        }
+      Some(_) =>
+        Err(
+          InvalidConfig(
+            "features.\{name} must be a boolean or an object with enabled",
+          ),
+        )
+    }
+  }
+  let known = [
+    "userinfo", "introspection", "revocation", "deviceFlow", "ciba", "pushedAuthorizationRequests",
+    "registration", "registrationManagement", "rpInitiatedLogout", "backchannelLogout",
+  ]
+  for name, _ in table {
+    guard known.contains(name) else {
+      return Err(InvalidConfig("unknown feature: " + name))
+    }
+  }
+  let userinfo = match read("userinfo") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let introspection = match read("introspection") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let revocation = match read("revocation") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let device_flow = match read("deviceFlow") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let ciba = match read("ciba") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let pushed_authorization_requests = match
+    read("pushedAuthorizationRequests") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let registration = match read("registration") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let registration_management = match read("registrationManagement") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let rp_initiated_logout = match read("rpInitiatedLogout") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let backchannel_logout = match read("backchannelLogout") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  match
+    Features::new(
+      userinfo~,
+      introspection~,
+      revocation~,
+      device_flow~,
+      ciba~,
+      pushed_authorization_requests~,
+      registration~,
+      registration_management~,
+      rp_initiated_logout~,
+      backchannel_logout~,
+    ) {
+    Ok(features) => Ok(features)
+    Err(reason) => Err(InvalidConfig(reason))
+  }
+}
+
+///|
 /// Parse the optional `ttl` table (upstream `configuration.ttl`). Only the artifacts a
 /// deployment names are overridden; everything else keeps the upstream default.
 fn parse_ttl(fields : Map[String, Json]) -> Result[Ttl, ConfigError] {
@@ -631,6 +733,10 @@ pub fn load_config(
     Ok(routes) => routes
     Err(error) => return Err(error)
   }
+  let features = match parse_features(fields) {
+    Ok(features) => features
+    Err(error) => return Err(error)
+  }
   let provider = match
     Provider::new(
       issuer,
@@ -647,6 +753,7 @@ pub fn load_config(
       resources~,
       ttl~,
       routes~,
+      features~,
     ) {
     Ok(provider) => provider
     Err(error) => return Err(error)

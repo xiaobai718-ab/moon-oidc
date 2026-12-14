@@ -82,6 +82,8 @@ pub struct Provider {
   priv ttl : Ttl
   /// Endpoint paths (upstream `configuration.routes`), with upstream defaults.
   priv routes : Routes
+  /// Feature switches (upstream `configuration.features`).
+  priv features : Features
   priv assertion_replays : Map[String, Int64]
 }
 
@@ -128,6 +130,7 @@ pub fn Provider::new(
   pkce_required~ : ((Client) -> Bool)? = None,
   ttl~ : Ttl = Ttl::default(),
   routes~ : Routes = Routes::default(),
+  features~ : Features = Features::default(),
 ) -> Result[Provider, ConfigError] {
   guard valid_origin(issuer, allow_loopback_http~) else {
     return Err(InvalidIssuer)
@@ -251,6 +254,7 @@ pub fn Provider::new(
     pkce_required,
     ttl,
     routes,
+    features,
     assertion_replays: Map([]),
   })
 }
@@ -259,6 +263,12 @@ pub fn Provider::new(
 /// The endpoint paths this deployment serves.
 pub fn Provider::routes(self : Provider) -> Routes {
   self.routes
+}
+
+///|
+/// The features this deployment has turned on.
+pub fn Provider::features(self : Provider) -> Features {
+  self.features
 }
 
 ///|
@@ -319,18 +329,15 @@ pub fn Provider::metadata(self : Provider) -> Json {
   scopes.sort()
   let methods = self.client_auth_methods()
   let routes = self.routes
+  let features = self.features
   let fields : Map[String, Json] = {
     "issuer": self.issuer,
     "authorization_endpoint": self.issuer + routes.authorization(),
-    "pushed_authorization_request_endpoint": self.issuer +
-    routes.pushed_authorization_request(),
-    "registration_endpoint": self.issuer + routes.registration(),
     "require_pushed_authorization_requests": false,
     "request_parameter_supported": true,
     "request_uri_parameter_supported": true,
     "request_object_signing_alg_values_supported": ["RS256", "HS256"],
     "token_endpoint": self.issuer + routes.token(),
-    "userinfo_endpoint": self.issuer + routes.userinfo(),
     "jwks_uri": self.issuer + routes.jwks(),
     "response_types_supported": [
       "code", "code id_token", "code token", "code id_token token", "id_token", "none",
@@ -339,14 +346,6 @@ pub fn Provider::metadata(self : Provider) -> Json {
       "query", "fragment", "form_post", "query.jwt", "fragment.jwt", "form_post.jwt",
     ],
     "authorization_signing_alg_values_supported": ["RS256"],
-    "grant_types_supported": [
-      "authorization_code", "refresh_token", "client_credentials", grant_type_device_code,
-      grant_type_ciba, grant_type_token_exchange, grant_type_pre_authorized_code,
-    ],
-    "device_authorization_endpoint": self.issuer + routes.device_authorization(),
-    "backchannel_authentication_endpoint": self.issuer +
-    routes.backchannel_authentication(),
-    "backchannel_token_delivery_modes_supported": self.ciba_delivery_modes.copy(),
     "subject_types_supported": ["public"],
     "id_token_signing_alg_values_supported": ["RS256"],
     "id_token_encryption_alg_values_supported": ["RSA-OAEP", "RSA-OAEP-256"],
@@ -354,20 +353,75 @@ pub fn Provider::metadata(self : Provider) -> Json {
     "dpop_signing_alg_values_supported": ["ES256", "RS256", "PS256"],
     "token_endpoint_auth_methods_supported": methods,
     "code_challenge_methods_supported": ["S256"],
-    "revocation_endpoint": self.issuer + routes.revocation(),
-    "revocation_endpoint_auth_methods_supported": methods,
-    "introspection_endpoint": self.issuer + routes.introspection(),
-    "introspection_endpoint_auth_methods_supported": methods,
-    // RFC 7662 §2.1: the algorithms a client may name when it wants the answer
-    // signed. Publishing them is what makes the registration choice checkable.
-    "introspection_signing_alg_values_supported": introspection_signing_alg_values(),
-    "end_session_endpoint": self.issuer + routes.end_session(),
     // OIDC Session Management 1.0: the RP embeds this in a hidden iframe.
     "check_session_iframe": self.issuer + "/session/check",
     "scopes_supported": scopes,
     "claims_supported": [
       "sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "name", "email", "email_verified",
     ],
+  }
+  // Discovery only describes capabilities this deployment actually serves: a disabled
+  // feature takes its endpoint (and the grant types that depend on it) out of the
+  // document, exactly as if it were not mounted.
+  let grants : Array[String] = [
+    "authorization_code", "refresh_token", "client_credentials",
+  ]
+  if features.device_flow() {
+    grants.push(grant_type_device_code)
+    fields["device_authorization_endpoint"] = Json::string(
+      self.issuer + routes.device_authorization(),
+    )
+  }
+  if features.ciba() {
+    grants.push(grant_type_ciba)
+    fields["backchannel_authentication_endpoint"] = Json::string(
+      self.issuer + routes.backchannel_authentication(),
+    )
+    fields["backchannel_token_delivery_modes_supported"] = Json::array(
+      self.ciba_delivery_modes.map(Json::string),
+    )
+  }
+  grants.push(grant_type_token_exchange)
+  grants.push(grant_type_pre_authorized_code)
+  fields["grant_types_supported"] = Json::array(grants.map(Json::string))
+  if features.pushed_authorization_requests() {
+    fields["pushed_authorization_request_endpoint"] = Json::string(
+      self.issuer + routes.pushed_authorization_request(),
+    )
+  }
+  if features.registration() {
+    fields["registration_endpoint"] = Json::string(
+      self.issuer + routes.registration(),
+    )
+  }
+  if features.userinfo() {
+    fields["userinfo_endpoint"] = Json::string(self.issuer + routes.userinfo())
+  }
+  if features.revocation() {
+    fields["revocation_endpoint"] = Json::string(
+      self.issuer + routes.revocation(),
+    )
+    fields["revocation_endpoint_auth_methods_supported"] = Json::array(
+      methods.map(Json::string),
+    )
+  }
+  if features.introspection() {
+    fields["introspection_endpoint"] = Json::string(
+      self.issuer + routes.introspection(),
+    )
+    fields["introspection_endpoint_auth_methods_supported"] = Json::array(
+      methods.map(Json::string),
+    )
+    // RFC 7662 §2.1: the algorithms a client may name when it wants the answer
+    // signed. Publishing them is what makes the registration choice checkable.
+    fields["introspection_signing_alg_values_supported"] = Json::array(
+      introspection_signing_alg_values().map(Json::string),
+    )
+  }
+  if features.rp_initiated_logout() {
+    fields["end_session_endpoint"] = Json::string(
+      self.issuer + routes.end_session(),
+    )
   }
   if self.request_object_encryption {
     // RFC 9101 §5.3: a client may encrypt the request object to this deployment,

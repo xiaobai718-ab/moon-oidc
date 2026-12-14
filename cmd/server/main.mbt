@@ -224,6 +224,7 @@ async fn main {
         // Endpoint paths come from the provider's route table, so a configured remap is
         // honoured by dispatch and by the discovery document alike.
         let routes = provider.routes()
+        let features = provider.features()
         if req.meth == Get && path == "/health" {
           respond(conn, 200, {
             "milestone": "M2",
@@ -335,7 +336,8 @@ async fn main {
             }
           }
         } else if req.meth == Post &&
-          path == routes.pushed_authorization_request() {
+          path == routes.pushed_authorization_request() &&
+          features.pushed_authorization_requests() {
           guard req.headers
             .get("Content-Type")
             .unwrap_or("")
@@ -456,7 +458,9 @@ async fn main {
               )
             }
           }
-        } else if req.meth == Get && path == routes.end_session() {
+        } else if req.meth == Get &&
+          path == routes.end_session() &&
+          features.rp_initiated_logout() {
           let query = req.path.split("?").collect()
           let params = if query.length() == 2 {
             parse_form(query[1].to_owned())
@@ -882,7 +886,9 @@ async fn main {
           } else {
             respond(conn, 400, { "error": "unsupported_grant_type" })
           }
-        } else if req.meth == Post && path == routes.device_authorization() {
+        } else if req.meth == Post &&
+          path == routes.device_authorization() &&
+          features.device_flow() {
           guard req.headers
             .get("Content-Type")
             .unwrap_or("")
@@ -935,7 +941,8 @@ async fn main {
               )
           }
         } else if req.meth == Post &&
-          path == routes.backchannel_authentication() {
+          path == routes.backchannel_authentication() &&
+          features.ciba() {
           guard req.headers
             .get("Content-Type")
             .unwrap_or("")
@@ -995,7 +1002,9 @@ async fn main {
                 basic=req.headers.get("Authorization") is Some(_),
               )
           }
-        } else if req.meth == Get && path == routes.code_verification() {
+        } else if req.meth == Get &&
+          path == routes.code_verification() &&
+          features.device_flow() {
           let query = req.path.split("?").collect()
           let params = if query.length() == 2 {
             parse_form(query[1].to_owned())
@@ -1028,7 +1037,9 @@ async fn main {
                 ),
               )
           }
-        } else if req.meth == Post && path == routes.code_verification() {
+        } else if req.meth == Post &&
+          path == routes.code_verification() &&
+          features.device_flow() {
           if req.headers.get("Origin") is Some(origin) {
             guard origin == issuer else { raise BadInput("Origin mismatch") }
           }
@@ -1055,17 +1066,22 @@ async fn main {
                 ),
               )
           }
-        } else if req.meth == Post && path == routes.registration() {
+        } else if req.meth == Post &&
+          path == routes.registration() &&
+          features.registration() {
           handle_register(conn, provider, req, now())
         } else if path.has_prefix(routes.registration() + "/") &&
+          features.registration_management() &&
           (req.meth == Get || req.meth == Put || req.meth == Delete) {
-          let client_id = path[10:].to_owned()
+          let client_id = path[routes.registration().length() + 1:].to_owned()
           if client_id.is_empty() {
             respond(conn, 404, { "error": "not_found" })
           } else {
             handle_registration_manage(conn, provider, req, client_id, now())
           }
-        } else if req.meth == Get && path == routes.userinfo() {
+        } else if req.meth == Get &&
+          path == routes.userinfo() &&
+          features.userinfo() {
           let query = req.path.split("?").collect()
           let params = if query.length() == 2 {
             parse_form(query[1].to_owned())
@@ -1235,7 +1251,9 @@ async fn main {
                   )
               }
           }
-        } else if req.meth == Post && path == routes.revocation() {
+        } else if req.meth == Post &&
+          path == routes.revocation() &&
+          features.revocation() {
           guard req.headers
             .get("Content-Type")
             .unwrap_or("")
@@ -1276,7 +1294,9 @@ async fn main {
                 basic=req.headers.get("Authorization") is Some(_),
               )
           }
-        } else if req.meth == Post && path == routes.introspection() {
+        } else if req.meth == Post &&
+          path == routes.introspection() &&
+          features.introspection() {
           guard req.headers
             .get("Content-Type")
             .unwrap_or("")
