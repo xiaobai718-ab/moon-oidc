@@ -1,0 +1,604 @@
+---
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/async/http",
+  "moonbitlang/core/json",
+  "moonbitlang/core/encoding/base64",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/encoding/percent",
+  "moonbitlang/core/string",
+}
+---
+
+// Differential harness, MoonOIDC side.
+//
+// Starts the reference MoonOIDC host with one fixed logical configuration, drives the
+// core authorization scenarios over HTTP, and compares what it observes against
+// expectations derived from the fixed upstream baseline (oidc-provider 9.16.1, commit
+// 6b5d64a). Every check cites the upstream source its expectation comes from, so a
+// failing check *is* a divergence with a citation.
+//
+//   moon build --target native
+//   moon run tests/differential/run.mbtx
+//
+// The report lands in _build/differential/report.json. Random values are normalised by
+// kind (a code is "a code", never these bytes) and lifetimes are compared as windows
+// against the token's own iat.
+//
+// The upstream server cannot run in this sandbox (no Node, no node_modules), so every
+// check is marked `source-derived`: the expected value comes from upstream source and the
+// MoonOIDC observation is recorded for later comparison with a real upstream recording.
+
+struct Check {
+  id : String
+  ok : Bool
+  detail : String
+  upstream : String
+}
+
+fn push(
+  checks : Array[Check],
+  id : String,
+  ok : Bool,
+  detail : String,
+  upstream : String,
+) -> Unit {
+  checks.push({ id, ok, detail, upstream })
+}
+
+fn header(form_headers : Map[@http.CaseInsensitiveString, String], name : String) -> String {
+  match form_headers.get(name) {
+    Some(value) => value
+    None => ""
+  }
+}
+
+fn form_encode(fields : Array[(String, String)]) -> String {
+  let parts : Array[String] = []
+  for (name, value) in fields {
+    parts.push(@percent.encode(name) + "=" + @percent.encode(value))
+  }
+  parts.join("&")
+}
+
+fn form_value(body : String, name : String) -> String? {
+  for part in body.split("&") {
+    match part.split_once("=") {
+      Some((key, value)) => {
+        let decoded = @percent.decode(key) catch { _ => "" }
+        if decoded == name {
+          return Some(@percent.decode(value) catch { _ => "" })
+        }
+      }
+      None => ()
+    }
+  }
+  None
+}
+
+fn query_of(location : String) -> String {
+  match location.split_once("?") {
+    Some((_, rest)) => rest.to_owned()
+    None => ""
+  }
+}
+
+fn interaction_from(html : String) -> String? {
+  let marker = "name='interaction' value='"
+  match html.find(marker) {
+    Some(at) => {
+      let start = at + marker.length()
+      match html[start:].find("'") {
+        Some(length) => Some(html[start:start + length].to_owned())
+        None => None
+      }
+    }
+    None => None
+  }
+}
+
+fn is_jwt(value : String) -> Bool {
+  value.split(".").collect().length() == 3 && value.length() > 40
+}
+
+fn number(json : Json, name : String) -> Double? {
+  match json {
+    Object(fields) =>
+      match fields.get(name) {
+        Some(Number(value, ..)) => Some(value)
+        _ => None
+      }
+    _ => None
+  }
+}
+
+fn text(json : Json, name : String) -> String? {
+  match json {
+    Object(fields) =>
+      match fields.get(name) {
+        Some(String(value)) => Some(value)
+        _ => None
+      }
+    _ => None
+  }
+}
+
+fn parse_json(body : String) -> Json {
+  if body.is_empty() {
+    Json::empty_object()
+  } else {
+    @json.parse(body) catch { _ => Json::empty_object() }
+  }
+}
+
+///| Decode a compact JWT payload for semantic claim checks.
+fn payload_of(token : String) -> Json? {
+  let parts = token.split(".").collect()
+  guard parts.length() == 3 else { return None }
+  let bytes = @base64.decode(parts[1], url_safe=true) catch { _ => return None }
+  Some(@json.parse(@utf8.decode_lossy(bytes))) catch { _ => None }
+}
+
+///| One HTTP exchange: status, Location header, body text. Failures report status -1.
+async fn fetch(
+  client : @http.Client,
+  method : @http.RequestMethod,
+  url : String,
+  body : String,
+  headers : Map[@http.CaseInsensitiveString, String],
+) -> (Int32, String, String) {
+  let (response_header, response_body) = client.request_text(
+    method,
+    url,
+    body,
+    extra_headers=headers,
+  ) catch {
+    _ => return (-1, "", "")
+  }
+  let location = header(response_header.headers, "Location")
+  let response_text = response_body.text() catch { _ => "" }
+  (response_header.code, location, response_text)
+}
+
+fn form_headers() -> Map[@http.CaseInsensitiveString, String] {
+  let headers : Map[@http.CaseInsensitiveString, String] = Map([])
+  headers["Content-Type"] = "application/x-www-form-urlencoded"
+  headers
+}
+
+fn authorize_url(
+  issuer : String,
+  redirect_uri : String,
+  challenge : String,
+  extra : Array[(String, String)],
+) -> String {
+  let fields : Array[(String, String)] = [
+    ("client_id", "diff-web"),
+    ("redirect_uri", redirect_uri),
+    ("response_type", "code"),
+    ("scope", "openid profile"),
+    ("state", "diff-state"),
+    ("nonce", "diff-nonce"),
+    ("code_challenge", challenge),
+    ("code_challenge_method", "S256"),
+  ]
+  for pair in extra {
+    fields.push(pair)
+  }
+  issuer + "/authorize?" + form_encode(fields)
+}
+
+///| Resolve the login interaction and return the code from the redirect.
+async fn login_for_code(
+  client : @http.Client,
+  issuer : String,
+  redirect_uri : String,
+  challenge : String,
+  extra : Array[(String, String)],
+) -> Result[String, String] {
+  let (page_status, _, html) = fetch(
+    client,
+    @http.RequestMethod::Get,
+    authorize_url(issuer, redirect_uri, challenge, extra),
+    "",
+    Map([]),
+  )
+  let interaction = match interaction_from(html) {
+    Some(value) => value
+    None => return Err("no interaction form (status \{page_status})")
+  }
+  let (login_status, location, _) = fetch(
+    client,
+    @http.RequestMethod::Post,
+    issuer + "/login",
+    form_encode([
+      ("interaction", interaction),
+      ("username", "alice"),
+      ("password", "demo-password"),
+      ("consent", "yes"),
+    ]),
+    form_headers(),
+  )
+  match form_value(query_of(location), "code") {
+    Some(code) => Ok(code)
+    None => Err("no code in the login response (status \{login_status})")
+  }
+}
+
+fn main {
+  let root = "_build/differential"
+  @fs.mkdir(root, recursive=true, allow_existing=true) catch { _ => () }
+  let port = 43181
+  let issuer = "http://127.0.0.1:\{port}"
+  let redirect_uri = "http://127.0.0.1:8099/callback"
+  // RFC 7636 appendix B verifier/challenge pair.
+  let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+  let challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+  let config : Json = {
+    "allow_loopback_http": true,
+    "clients": [
+      {
+        "client_id": "diff-web",
+        "redirect_uris": [redirect_uri],
+        "scopes": ["openid", "profile", "email"],
+      },
+    ],
+    "users": [
+      {
+        "sub": "diff-user",
+        "username": "alice",
+        "password_hash": "pbkdf2-sha256$210000$VvsmiNFfFNET1MybwhGVfQ$oz4W3KXATMUMs9NUScuynDkGBkpwleLyB_f_r0-_PT8",
+        "name": "Alice (diff)",
+        "email": "alice@example.test",
+        "email_verified": true,
+      },
+    ],
+  }
+  @fs.write_text(root + "/config.json", config.stringify()) catch {
+    error => fail("cannot write the differential config: \{error}")
+  }
+  let exe = "_build/native/debug/build/cmd/server/server.exe"
+  guard @fs.exists(exe) else {
+    fail("build the host first: moon build --target native")
+  }
+  let checks : Array[Check] = []
+  let notes = StringBuilder()
+  @async.with_task_group(group => {
+    let _proc = @process.spawn(
+      group,
+      exe,
+      [],
+      extra_env={
+        "MOON_OIDC_PORT": port.to_string(),
+        "MOON_OIDC_CONFIG": root + "/config.json",
+        "MOON_OIDC_DATA": root + "/data",
+        "MOON_OIDC_ISSUER": issuer,
+      },
+      stdin=FromFile("README.md"),
+      stdout=Collect,
+      stderr=Collect,
+    )
+    let client = @http.Client::Client()
+    let mut ready = false
+    for _ in 0..<80 {
+      let (status, _, _) = fetch(
+        client,
+        @http.RequestMethod::Get,
+        issuer + "/health",
+        "",
+        Map([]),
+      )
+      if status == 200 {
+        ready = true
+        break
+      }
+      @async.sleep(250)
+    }
+    if !ready {
+      notes.write_string("the host never became healthy\n")
+    } else {
+      // ---- discovery ----
+      let (discovery_status, _, discovery_body) = fetch(
+        client,
+        @http.RequestMethod::Get,
+        issuer + "/.well-known/openid-configuration",
+        "",
+        Map([]),
+      )
+      let metadata = parse_json(discovery_body)
+      push(
+        checks,
+        "discovery.issuer",
+        discovery_status == 200 && text(metadata, "issuer") == Some(issuer),
+        "issuer member equals the configured issuer",
+        "lib/actions/discovery.js",
+      )
+      push(
+        checks,
+        "discovery.authorization_endpoint_path",
+        text(metadata, "authorization_endpoint") == Some(issuer + "/auth"),
+        "upstream default route is /auth, observed " +
+        text(metadata, "authorization_endpoint").unwrap_or("<missing>"),
+        "lib/helpers/defaults.js#routes",
+      )
+      // ---- code + PKCE happy path ----
+      let (code, flow_note) = match
+        login_for_code(client, issuer, redirect_uri, challenge, []) {
+        Ok(value) => (value, "")
+        Err(error) => ("", error)
+      }
+      if !flow_note.is_empty() {
+        notes.write_string("happy path: \{flow_note}\n")
+      }
+      push(
+        checks,
+        "authorize.issues_code",
+        !code.is_empty(),
+        "a resolved interaction redirects with an authorization code",
+        "lib/actions/authorization/respond.js",
+      )
+      let (token_status, _, token_body) = fetch(
+        client,
+        @http.RequestMethod::Post,
+        issuer + "/token",
+        form_encode([
+          ("grant_type", "authorization_code"),
+          ("code", code),
+          ("redirect_uri", redirect_uri),
+          ("client_id", "diff-web"),
+          ("code_verifier", verifier),
+        ]),
+        form_headers(),
+      )
+      let tokens = parse_json(token_body)
+      push(
+        checks,
+        "token.code_exchange_200",
+        token_status == 200,
+        "code exchange answers 200 (observed \{token_status})",
+        "lib/actions/token.js",
+      )
+      push(
+        checks,
+        "token.access_token_is_jwt",
+        text(tokens, "access_token") is Some(value) && is_jwt(value),
+        "the default access token format is jwt",
+        "lib/helpers/defaults.js#formats",
+      )
+      push(
+        checks,
+        "token.expires_in_3600",
+        number(tokens, "expires_in") == Some(3600.0),
+        "upstream AccessToken TTL is 3600s, observed " +
+        number(tokens, "expires_in").unwrap_or(-1.0).to_string(),
+        "lib/helpers/defaults.js#ttl.AccessToken",
+      )
+      push(
+        checks,
+        "token.scope_echoed",
+        text(tokens, "scope") == Some("openid profile"),
+        "the granted scope is echoed",
+        "RFC 6749 5.1",
+      )
+      let id_token = text(tokens, "id_token").unwrap_or("")
+      push(
+        checks,
+        "id_token.window_and_claims",
+        match payload_of(id_token) {
+          Some(claims) =>
+            number(claims, "iat") is Some(iat) &&
+            number(claims, "exp") is Some(exp) &&
+            exp - iat == 3600.0 &&
+            text(claims, "iss") == Some(issuer) &&
+            text(claims, "aud") == Some("diff-web") &&
+            text(claims, "sub") == Some("diff-user") &&
+            number(claims, "auth_time") is Some(_)
+          None => false
+        },
+        "ID Token window is upstream's 3600s and it carries iss/aud/sub/auth_time",
+        "lib/helpers/defaults.js#ttl.IdToken",
+      )
+      // ---- code reuse ----
+      let (reuse_status, _, reuse_body) = fetch(
+        client,
+        @http.RequestMethod::Post,
+        issuer + "/token",
+        form_encode([
+          ("grant_type", "authorization_code"),
+          ("code", code),
+          ("redirect_uri", redirect_uri),
+          ("client_id", "diff-web"),
+          ("code_verifier", verifier),
+        ]),
+        form_headers(),
+      )
+      let reuse = parse_json(reuse_body)
+      push(
+        checks,
+        "code.reuse_rejected",
+        reuse_status == 400 && text(reuse, "error") == Some("invalid_grant"),
+        "a consumed code cannot be exchanged twice",
+        "RFC 6749 4.1.2",
+      )
+      // ---- wrong verifier on a forced fresh login ----
+      let (second_code, second_note) = match
+        login_for_code(client, issuer, redirect_uri, challenge, [
+          ("prompt", "login"),
+        ]) {
+        Ok(value) => (value, "")
+        Err(error) => ("", error)
+      }
+      if !second_note.is_empty() {
+        notes.write_string("wrong-verifier setup: \{second_note}\n")
+      }
+      if !second_code.is_empty() {
+        let (wrong_status, _, wrong_body) = fetch(
+          client,
+          @http.RequestMethod::Post,
+          issuer + "/token",
+          form_encode([
+            ("grant_type", "authorization_code"),
+            ("code", second_code),
+            ("redirect_uri", redirect_uri),
+            ("client_id", "diff-web"),
+            ("code_verifier", "wrong-verifier-wrong-verifier-wrong-verifier-00"),
+          ]),
+          form_headers(),
+        )
+        let wrong = parse_json(wrong_body)
+        push(
+          checks,
+          "pkce.wrong_verifier_invalid_grant",
+          wrong_status == 400 && text(wrong, "error") == Some("invalid_grant"),
+          "a wrong code_verifier is invalid_grant",
+          "RFC 7636 4.6",
+        )
+      }
+      // ---- userinfo ----
+      let access = text(tokens, "access_token").unwrap_or("")
+      let bearer : Map[@http.CaseInsensitiveString, String] = Map([])
+      bearer["Authorization"] = "Bearer " + access
+      let (userinfo_status, _, userinfo_body) = fetch(
+        client,
+        @http.RequestMethod::Get,
+        issuer + "/userinfo",
+        "",
+        bearer,
+      )
+      let userinfo = parse_json(userinfo_body)
+      push(
+        checks,
+        "userinfo.returns_subject",
+        userinfo_status == 200 && text(userinfo, "sub") == Some("diff-user"),
+        "userinfo answers the token subject (status \{userinfo_status})",
+        "lib/actions/userinfo.js",
+      )
+      let (post_status, _, _) = fetch(
+        client,
+        @http.RequestMethod::Post,
+        issuer + "/userinfo",
+        "",
+        bearer,
+      )
+      push(
+        checks,
+        "userinfo.post_supported",
+        post_status == 200,
+        "upstream mounts GET and POST on the userinfo endpoint (observed \{post_status})",
+        "lib/helpers/initialize_app.js:168-172",
+      )
+      // ---- refresh ----
+      let refresh = text(tokens, "refresh_token").unwrap_or("")
+      let (refresh_status, _, refresh_body) = fetch(
+        client,
+        @http.RequestMethod::Post,
+        issuer + "/token",
+        form_encode([
+          ("grant_type", "refresh_token"),
+          ("refresh_token", refresh),
+        ]),
+        form_headers(),
+      )
+      let refreshed = parse_json(refresh_body)
+      push(
+        checks,
+        "refresh.rotates",
+        refresh_status == 200 &&
+        text(refreshed, "refresh_token") is Some(next) &&
+        next != refresh,
+        "refresh rotates the refresh token",
+        "lib/actions/grants/refresh_token.js",
+      )
+      push(
+        checks,
+        "refresh.expires_in_3600",
+        number(refreshed, "expires_in") == Some(3600.0),
+        "refreshed access token TTL is upstream's 3600s, observed " +
+        number(refreshed, "expires_in").unwrap_or(-1.0).to_string(),
+        "lib/helpers/defaults.js#ttl.AccessToken",
+      )
+      let (replay_status, _, replay_body) = fetch(
+        client,
+        @http.RequestMethod::Post,
+        issuer + "/token",
+        form_encode([
+          ("grant_type", "refresh_token"),
+          ("refresh_token", refresh),
+        ]),
+        form_headers(),
+      )
+      let replay = parse_json(replay_body)
+      push(
+        checks,
+        "refresh.replay_rejected",
+        replay_status == 400 && text(replay, "error") == Some("invalid_grant"),
+        "reusing a rotated refresh token is invalid_grant",
+        "lib/actions/grants/refresh_token.js",
+      )
+      let rotated = text(refreshed, "refresh_token").unwrap_or("")
+      let (escalation_status, _, escalation_body) = fetch(
+        client,
+        @http.RequestMethod::Post,
+        issuer + "/token",
+        form_encode([
+          ("grant_type", "refresh_token"),
+          ("refresh_token", rotated),
+          ("scope", "openid profile email"),
+        ]),
+        form_headers(),
+      )
+      let escalated = parse_json(escalation_body)
+      push(
+        checks,
+        "refresh.scope_escalation_rejected",
+        escalation_status == 400 && text(escalated, "error") == Some("invalid_scope"),
+        "refresh cannot widen the granted scope",
+        "lib/actions/grants/refresh_token.js",
+      )
+    }
+    client.close()
+  })
+  report(checks, notes.to_string(), root)
+}
+
+async fn report(checks : Array[Check], notes : String, root : String) -> Unit {
+  let passed = checks.filter(check => check.ok).length()
+  let out = StringBuilder()
+  for check in checks {
+    out.write_string(
+      "\{if check.ok { "PASS" } else { "FAIL" }}  \{check.id}  [\{check.upstream}]\n      \{check.detail}\n",
+    )
+  }
+  out.write_string("\n\{passed}/\{checks.length()} checks passed\n")
+  if !notes.is_empty() {
+    out.write_string("notes:\n\{notes}")
+  }
+  let json_checks : Array[Json] = []
+  for check in checks {
+    json_checks.push({
+      "id": check.id,
+      "ok": check.ok,
+      "detail": check.detail,
+      "upstream": check.upstream,
+      "kind": "source-derived",
+    })
+  }
+  let document : Json = {
+    "schema": "moonoidc.differential-report/1",
+    "side": "moonoidc",
+    "upstream_commit": "6b5d64a4028a641e0f372bea4338394dc506cddc",
+    "checks": json_checks,
+    "passed": passed,
+    "total": checks.length(),
+    "notes": notes,
+  }
+  @fs.write_text(root + "/report.json", document.stringify()) catch { _ => () }
+  println(out.to_string())
+  if passed != checks.length() {
+    fail(
+      "\{checks.length() - passed} differential check(s) failed; see \{root}/report.json",
+    )
+  }
+}

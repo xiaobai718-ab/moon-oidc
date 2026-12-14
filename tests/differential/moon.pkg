@@ -1,0 +1,4 @@
+import {
+  "xiaobai718-ab/moon-oidc" @oidc,
+  "moonbitlang/core/json",
+} for "test"

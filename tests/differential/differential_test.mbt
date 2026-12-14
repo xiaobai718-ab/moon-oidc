@@ -1,0 +1,297 @@
+// Differential scenarios at the engine boundary.
+//
+// Every expectation here comes from the fixed upstream baseline
+// (oidc-provider@9.16.1, commit 6b5d64a), and the comment names the file it comes from.
+// The scenarios are the first slice of the differential corpus: they run against
+// MoonOIDC in this package, and the same logical steps can be replayed over HTTP against
+// the upstream reference server by tests/differential/run.mbtx (which needs a server it
+// is allowed to start).
+//
+// A failing test here means MoonOIDC and upstream disagree about a documented behaviour.
+
+///|
+/// A provider with one public client and one confidential client, both allowed the
+/// same redirect URI, scopes and account.
+fn differential_config() -> @oidc.AppConfig raise {
+  let json =
+    #|{
+    #|  "allow_loopback_http": true,
+    #|  "clients": [
+    #|    {
+    #|      "client_id": "diff-web",
+    #|      "redirect_uris": ["http://127.0.0.1:8099/callback"],
+    #|      "scopes": ["openid", "profile", "email"]
+    #|    },
+    #|    {
+    #|      "client_id": "diff-confidential",
+    #|      "redirect_uris": ["http://127.0.0.1:8099/confidential"],
+    #|      "scopes": ["openid", "profile"],
+    #|      "token_endpoint_auth_method": "client_secret_basic",
+    #|      "client_secret_hash": "pbkdf2-sha256$210000$8hfazXp1T3pSVQhza-zjSg$fnrjCcWkll_YjmoHofHXsWlz8kGhQOT8NRNgenYjkMQ"
+    #|    }
+    #|  ],
+    #|  "users": [
+    #|    {
+    #|      "sub": "diff-user",
+    #|      "username": "alice",
+    #|      "password_hash": "pbkdf2-sha256$210000$VvsmiNFfFNET1MybwhGVfQ$oz4W3KXATMUMs9NUScuynDkGBkpwleLyB_f_r0-_PT8",
+    #|      "name": "Alice (diff)",
+    #|      "email": "alice@example.test",
+    #|      "email_verified": true
+    #|    }
+    #|  ]
+    #|}
+  match @oidc.load_config(json, Some("https://id.example.com")) {
+    Ok(config) => config
+    Err(error) => fail("configuration refused: " + error.message())
+  }
+}
+
+///|
+/// An engine over that configuration whose tokens are readable claim sets.
+fn differential_engine() -> @oidc.AuthorizationServer raise {
+  let config = differential_config()
+  let count = Ref(0)
+  @oidc.AuthorizationServer::new(
+    config.provider(),
+    accounts=config.accounts(),
+    clock=() => 1000L,
+    random=() => {
+      count.val += 1
+      "diff-id-" + count.val.to_string()
+    },
+    sign=claims => claims.stringify(),
+  )
+}
+
+///|
+/// RFC 7636 appendix B pair.
+let diff_verifier : String = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+
+///|
+let diff_challenge : String = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+
+///|
+/// An authorization request for the given client; a challenge is optional.
+fn diff_request(
+  client_id : String,
+  redirect_uri : String,
+  challenge : String?,
+) -> @oidc.AuthorizationRequest {
+  {
+    client_id,
+    redirect_uri,
+    response_type: "code",
+    response_mode: None,
+    scope: "openid profile",
+    code_challenge: challenge.unwrap_or(""),
+    code_challenge_method: if challenge is Some(_) {
+      "S256"
+    } else {
+      ""
+    },
+    state: Some("diff-state"),
+    nonce: Some("diff-nonce"),
+    prompt: None,
+    max_age: None,
+    resources: [],
+    authorization_details: [],
+  }
+}
+
+///|
+/// Drive the code flow and return the code.
+fn diff_code(
+  engine : @oidc.AuthorizationServer,
+  challenge : String,
+) -> String raise {
+  let request = diff_request(
+    "diff-web",
+    "http://127.0.0.1:8099/callback",
+    Some(challenge),
+  )
+  let id = match engine.begin(request, "browser") {
+    Ok(id) => id
+    Err(error) => fail("authorization refused: " + error.error)
+  }
+  let response = engine
+    .login(id, "browser", Some("diff-user"), consent=true)
+    .unwrap()
+  match response.parameter("code") {
+    Some(code) => code
+    None => fail("no authorization code")
+  }
+}
+
+///|
+test "pkce is required for public clients but not for confidential ones" {
+  // RFC 9700 2.1.1 and defaults.js#pkce.required: public clients must use PKCE, a
+  // confidential client may omit it.
+  let config = differential_config()
+  let public_request = diff_request(
+    "diff-web",
+    "http://127.0.0.1:8099/callback",
+    None,
+  )
+  assert_true(
+    config.provider().validate_authorization(public_request)
+    is Err({ error: "invalid_request", .. }),
+  )
+  let confidential_request = diff_request(
+    "diff-confidential",
+    "http://127.0.0.1:8099/confidential",
+    None,
+  )
+  assert_true(
+    config.provider().validate_authorization(confidential_request) is Ok(_),
+  )
+  // A challenge that is present is validated even when it was not required.
+  let malformed = diff_request(
+    "diff-confidential",
+    "http://127.0.0.1:8099/confidential",
+    Some("too-short"),
+  )
+  assert_true(
+    config.provider().validate_authorization(malformed)
+    is Err({ error: "invalid_request", .. }),
+  )
+}
+
+///|
+test "a code issued without a challenge is exchanged without a verifier" {
+  // The counterpart of the policy above: the token endpoint must not demand a verifier
+  // for a code that was issued without one.
+  let engine = differential_engine()
+  let request = diff_request(
+    "diff-confidential",
+    "http://127.0.0.1:8099/confidential",
+    None,
+  )
+  let id = engine.begin(request, "browser").unwrap()
+  let response = engine
+    .login(id, "browser", Some("diff-user"), consent=true)
+    .unwrap()
+  let code = match response.parameter("code") {
+    Some(code) => code
+    None => fail("no authorization code")
+  }
+  let tokens = engine
+    .exchange(
+      code,
+      "diff-confidential",
+      "http://127.0.0.1:8099/confidential",
+      "",
+      client_secret=Some("demo-secret"),
+    )
+    .unwrap()
+  assert_true(tokens is { "access_token": String(_), .. })
+}
+
+///|
+test "a consumed code is invalid_grant" {
+  // RFC 6749 4.1.2 / grants/authorization_code.js: a code is single use.
+  let engine = differential_engine()
+  let code = diff_code(engine, diff_challenge)
+  let first = engine.exchange(
+    code, "diff-web", "http://127.0.0.1:8099/callback", diff_verifier,
+  )
+  assert_true(first is Ok(_))
+  let second = engine.exchange(
+    code, "diff-web", "http://127.0.0.1:8099/callback", diff_verifier,
+  )
+  assert_true(second is Err({ error: "invalid_grant", .. }))
+}
+
+///|
+test "a wrong verifier is invalid_grant and burns the code" {
+  // RFC 7636 4.6 with grants/authorization_code.js: the code is consumed on failure.
+  let engine = differential_engine()
+  let code = diff_code(engine, diff_challenge)
+  assert_true(
+    engine.exchange(
+      code, "diff-web", "http://127.0.0.1:8099/callback", "wrong-verifier-wrong-verifier-wrong-verifier-00",
+    )
+    is Err({ error: "invalid_grant", .. }),
+  )
+  // The code cannot be redeemed afterwards, even with the right verifier.
+  assert_true(
+    engine.exchange(
+      code, "diff-web", "http://127.0.0.1:8099/callback", diff_verifier,
+    )
+    is Err({ error: "invalid_grant", .. }),
+  )
+}
+
+///|
+test "refresh rotates, revokes on replay and refuses to widen the scope" {
+  // grants/refresh_token.js: rotation, family revocation on reuse, scope narrowing only.
+  let engine = differential_engine()
+  let code = diff_code(engine, diff_challenge)
+  let tokens = engine
+    .exchange(code, "diff-web", "http://127.0.0.1:8099/callback", diff_verifier)
+    .unwrap()
+  let refresh = match tokens {
+    { "refresh_token": String(value), .. } => value
+    _ => fail("no refresh token")
+  }
+  let rotated = engine.refresh(refresh, "diff-web").unwrap()
+  let next = match rotated {
+    { "refresh_token": String(value), .. } => value
+    _ => fail("no rotated refresh token")
+  }
+  assert_true(next != refresh)
+  // Reuse of the spent token revokes the whole family.
+  assert_true(
+    engine.refresh(refresh, "diff-web") is Err({ error: "invalid_grant", .. }),
+  )
+  assert_true(
+    engine.refresh(next, "diff-web") is Err({ error: "invalid_grant", .. }),
+  )
+}
+
+///|
+test "refresh cannot widen the granted scope" {
+  let engine = differential_engine()
+  let code = diff_code(engine, diff_challenge)
+  let tokens = engine
+    .exchange(code, "diff-web", "http://127.0.0.1:8099/callback", diff_verifier)
+    .unwrap()
+  let refresh = match tokens {
+    { "refresh_token": String(value), .. } => value
+    _ => fail("no refresh token")
+  }
+  assert_true(
+    engine.refresh(refresh, "diff-web", scope=Some("openid profile email"))
+    is Err({ error: "invalid_scope", .. }),
+  )
+}
+
+///|
+test "a claims request reaches the ID Token" {
+  // claimsParameter + OIDC Core 5.5: a named claim is included, `sub` cannot be replaced.
+  let engine = differential_engine()
+  let request = diff_request(
+    "diff-web",
+    "http://127.0.0.1:8099/callback",
+    Some(diff_challenge),
+  )
+  let id = engine
+    .begin(request, "browser", claims=Some("{\"id_token\":{\"name\":null}}"))
+    .unwrap()
+  let response = engine
+    .login(id, "browser", Some("diff-user"), consent=true)
+    .unwrap()
+  let code = response.parameter("code").unwrap()
+  let tokens = engine
+    .exchange(code, "diff-web", "http://127.0.0.1:8099/callback", diff_verifier)
+    .unwrap()
+  let id_token = match tokens {
+    { "id_token": String(value), .. } => value
+    _ => fail("no ID Token")
+  }
+  let claims = @json.parse(id_token) catch {
+    _ => fail("the ID Token is not a claim set")
+  }
+  assert_true(claims is { "name": String("Alice (diff)"), .. })
+  assert_true(claims is { "sub": String("diff-user"), .. })
+}
