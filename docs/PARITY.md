@@ -1,5 +1,15 @@
 # 与 node-oidc-provider 的功能对齐计划
 
+> **2026-12-14 起：单一事实来源已迁移。** 当前目标是把 node-oidc-provider **v9.16.1**
+> （commit `6b5d64a`）的功能与外部行为完整移植。能力清单、状态与缺口以
+> [`docs/parity/PARITY.md`](parity/PARITY.md)（由 `docs/parity/capabilities.json`
+> 渲染、`moon run tools/parity_report.mbtx --check` 校验）、
+> [`docs/parity/DIVERGENCES.md`](parity/DIVERGENCES.md) 与
+> [`docs/parity/upstream-baseline.json`](parity/upstream-baseline.json) 为准。
+> 本文件以下的分阶段记录（S0–S48）保留为历史实现日志，其中“已知限制/边界”多数已被
+> 新目标取代，不再作为范围依据。
+
+
 本文是协议能力对齐（功能、机制、逻辑一致）的路线图，不是“已完成”声明。
 参考实现：`panva/node-oidc-provider`，本地只读克隆在 `.reference/node-oidc-provider`（不进 Git）。
 

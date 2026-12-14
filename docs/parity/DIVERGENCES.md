@@ -1,0 +1,159 @@
+# Behavioural divergences (upstream v9.16.1 vs MoonOIDC)
+
+Every entry here is an **observed** difference between the fixed upstream baseline
+(`oidc-provider@9.16.1`, commit `6b5d64a4028a641e0f372bea4338394dc506cddc`) and MoonOIDC.
+Each entry states how it was observed, a minimal reproduction, and the decision.
+Entries are never deleted: a fixed divergence keeps its entry with `fixed` and the commit.
+
+Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, documented),
+`blocked` (external condition).
+
+| id | area | status | severity |
+| --- | --- | --- | --- |
+| D-001 | route paths | open | high |
+| D-002 | artifact TTLs | open | high |
+| D-003 | PKCE requirement policy | fixed | high |
+| D-004 | response types `id_token`, `none` | open | high |
+| D-005 | `/.well-known/oauth-authorization-server` | open | medium |
+| D-006 | UserInfo POST | open | medium |
+| D-007 | end_session confirm/success | open | medium |
+| D-008 | feature toggles | open | high |
+| D-009 | JWT introspection response profile | open | medium |
+| D-010 | cookie names/attributes | open | medium |
+| D-011 | dynamic TTL / per-client policy hooks | open | high |
+
+---
+
+## D-001 — Endpoint paths differ
+
+- **Upstream** (`lib/helpers/defaults.js#routes`, `lib/helpers/initialize_app.js`): `/auth`,
+  `/token`, `/me`, `/jwks`, `/reg`, `/token/revocation`, `/token/introspection`,
+  `/session/end`, `/device/auth`, `/device`, `/backchannel`, `/request`, `/challenge`,
+  `/credential`; all overridable through `configuration.routes`.
+- **MoonOIDC** (`cmd/server/main.mbt`): fixed `/authorize`, `/token`, `/userinfo`, `/jwks`,
+  `/register`, `/revoke`, `/introspect`, `/end_session`, `/device_authorization`, `/device`,
+  `/bc-authorize`, `/par`, `/credential`; no way to remap them.
+- **How observed**: route table read from both sources; the metadata documents above are
+  emitted from these strings.
+- **Reproduction**: `GET /auth?client_id=...` → 404 from MoonOIDC, 302 from upstream.
+- **Decision**: add a `routes` configuration to the engine/host and align the default paths.
+  Tracked as `config.routes` in the registry.
+
+## D-002 — Artifact TTLs differ from the upstream defaults
+
+| artifact | upstream (`defaults.js#ttl`) | MoonOIDC |
+| --- | --- | --- |
+| AccessToken | 3600 s | 600 s (`flow.mbt`) |
+| AuthorizationCode | 60 s | 600 s (`flow.mbt`) |
+| RefreshToken | 1 209 600 s (14 d) | 2 592 000 s (30 d, `flow.mbt#refresh_lifetime`) |
+| IdToken | 3600 s | 600 s (same exp as the access token) |
+| DeviceCode | 600 s | 600 s |
+| BackchannelAuthenticationRequest | ≤600 s | 600 s (`ciba.mbt`) |
+
+- **Reproduction**: token response `expires_in` is `600` in MoonOIDC; upstream returns
+  `3600` for the same logical configuration.
+- **Decision**: implement `config.ttl` (values and functions) and set the defaults to the
+  upstream numbers; keep the test clock assertions.
+
+## D-003 — PKCE was always required
+
+- **Upstream** (`defaults.js#pkce.required` → `pkceRequired`): required for public clients
+  (`clientAuthMethod === 'none'`) and FAPI; optional otherwise.
+- **MoonOIDC before the fix** (`authorization.mbt`): every `code`/hybrid request without
+  `code_challenge` was `invalid_request`, confidential clients included.
+- **Reproduction**: a confidential client's `authorization_code` request without
+  `code_challenge` → MoonOIDC `invalid_request`, upstream proceeds.
+- **Fixed** in P1 slice 1:
+  - `Provider::new(pkce_required~ : ((Client) -> Bool)?)` with an upstream-shaped default
+    (`Provider::requires_pkce`: public clients or FAPI);
+  - a challenge that *is* present is still validated (S256, 43 chars, base64url) even when it
+    was not required, and a `code_challenge_method` without a challenge is refused;
+  - a code issued without a challenge is exchanged without a verifier (`flow.mbt#redeem`),
+    so the token endpoint does not demand one retroactively;
+  - the reference host reads `code_verifier` as optional.
+- **Evidence**: `tests/differential/differential_test.mbt` — "pkce is required for public
+  clients but not for confidential ones" and "a code issued without a challenge is exchanged
+  without a verifier"; the whole suite stays green.
+
+## D-004 — `id_token` and `none` response types are not implemented
+
+- **Upstream**: `responseTypes` default `['code id_token', 'code', 'id_token', 'none']`
+  (`defaults.js:3132`), so `id_token` (implicit) and `none` are handled.
+- **MoonOIDC** (`authorization.mbt`): only `code` plus the three hybrid variants; anything
+  else is `unsupported_response_type`.
+- **Reproduction**: `/authorize?...&response_type=id_token` → `unsupported_response_type`
+  (upstream issues tokens in the fragment).
+- **Decision**: implement both, and make the supported set configurable (`config.responseTypes`).
+
+## D-005 — `/.well-known/oauth-authorization-server` is missing
+
+- **Upstream** mounts both discovery routes with the same handler
+  (`initialize_app.js:180-186`).
+- **MoonOIDC** serves only `/.well-known/openid-configuration`.
+- **Reproduction**: `GET /.well-known/oauth-authorization-server` → 404.
+- **Decision**: add the RFC 8414 route.
+
+## D-006 — UserInfo does not accept POST
+
+- **Upstream** registers `GET` and `POST` plus CORS `OPTIONS` for `/me`
+  (`initialize_app.js:168-172`).
+- **MoonOIDC** (`cmd/server/main.mbt`): `GET` only.
+- **Reproduction**: `POST /userinfo` with a bearer token → 404/405.
+- **Decision**: add POST and CORS handling.
+
+## D-007 — end_session has no confirm/success flow
+
+- **Upstream**: `POST /session/end/confirm`, `GET /session/end/success`, and (with
+  `enableHttpPostMethods`) `POST /session/end`.
+- **MoonOIDC**: a single `GET /end_session`.
+- **Decision**: add the confirmation flow, which is also where the "are you sure" UX lives.
+
+## D-008 — Capabilities cannot be switched off
+
+- **Upstream**: `features` map; disabling a feature removes routes and discovery members
+  (e.g. `features.userinfo: { enabled: false }`).
+- **MoonOIDC**: behaviour is implied by the implementation plus a few booleans; every
+  endpoint is always mounted.
+- **Reproduction**: there is no configuration that removes `/userinfo` or its metadata.
+- **Decision**: add a typed feature configuration that gates routes and metadata.
+
+## D-009 — JWT introspection response profile is not measured against upstream
+
+- **Upstream** (`features.jwtIntrospection`, `lib/actions/introspection.js`): the answer is a
+  signed JWT with its own media type and the introspection object as payload.
+- **MoonOIDC** (`introspection.mbt`, `cmd/server/main.mbt`): the same object signed by the
+  host signer, served as `application/jwt`; `typ`, outer claims and encryption are not
+  modelled.
+- **Status**: the structural difference is known; the exact member-level profile is **not
+  yet measured** because the reference server cannot run in this sandbox (no Node). This
+  entry stays `open` until a differential run or an upstream-source-derived fixture exists.
+
+## D-010 — Session cookie names and attributes
+
+- **Upstream**: cookie names derive from `cookieName('session')` (`_session`,
+  `_session.sig` by default), with `cookies.long.key`/`short.key` rotation secrets.
+- **MoonOIDC** (`cmd/server/main.mbt`): a single `moon_oidc` cookie with hardcoded
+  attributes.
+- **Decision**: make cookie naming/attributes configurable and adopt the upstream-shaped
+  two-cookie layout if the browser flow needs it.
+
+## D-011 — No dynamic TTL or per-client policy hooks
+
+- **Upstream**: `ttl`, `pkce.required`, `rotateRefreshToken`, `extraClientMetadata.validator`
+  and `interactions.policy` are all callbacks.
+- **MoonOIDC**: only `sign`, `accounts`, `store`, `observe`, `interaction_checks` and
+  `registration_rules` are injectable; TTLs, PKCE policy and rotation are constants.
+- **Decision**: introduce the missing callback ports together with `config.ttl` so the
+  engine stops hardcoding decisions that upstream leaves to the deployment.
+
+---
+
+## Not yet classified
+
+These are known unknowns that need a measurement before they can become entries:
+
+- Discovery member-by-member parity for the same logical configuration.
+- Token response member presence (`scope` echo rules, `authorization_details` echo).
+- Error `error_description` text where upstream tests treat it as a contract.
+- CORS preflight behaviour on token/introspection/revocation.
+- Interaction details shape returned to the host.

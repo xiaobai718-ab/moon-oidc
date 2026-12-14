@@ -1,0 +1,1126 @@
+{
+  "schema": "moonoidc.parity/1",
+  "baseline": "docs/parity/upstream-baseline.json",
+  "purpose": "The single machine-readable capability registry. docs/parity/PARITY.md is rendered from this file and checked against it; docs/parity/DIVERGENCES.md records each observed behavioural difference. Status vocabulary: missing | partial | implemented-unverified | verified | blocked. 'verified' means an upstream-aligned behaviour was actually compared (differential run or an upstream test migrated with its expectation), never that a file exists.",
+  "status_vocabulary": {
+    "missing": "no MoonBit implementation and no equivalent host-side mechanism",
+    "partial": "implemented for a subset of the upstream behaviour, with the gap named in `note`/`remaining`",
+    "implemented-unverified": "implemented and covered by MoonOIDC tests, but not yet compared with upstream behaviour",
+    "verified": "compared with upstream (differential corpus or migrated upstream test) with a recorded result",
+    "blocked": "cannot be completed without an external condition (credentials, browser, certification suite); still counts as incomplete"
+  },
+  "dimensions": [
+    "feature",
+    "endpoint",
+    "grant",
+    "response_mode",
+    "response_type",
+    "model",
+    "adapter",
+    "config",
+    "api",
+    "event"
+  ],
+  "capabilities": [
+    {
+      "id": "feature.backchannelLogout",
+      "dimension": "feature",
+      "classification": "stable",
+      "upstream": { "ref": "lib/helpers/features.js#backchannelLogout; lib/actions/end_session.js" },
+      "moonoidc": { "source": ["flow.mbt", "cmd/server/main.mbt"], "entry": "AuthorizationServer::logout_token, backchannel delivery" },
+      "status": "implemented-unverified",
+      "evidence": ["s6_wbtest.mbt: backchannel logout token carries the session and ends it"],
+      "note": "Signed logout token with iss/aud/sub/sid/events; delivery happens in the host.",
+      "remaining": ["compare the exact token profile and delivery retry semantics with upstream in a differential run"]
+    },
+    {
+      "id": "feature.ciba",
+      "dimension": "feature",
+      "classification": "stable",
+      "upstream": { "ref": "lib/helpers/features.js#ciba; lib/actions/authorization/ciba.js; lib/actions/grants/ciba.js" },
+      "moonoidc": { "source": ["ciba.mbt", "cmd/server/main.mbt"], "entry": "/bc-authorize, ciba_approve" },
+      "status": "partial",
+      "evidence": ["s22_wbtest.mbt: approved backchannel request yields tokens; ping/push delivery structures"],
+      "note": "poll/ping/push delivery objects exist, but there is no runnable approval channel or notification client in the host.",
+      "remaining": ["host-side approval channel and notification POST with retry/timeout", "differential runs for all three delivery modes"]
+    },
+    {
+      "id": "feature.claimsParameter",
+      "dimension": "feature",
+      "classification": "stable",
+      "upstream": { "ref": "lib/helpers/features.js#claimsParameter; lib/actions/authorization/claims.js; lib/models/claims.js" },
+      "moonoidc": { "source": ["claims.mbt", "flow.mbt"], "entry": "parse_claims_parameter, select_claims, merge_id_token_claims" },
+      "status": "partial",
+      "evidence": ["s40_wbtest.mbt", "s44_wbtest.mbt"],
+      "note": "id_token/userinfo members, essential treated as hard requirement; value/values and acr/amr semantics are absent.",
+      "remaining": ["value/values support", "upstream's rejection-vs-omission rules per claim type", "claims from interactions.results"]
+    },
+    {
+      "id": "feature.clientCredentials",
+      "dimension": "feature",
+      "classification": "stable",
+      "upstream": { "ref": "lib/helpers/features.js#clientCredentials; lib/actions/grants/client_credentials.js" },
+      "moonoidc": { "source": ["flow.mbt"], "entry": "AuthorizationServer::client_credentials" },
+      "status": "implemented-unverified",
+      "evidence": ["m4/s23 tests: client credentials issues an access token only for confidential clients"],
+      "remaining": ["audience/scope defaults comparison"]
+    },
+    {
+      "id": "feature.deviceFlow",
+      "dimension": "feature",
+      "classification": "stable",
+      "upstream": { "ref": "lib/helpers/features.js#deviceFlow; lib/actions/authorization/device.js; lib/actions/grants/device_code.js" },
+      "moonoidc": { "source": ["device.mbt", "cmd/server/main.mbt"], "entry": "/device_authorization, /device, device_code grant" },
+      "status": "implemented-unverified",
+      "evidence": ["s18/s22: device authorization polls pending, slow_down and then issues tokens"],
+      "remaining": ["user_code alphabet/length parity", "verification_uri_complete"]
+    },
+    {
+      "id": "feature.devInteractions",
+      "dimension": "feature",
+      "classification": "stable",
+      "upstream": { "ref": "lib/helpers/features.js#devInteractions; lib/actions/interaction.js; lib/views/*" },
+      "moonoidc": { "source": ["cmd/server/main.mbt"], "entry": "GET /authorize renders a form, POST /login resolves the interaction" },
+      "status": "partial",
+      "note": "A working browser flow exists but not upstream's /interaction/:uid render/submit/abort routes, view templates or prompt-specific pages.",
+      "remaining": ["route and page parity", "prompt-specific interaction details"]
+    },
+    {
+      "id": "feature.dPoP",
+      "dimension": "feature",
+      "classification": "stable",
+      "upstream": { "ref": "lib/helpers/features.js#dPoP; lib/actions/authorization/sender_constraints.js" },
+      "moonoidc": { "source": ["dpop.mbt"], "entry": "DPoP proof validation, jkt binding, nonce" },
+      "status": "implemented-unverified",
+      "evidence": ["s7_wbtest.mbt, dpop_wbtest.mbt"],
+      "remaining": ["DPoP nonce issuance cadence parity", "alg set parity"]
+    },
+    {
+      "id": "feature.encryption",
+      "dimension": "feature",
+      "classification": "stable",
+      "upstream": { "ref": "lib/helpers/features.js#encryption" },
+      "moonoidc": { "source": ["jwe.mbt", "flow.mbt", "request_encryption.mbt"], "entry": "JWE ID Token, encrypted request object" },
+      "status": "partial",
+      "note": "ID Token encryption and request-object encryption exist; UserInfo encryption and the full alg/enc matrix do not.",
+      "remaining": ["encrypted UserInfo", "alg/enc matrix parity", "key selection by kid/use"]
+    },
+    {
+      "id": "feature.fapi",
+      "dimension": "feature",
+      "classification": "stable",
+      "upstream": { "ref": "lib/helpers/features.js#fapi; lib/helpers/features/fapi.js" },
+      "moonoidc": { "source": ["config.mbt"], "entry": "Provider::fapi + a handful of guards" },
+      "status": "partial",
+      "note": "Only asymmetric client auth, code-only response types and sender-constrained tokens are enforced; the rest of the profile is host policy today.",
+      "remaining": ["full FAPI 2.0 profile behaviour", "PAR-only enforcement", "per-profile response/request rules"]
+    },
+    {
+      "id": "feature.introspection",
+      "dimension": "feature",
+      "classification": "stable",
+      "upstream": { "ref": "lib/helpers/features.js#introspection; lib/actions/introspection.js" },
+      "moonoidc": { "source": ["flow.mbt"], "entry": "AuthorizationServer::introspect" },
+      "status": "implemented-unverified",
+      "evidence": ["s43 tests: answers only the owning client and reports inactive tokens"],
+      "remaining": ["response member parity (token_type, cnf, aud shapes)", "POST-only and CORS behaviour"]
+    },
+    {
+      "id": "feature.jwtResponseModes",
+      "dimension": "feature",
+      "classification": "stable",
+      "upstream": { "ref": "lib/helpers/features.js#jwtResponseModes; lib/response_modes/jwt.js" },
+      "moonoidc": { "source": ["authorization.mbt", "flow.mbt"], "entry": "query.jwt/fragment.jwt/form_post.jwt" },
+      "status": "partial",
+      "note": "The jwt response mode family exists, but client pre-registration metadata (authorization_signed_response_alg and friends) is not enforced the way upstream does.",
+      "remaining": ["client metadata for signing algorithm/key selection", "bare jwt response mode", "error responses in JARM"]
+    },
+    {
+      "id": "feature.jwtIntrospection",
+      "dimension": "feature",
+      "classification": "stable",
+      "upstream": { "ref": "lib/helpers/features.js#jwtIntrospection; lib/actions/introspection.js" },
+      "moonoidc": { "source": ["introspection.mbt"], "entry": "introspect_for -> Plain|Signed" },
+      "status": "partial",
+      "note": "Signed answers exist for RS256 only; upstream's media type, outer claims and encryption are not matched.",
+      "remaining": ["application/token-introspection+jwt media type and typ", "outer iss/aud/iat claims", "encrypted introspection responses"]
+    },
+    {
+      "id": "feature.jwtUserinfo",
+      "dimension": "feature",
+      "classification": "stable",
+      "upstream": { "ref": "lib/helpers/features.js#jwtUserinfo; lib/actions/userinfo.js" },
+      "moonoidc": { "source": [], "entry": null },
+      "status": "missing",
+      "remaining": ["signed and encrypted UserInfo responses"]
+    },
+    {
+      "id": "feature.mTLS",
+      "dimension": "feature",
+      "classification": "stable",
+      "upstream": { "ref": "lib/helpers/features.js#mTLS; lib/helpers/client_auth.js" },
+      "moonoidc": { "source": ["client_auth.mbt"], "entry": "tls_client_auth via trusted proxy header, certificate-bound tokens" },
+      "status": "partial",
+      "note": "Only proxy-header tls_client_auth plus RFC 8705 cnf binding; no self_signed_tls_client_auth and no TLS stack certificate handling.",
+      "remaining": ["self_signed_tls_client_auth", "per-method certificate matching rules", "alias handling"]
+    },
+    {
+      "id": "feature.pushedAuthorizationRequests",
+      "dimension": "feature",
+      "classification": "stable",
+      "upstream": { "ref": "lib/helpers/features.js#pushedAuthorizationRequests; lib/actions/authorization/pushed_authorization_requests.js" },
+      "moonoidc": { "source": ["par.mbt", "cmd/server/main.mbt"], "entry": "POST /par, request_uri" },
+      "status": "implemented-unverified",
+      "evidence": ["s11 tests: pushed request is single-use and bound to the client"],
+      "remaining": ["error shapes for unauthenticated PAR", "expiry parity"]
+    },
+    {
+      "id": "feature.registration",
+      "dimension": "feature",
+      "classification": "stable",
+      "upstream": { "ref": "lib/helpers/features.js#registration; lib/actions/registration.js" },
+      "moonoidc": { "source": ["registration.mbt", "cmd/server/registration.mbt"], "entry": "POST /register" },
+      "status": "implemented-unverified",
+      "evidence": ["s5_wbtest.mbt", "cmd/server registration tests"],
+      "remaining": ["full client metadata schema acceptance", "jwks_uri/sector_identifier_uri edge semantics"]
+    },
+    {
+      "id": "feature.registrationManagement",
+      "dimension": "feature",
+      "classification": "stable",
+      "upstream": { "ref": "lib/helpers/features.js#registrationManagement; lib/actions/registration.js" },
+      "moonoidc": { "source": ["registration.mbt", "cmd/server/registration.mbt"], "entry": "GET/PUT/DELETE /register/:id" },
+      "status": "implemented-unverified",
+      "evidence": ["s5_wbtest.mbt: dynamic registry supports register use read update and delete"],
+      "remaining": ["registration_access_token rotation rules", "update semantics for omitted metadata"]
+    },
+    {
+      "id": "feature.requestObjects",
+      "dimension": "feature",
+      "classification": "stable",
+      "upstream": { "ref": "lib/helpers/features.js#requestObjects; lib/actions/authorization/process_request_object.js" },
+      "moonoidc": { "source": ["request_object.mbt", "request_encryption.mbt"], "entry": "request= signed/encrypted JWT" },
+      "status": "implemented-unverified",
+      "evidence": ["s27/s30/s38 tests: signed and encrypted request objects"],
+      "remaining": ["request_uri from request object", "error taxonomy parity"]
+    },
+    {
+      "id": "feature.resourceIndicators",
+      "dimension": "feature",
+      "classification": "stable",
+      "upstream": { "ref": "lib/helpers/features.js#resourceIndicators; lib/actions/authorization/scopes.js" },
+      "moonoidc": { "source": ["flow.mbt", "config.mbt"], "entry": "resource parameter, audience handling" },
+      "status": "implemented-unverified",
+      "evidence": ["s15_wbtest.mbt"],
+      "remaining": ["resource server registry parity", "aud array/string rules"]
+    },
+    {
+      "id": "feature.richAuthorizationRequests",
+      "dimension": "feature",
+      "classification": "stable",
+      "upstream": { "ref": "lib/helpers/features.js#richAuthorizationRequests" },
+      "moonoidc": { "source": ["authorization.mbt", "flow.mbt"], "entry": "authorization_details" },
+      "status": "partial",
+      "note": "Only the OID4VCI openid_credential type is accepted; upstream keeps the details opaque and echoes them.",
+      "remaining": ["opaque authorization_details support", "validity rules per type"]
+    },
+    {
+      "id": "feature.revocation",
+      "dimension": "feature",
+      "classification": "stable",
+      "upstream": { "ref": "lib/helpers/features.js#revocation; lib/actions/revocation.js" },
+      "moonoidc": { "source": ["flow.mbt"], "entry": "AuthorizationServer::revoke, POST /revoke" },
+      "status": "implemented-unverified",
+      "evidence": ["m4 tests: revocation removes access and refresh grants for the owning client only"],
+      "remaining": ["token_type_hint behaviour", "always-200 semantics for foreign tokens"]
+    },
+    {
+      "id": "feature.rpInitiatedLogout",
+      "dimension": "feature",
+      "classification": "stable",
+      "upstream": { "ref": "lib/helpers/features.js#rpInitiatedLogout; lib/actions/end_session.js" },
+      "moonoidc": { "source": ["flow.mbt", "cmd/server/main.mbt"], "entry": "GET /end_session" },
+      "status": "partial",
+      "note": "id_token_hint validation and post_logout_redirect_uri work, but there is no confirmation page, success route or POST variant.",
+      "remaining": ["end_session confirm/success routes", "POST end_session when enableHttpPostMethods", "external logout propagation"]
+    },
+    {
+      "id": "feature.rpMetadataChoices",
+      "dimension": "feature",
+      "classification": "stable",
+      "upstream": { "ref": "lib/helpers/features.js#rpMetadataChoices" },
+      "moonoidc": { "source": ["registration.mbt"], "entry": "subset of response-shape metadata" },
+      "status": "partial",
+      "note": "Registration accepts id_token_encrypted_response_*, introspection_signed_response_alg and sector_identifier_uri only.",
+      "remaining": ["userinfo_signed_response_alg / userinfo_encrypted_response_*", "authorization_signed_response_alg", "request_object_signing_alg choices"]
+    },
+    {
+      "id": "feature.userinfo",
+      "dimension": "feature",
+      "classification": "stable",
+      "upstream": { "ref": "lib/helpers/features.js#userinfo; lib/actions/userinfo.js" },
+      "moonoidc": { "source": ["flow.mbt", "claims.mbt"], "entry": "AuthorizationServer::userinfo, GET /userinfo" },
+      "status": "partial",
+      "note": "GET only; scope narrowing, claims and DPoP/mTLS binding exist, POST and signed responses do not.",
+      "remaining": ["POST /userinfo", "CORS behaviour", "signed/encrypted responses (feature.jwtUserinfo)"]
+    },
+    {
+      "id": "feature.openid4vci",
+      "dimension": "feature",
+      "classification": "experimental",
+      "upstream": { "ref": "lib/helpers/features.js#openid4vci (experimental-01); lib/actions/credential.js; lib/actions/openid_credential_issuer.js" },
+      "moonoidc": { "source": ["vci.mbt", "cmd/server/main.mbt"], "entry": "/.well-known/openid-credential-issuer, /credential, pre_authorized_code" },
+      "status": "partial",
+      "note": "Pre-authorized code, authorization_code variant, deferred issuance and offer URI exist; format is driven by our own credential configuration rather than the fixed upstream experiment surface.",
+      "remaining": ["per-feature flag and version validation", "upstream grant/offer/proof parameter names", "differential runs against the experimental-01 spec"]
+    },
+    {
+      "id": "feature.webMessageResponseMode",
+      "dimension": "feature",
+      "classification": "experimental",
+      "upstream": { "ref": "lib/helpers/features.js#webMessageResponseMode (individual-draft-01)" },
+      "moonoidc": { "source": [], "entry": null },
+      "status": "missing",
+      "remaining": ["web_message and web_message.jwt response modes"]
+    },
+    {
+      "id": "feature.externalSigningSupport",
+      "dimension": "feature",
+      "classification": "experimental",
+      "upstream": { "ref": "lib/helpers/features.js#externalSigningSupport (experimental-01)" },
+      "moonoidc": { "source": ["flow.mbt", "keystore.mbt"], "entry": "sign callback injected by the host" },
+      "status": "partial",
+      "note": "The signer is already a host callback, which is the same idea, but there is no external signer adapter contract (async signing, key metadata, error propagation) and no test with a real remote signer.",
+      "remaining": ["external signer adapter contract", "async/algorithms/error semantics", "integration test with a stub signer service"]
+    },
+    {
+      "id": "feature.attestClientAuth",
+      "dimension": "feature",
+      "classification": "experimental",
+      "upstream": { "ref": "lib/helpers/features.js#attestClientAuth (draft-12); lib/actions/challenge.js" },
+      "moonoidc": { "source": [], "entry": null },
+      "status": "missing",
+      "remaining": ["attestation JWT handling", "challenge endpoint", "OAuth-Client-Attestation headers"]
+    },
+    {
+      "id": "feature.clientIdMetadataDocument",
+      "dimension": "feature",
+      "classification": "experimental",
+      "upstream": { "ref": "lib/helpers/features.js#clientIdMetadataDocument (draft-03)" },
+      "moonoidc": { "source": [], "entry": null },
+      "status": "missing",
+      "remaining": ["client_id as an https URL", "document fetch/caching/validation"]
+    },
+    {
+      "id": "endpoint.authorization",
+      "dimension": "endpoint",
+      "classification": "stable",
+      "upstream": { "ref": "lib/actions/authorization/index.js; route defaults.authorization=/auth" },
+      "moonoidc": { "source": ["authorization.mbt", "flow.mbt", "cmd/server/main.mbt"], "entry": "GET /authorize" },
+      "status": "implemented-unverified",
+      "evidence": ["s8/s9/s11/s14/s39/s40 tests through the engine and host"],
+      "remaining": ["GET/POST mount path parity", "error page vs redirect text parity"]
+    },
+    {
+      "id": "endpoint.authorization_resume",
+      "dimension": "endpoint",
+      "classification": "stable",
+      "upstream": { "ref": "lib/actions/authorization/resume.js; route authorization/:uid" },
+      "moonoidc": { "source": ["cmd/server/main.mbt"], "entry": "POST /login continues the pending interaction" },
+      "status": "partial",
+      "note": "Resumption is a single POST route rather than upstream's /auth/:uid GET resume route.",
+      "remaining": ["resume route and interaction uid semantics"]
+    },
+    {
+      "id": "endpoint.token",
+      "dimension": "endpoint",
+      "classification": "stable",
+      "upstream": { "ref": "lib/actions/token.js" },
+      "moonoidc": { "source": ["flow.mbt", "cmd/server/main.mbt"], "entry": "POST /token" },
+      "status": "implemented-unverified",
+      "remaining": ["Content-Type handling", "WWW-Authenticate challenges", "per-grant error mapping"]
+    },
+    {
+      "id": "endpoint.userinfo",
+      "dimension": "endpoint",
+      "classification": "stable",
+      "upstream": { "ref": "lib/actions/userinfo.js" },
+      "moonoidc": { "source": ["flow.mbt", "cmd/server/main.mbt"], "entry": "GET /userinfo" },
+      "status": "partial",
+      "note": "GET only; CORS and POST are missing.",
+      "remaining": ["POST", "CORS preflight/headers"]
+    },
+    {
+      "id": "endpoint.jwks",
+      "dimension": "endpoint",
+      "classification": "stable",
+      "upstream": { "ref": "lib/actions/jwks.js" },
+      "moonoidc": { "source": ["keystore.mbt", "cmd/server/main.mbt"], "entry": "GET /jwks" },
+      "status": "implemented-unverified",
+      "remaining": ["Cache-Control parity", "key ordering/kid stability comparison"]
+    },
+    {
+      "id": "endpoint.discovery_openid",
+      "dimension": "endpoint",
+      "classification": "stable",
+      "upstream": { "ref": "lib/actions/discovery.js; /.well-known/openid-configuration" },
+      "moonoidc": { "source": ["config.mbt"], "entry": "GET /.well-known/openid-configuration" },
+      "status": "implemented-unverified",
+      "remaining": ["member-by-member metadata comparison against upstream for the same configuration"]
+    },
+    {
+      "id": "endpoint.discovery_oauth",
+      "dimension": "endpoint",
+      "classification": "stable",
+      "upstream": { "ref": "lib/actions/discovery.js; /.well-known/oauth-authorization-server" },
+      "moonoidc": { "source": [], "entry": null },
+      "status": "missing",
+      "remaining": ["RFC 8414 metadata route with the OAuth-only member set"]
+    },
+    {
+      "id": "endpoint.registration",
+      "dimension": "endpoint",
+      "classification": "stable",
+      "upstream": { "ref": "lib/actions/registration.js" },
+      "moonoidc": { "source": ["cmd/server/registration.mbt"], "entry": "POST /register, GET/PUT/DELETE /register/:id" },
+      "status": "implemented-unverified",
+      "remaining": ["route naming parity with /reg", "error document shapes"]
+    },
+    {
+      "id": "endpoint.revocation",
+      "dimension": "endpoint",
+      "classification": "stable",
+      "upstream": { "ref": "lib/actions/revocation.js" },
+      "moonoidc": { "source": ["flow.mbt", "cmd/server/main.mbt"], "entry": "POST /revoke" },
+      "status": "implemented-unverified",
+      "remaining": ["CORS behaviour", "error status parity"]
+    },
+    {
+      "id": "endpoint.introspection",
+      "dimension": "endpoint",
+      "classification": "stable",
+      "upstream": { "ref": "lib/actions/introspection.js" },
+      "moonoidc": { "source": ["flow.mbt", "introspection.mbt", "cmd/server/main.mbt"], "entry": "POST /introspect" },
+      "status": "implemented-unverified",
+      "remaining": ["JWT response profile", "CORS behaviour"]
+    },
+    {
+      "id": "endpoint.par",
+      "dimension": "endpoint",
+      "classification": "stable",
+      "upstream": { "ref": "lib/actions/authorization/pushed_authorization_requests.js" },
+      "moonoidc": { "source": ["par.mbt", "cmd/server/main.mbt"], "entry": "POST /par" },
+      "status": "implemented-unverified",
+      "remaining": ["request_uri TTL and error shapes"]
+    },
+    {
+      "id": "endpoint.device_authorization",
+      "dimension": "endpoint",
+      "classification": "stable",
+      "upstream": { "ref": "lib/actions/authorization/device.js" },
+      "moonoidc": { "source": ["device.mbt", "cmd/server/main.mbt"], "entry": "POST /device_authorization, GET/POST /device" },
+      "status": "implemented-unverified",
+      "remaining": ["HTML verification page parity", "user_code normalisation rules"]
+    },
+    {
+      "id": "endpoint.backchannel_authentication",
+      "dimension": "endpoint",
+      "classification": "stable",
+      "upstream": { "ref": "lib/actions/authorization/ciba.js" },
+      "moonoidc": { "source": ["ciba.mbt", "cmd/server/main.mbt"], "entry": "POST /bc-authorize" },
+      "status": "implemented-unverified",
+      "remaining": ["delivery mode negotiation parity"]
+    },
+    {
+      "id": "endpoint.end_session",
+      "dimension": "endpoint",
+      "classification": "stable",
+      "upstream": { "ref": "lib/actions/end_session.js" },
+      "moonoidc": { "source": ["flow.mbt", "cmd/server/main.mbt"], "entry": "GET /end_session" },
+      "status": "partial",
+      "note": "No confirm/success routes and no POST variant.",
+      "remaining": ["end_session/confirm", "end_session/success", "POST"]
+    },
+    {
+      "id": "endpoint.credential",
+      "dimension": "endpoint",
+      "classification": "experimental",
+      "upstream": { "ref": "lib/actions/credential.js; /.well-known/openid-credential-issuer" },
+      "moonoidc": { "source": ["vci.mbt", "cmd/server/main.mbt"], "entry": "POST /credential, /.well-known/openid-credential-issuer" },
+      "status": "implemented-unverified",
+      "remaining": ["metadata member parity with the fixed upstream experiment"]
+    },
+    {
+      "id": "endpoint.challenge",
+      "dimension": "endpoint",
+      "classification": "experimental",
+      "upstream": { "ref": "lib/actions/challenge.js (attestClientAuth or openid4vci)" },
+      "moonoidc": { "source": [], "entry": null },
+      "status": "missing"
+    },
+    {
+      "id": "endpoint.interaction_dev",
+      "dimension": "endpoint",
+      "classification": "stable",
+      "upstream": { "ref": "lib/actions/interaction.js (/interaction/:uid render/submit/abort)" },
+      "moonoidc": { "source": [], "entry": null },
+      "status": "missing",
+      "remaining": ["devInteractions route set and views"]
+    },
+    {
+      "id": "grant.authorization_code",
+      "dimension": "grant",
+      "classification": "stable",
+      "upstream": { "ref": "lib/actions/grants/authorization_code.js" },
+      "moonoidc": { "source": ["flow.mbt"], "entry": "AuthorizationServer::exchange" },
+      "status": "implemented-unverified",
+      "remaining": ["PKCE requirement policy parity (pkce.required callback)", "code reuse error mapping"]
+    },
+    {
+      "id": "grant.refresh_token",
+      "dimension": "grant",
+      "classification": "stable",
+      "upstream": { "ref": "lib/actions/grants/refresh_token.js" },
+      "moonoidc": { "source": ["flow.mbt"], "entry": "AuthorizationServer::refresh" },
+      "status": "implemented-unverified",
+      "remaining": ["rotation policy parity (rotateRefreshToken callback)", "family lifetime rules"]
+    },
+    {
+      "id": "grant.client_credentials",
+      "dimension": "grant",
+      "classification": "stable",
+      "upstream": { "ref": "lib/actions/grants/client_credentials.js" },
+      "moonoidc": { "source": ["flow.mbt"], "entry": "client_credentials" },
+      "status": "implemented-unverified"
+    },
+    {
+      "id": "grant.device_code",
+      "dimension": "grant",
+      "classification": "stable",
+      "upstream": { "ref": "lib/actions/grants/device_code.js" },
+      "moonoidc": { "source": ["device.mbt"], "entry": "device_code grant" },
+      "status": "implemented-unverified"
+    },
+    {
+      "id": "grant.ciba",
+      "dimension": "grant",
+      "classification": "stable",
+      "upstream": { "ref": "lib/actions/grants/ciba.js" },
+      "moonoidc": { "source": ["ciba.mbt"], "entry": "ciba grant" },
+      "status": "implemented-unverified"
+    },
+    {
+      "id": "grant.pre_authorized_code",
+      "dimension": "grant",
+      "classification": "experimental",
+      "upstream": { "ref": "lib/actions/grants/pre_authorized_code.js" },
+      "moonoidc": { "source": ["vci.mbt"], "entry": "pre_authorized_code grant" },
+      "status": "implemented-unverified"
+    },
+    {
+      "id": "response_mode.query",
+      "dimension": "response_mode",
+      "classification": "stable",
+      "upstream": { "ref": "lib/response_modes/index.js" },
+      "moonoidc": { "source": ["authorization.mbt"], "entry": "query" },
+      "status": "implemented-unverified"
+    },
+    {
+      "id": "response_mode.fragment",
+      "dimension": "response_mode",
+      "classification": "stable",
+      "upstream": { "ref": "lib/response_modes/index.js" },
+      "moonoidc": { "source": ["authorization.mbt"], "entry": "fragment" },
+      "status": "implemented-unverified"
+    },
+    {
+      "id": "response_mode.form_post",
+      "dimension": "response_mode",
+      "classification": "stable",
+      "upstream": { "ref": "lib/response_modes/index.js" },
+      "moonoidc": { "source": ["authorization.mbt"], "entry": "form_post" },
+      "status": "implemented-unverified",
+      "remaining": ["self-submitting form markup parity (semantics only)"]
+    },
+    {
+      "id": "response_mode.jwt",
+      "dimension": "response_mode",
+      "classification": "stable",
+      "upstream": { "ref": "lib/response_modes/jwt.js (jwt, query.jwt, fragment.jwt, form_post.jwt)" },
+      "moonoidc": { "source": ["authorization.mbt", "flow.mbt"], "entry": "query.jwt, fragment.jwt, form_post.jwt" },
+      "status": "partial",
+      "note": "The three qualified jwt modes exist; bare `jwt` does not, and client signing metadata is not enforced.",
+      "remaining": ["bare jwt mode", "authorization_signed_response_alg enforcement", "JARM error responses"]
+    },
+    {
+      "id": "response_mode.web_message",
+      "dimension": "response_mode",
+      "classification": "experimental",
+      "upstream": { "ref": "lib/response_modes/index.js#webMessage" },
+      "moonoidc": { "source": [], "entry": null },
+      "status": "missing"
+    },
+    {
+      "id": "response_type.code",
+      "dimension": "response_type",
+      "classification": "stable",
+      "upstream": { "ref": "lib/helpers/defaults.js#responseTypes" },
+      "moonoidc": { "source": ["authorization.mbt"], "entry": "code" },
+      "status": "implemented-unverified"
+    },
+    {
+      "id": "response_type.code_id_token",
+      "dimension": "response_type",
+      "classification": "stable",
+      "upstream": { "ref": "lib/helpers/defaults.js#responseTypes" },
+      "moonoidc": { "source": ["authorization.mbt", "flow.mbt"], "entry": "code id_token (+ token variants)" },
+      "status": "implemented-unverified"
+    },
+    {
+      "id": "response_type.id_token",
+      "dimension": "response_type",
+      "classification": "stable",
+      "upstream": { "ref": "lib/helpers/defaults.js#responseTypes includes 'id_token'" },
+      "moonoidc": { "source": [], "entry": null },
+      "status": "missing",
+      "remaining": ["implicit id_token response type"]
+    },
+    {
+      "id": "response_type.none",
+      "dimension": "response_type",
+      "classification": "stable",
+      "upstream": { "ref": "lib/helpers/defaults.js#responseTypes includes 'none'" },
+      "moonoidc": { "source": [], "entry": null },
+      "status": "missing",
+      "remaining": ["none response type"]
+    },
+    {
+      "id": "model.Client",
+      "dimension": "model",
+      "classification": "stable",
+      "upstream": { "ref": "lib/models/client.js" },
+      "moonoidc": { "source": ["config.mbt", "registration.mbt"], "entry": "Client struct + Provider registry" },
+      "status": "partial",
+      "note": "A typed Client covers the metadata this implementation uses; the full upstream metadata surface (subject_type, sector_identifier_uri, request_object_signing_alg, userinfo_*, tls_*, etc.) is not modelled.",
+      "remaining": ["complete client metadata model", "client static methods (find/validate)"]
+    },
+    {
+      "id": "model.Session",
+      "dimension": "model",
+      "classification": "stable",
+      "upstream": { "ref": "lib/models/session.js" },
+      "moonoidc": { "source": ["flow.mbt", "store.mbt"], "entry": "Session record + session store keys" },
+      "status": "implemented-unverified",
+      "remaining": ["session account switching and account list parity"]
+    },
+    {
+      "id": "model.Grant",
+      "dimension": "model",
+      "classification": "stable",
+      "upstream": { "ref": "lib/models/grant.js" },
+      "moonoidc": { "source": ["flow.mbt"], "entry": "CodeGrant/RefreshGrant records" },
+      "status": "partial",
+      "note": "Per-artefact records instead of a generic Grant model; no grant-level token inventory or revoke-by-grant API.",
+      "remaining": ["grant-level listing/revocation", "grant TTL semantics"]
+    },
+    {
+      "id": "model.Interaction",
+      "dimension": "model",
+      "classification": "stable",
+      "upstream": { "ref": "lib/models/interaction.js" },
+      "moonoidc": { "source": ["flow.mbt"], "entry": "pending interaction record" },
+      "status": "implemented-unverified",
+      "remaining": ["interaction details shape", "mergeWithLastSubmission semantics"]
+    },
+    {
+      "id": "model.AccessToken",
+      "dimension": "model",
+      "classification": "stable",
+      "upstream": { "ref": "lib/models/access_token.js" },
+      "moonoidc": { "source": ["flow.mbt"], "entry": "issued JWT + store record" },
+      "status": "implemented-unverified",
+      "remaining": ["opaque token format option", "token format registry"]
+    },
+    {
+      "id": "model.RefreshToken",
+      "dimension": "model",
+      "classification": "stable",
+      "upstream": { "ref": "lib/models/refresh_token.js" },
+      "moonoidc": { "source": ["flow.mbt"], "entry": "RefreshGrant + rotation family" },
+      "status": "implemented-unverified"
+    },
+    {
+      "id": "model.AuthorizationCode",
+      "dimension": "model",
+      "classification": "stable",
+      "upstream": { "ref": "lib/models/authorization_code.js" },
+      "moonoidc": { "source": ["flow.mbt"], "entry": "CodeTicket/CodeGrant" },
+      "status": "implemented-unverified"
+    },
+    {
+      "id": "model.DeviceCode",
+      "dimension": "model",
+      "classification": "stable",
+      "upstream": { "ref": "lib/models/device_code.js" },
+      "moonoidc": { "source": ["device.mbt"], "entry": "device record" },
+      "status": "implemented-unverified"
+    },
+    {
+      "id": "model.BackchannelAuthenticationRequest",
+      "dimension": "model",
+      "classification": "stable",
+      "upstream": { "ref": "lib/models/backchannel_authentication_request.js" },
+      "moonoidc": { "source": ["ciba.mbt"], "entry": "ciba request record" },
+      "status": "implemented-unverified"
+    },
+    {
+      "id": "model.PushedAuthorizationRequest",
+      "dimension": "model",
+      "classification": "stable",
+      "upstream": { "ref": "lib/models/pushed_authorization_request.js" },
+      "moonoidc": { "source": ["par.mbt"], "entry": "par request store record" },
+      "status": "implemented-unverified"
+    },
+    {
+      "id": "model.ReplayDetection",
+      "dimension": "model",
+      "classification": "stable",
+      "upstream": { "ref": "lib/models/replay_detection.js" },
+      "moonoidc": { "source": ["client_auth.mbt", "dpop.mbt"], "entry": "jti/dpop replay store keys" },
+      "status": "implemented-unverified"
+    },
+    {
+      "id": "model.RegistrationAccessToken",
+      "dimension": "model",
+      "classification": "stable",
+      "upstream": { "ref": "lib/models/registration_access_token.js" },
+      "moonoidc": { "source": ["registration.mbt"], "entry": "token_hash on the dynamic record" },
+      "status": "partial",
+      "note": "Hashed token stored with the client record; no separate model, no rotation semantics.",
+      "remaining": ["rotation", "expiry"]
+    },
+    {
+      "id": "model.InitialAccessToken",
+      "dimension": "model",
+      "classification": "stable",
+      "upstream": { "ref": "lib/models/initial_access_token.js" },
+      "moonoidc": { "source": ["cmd/server/registration.mbt"], "entry": "MOON_OIDC_INITIAL_ACCESS_TOKEN env check" },
+      "status": "partial",
+      "note": "A static bearer compared by the host; upstream stores initial access tokens as models with lifecycle."
+    },
+    {
+      "id": "model.IdToken",
+      "dimension": "model",
+      "classification": "stable",
+      "upstream": { "ref": "lib/models/id_token.js" },
+      "moonoidc": { "source": ["flow.mbt"], "entry": "claims map + seal_id_token" },
+      "status": "implemented-unverified",
+      "remaining": ["conformIdTokenClaims options", "acr/amr/auth_time sourcing parity"]
+    },
+    {
+      "id": "model.Claims",
+      "dimension": "model",
+      "classification": "stable",
+      "upstream": { "ref": "lib/models/claims.js" },
+      "moonoidc": { "source": ["account.mbt", "claims.mbt"], "entry": "AccountStore::claims + select_claims" },
+      "status": "partial",
+      "note": "Account claims come from the adapter; the scope->claims mapping table is ours, not upstream's claims configuration.",
+      "remaining": ["claims config mapping", "value/values", "acr/amr claims"]
+    },
+    {
+      "id": "model.ResourceServer",
+      "dimension": "model",
+      "classification": "stable",
+      "upstream": { "ref": "lib/models/resource_server.js" },
+      "moonoidc": { "source": ["config.mbt"], "entry": "resources string list" },
+      "status": "partial",
+      "note": "Resource identifiers are configured as strings without per-resource scope/ttl/format metadata.",
+      "remaining": ["per-resource audience/scope/ttl/format configuration"]
+    },
+    {
+      "id": "model.PreAuthorizedCode",
+      "dimension": "model",
+      "classification": "experimental",
+      "upstream": { "ref": "lib/models/pre_authorized_code.js" },
+      "moonoidc": { "source": ["vci.mbt"], "entry": "pre-authorized code record" },
+      "status": "implemented-unverified"
+    },
+    {
+      "id": "adapter.contract",
+      "dimension": "adapter",
+      "classification": "stable",
+      "upstream": { "ref": "lib/adapters/memory_adapter.js; docs/README adapter contract" },
+      "moonoidc": { "source": ["store.mbt"], "entry": "Store port: get/put/delete/take/list + memory/journal/cached adapters" },
+      "status": "partial",
+      "note": "The port is synchronous and key-based; upstream adapters also expose model-level upsert/consume/find with per-model keys and TTL.",
+      "remaining": ["atomic consume", "per-model find/upsert", "TTL-driven expiry", "error propagation contract"]
+    },
+    {
+      "id": "adapter.grant_revocation",
+      "dimension": "adapter",
+      "classification": "stable",
+      "upstream": { "ref": "lib/models/grant.js#revoke; grant.revoked event" },
+      "moonoidc": { "source": ["flow.mbt"], "entry": "revoke_family + revoke family keys" },
+      "status": "partial",
+      "note": "Family revocation exists; there is no adapter-level grantId revocation cascade hook.",
+      "remaining": ["grantId-based revocation", "grant.revoked event"]
+    },
+    {
+      "id": "config.clients",
+      "dimension": "config",
+      "classification": "stable",
+      "upstream": { "ref": "defaults.js#clients" },
+      "moonoidc": { "source": ["config.mbt", "config_file.mbt"], "entry": "clients[] with client_id/redirect_uris/scopes/auth" },
+      "status": "partial",
+      "note": "Static clients are supported with a smaller metadata surface than upstream's ClientMetadata.",
+      "remaining": ["full metadata keys", "clientDefaults merge semantics"]
+    },
+    {
+      "id": "config.clientDefaults",
+      "dimension": "config",
+      "classification": "stable",
+      "upstream": { "ref": "defaults.js#clientDefaults" },
+      "moonoidc": { "source": ["config.mbt"], "entry": "implicit per-client defaults" },
+      "status": "partial",
+      "note": "Defaults are hardcoded (auth method, response type, alg) rather than configured globally."
+    },
+    {
+      "id": "config.ttl",
+      "dimension": "config",
+      "classification": "stable",
+      "upstream": { "ref": "defaults.js#ttl (11 artifact TTLs, functions allowed)" },
+      "moonoidc": { "source": ["flow.mbt", "ciba.mbt", "vci.mbt"], "entry": "constants (access 600, code/device/par/ciba 600, refresh 30 days)" },
+      "status": "missing",
+      "note": "No configurable TTL table; every TTL is a code constant, and the defaults differ from upstream (e.g. access token 600 vs 3600).",
+      "remaining": ["ttl configuration object", "dynamic TTL callbacks", "align default values"]
+    },
+    {
+      "id": "config.routes",
+      "dimension": "config",
+      "classification": "stable",
+      "upstream": { "ref": "defaults.js#routes" },
+      "moonoidc": { "source": ["cmd/server/main.mbt"], "entry": "fixed paths (/authorize, /token, ...)" },
+      "status": "missing",
+      "note": "Route paths are fixed in the host and cannot be remapped (upstream uses /auth, /me, /reg, /session/end by default)."
+    },
+    {
+      "id": "config.pkce",
+      "dimension": "config",
+      "classification": "stable",
+      "upstream": { "ref": "defaults.js#pkce.required (boolean or callback)" },
+      "moonoidc": { "source": ["authorization.mbt", "flow.mbt", "config.mbt"], "entry": "Provider::new(pkce_required~); default = public clients or FAPI" },
+      "status": "implemented-unverified",
+      "note": "The default policy now matches upstream (public clients and FAPI must use PKCE, confidential clients may omit it) and a deployment can replace it with a `(Client) -> Bool` callback. Codes issued without a challenge are exchanged without a verifier.",
+      "remaining": ["expose the policy in the configuration file", "differential run against the reference server"]
+    },
+    {
+      "id": "config.acrValues",
+      "dimension": "config",
+      "classification": "stable",
+      "upstream": { "ref": "defaults.js#acrValues" },
+      "moonoidc": { "source": [], "entry": null },
+      "status": "missing"
+    },
+    {
+      "id": "config.claims",
+      "dimension": "config",
+      "classification": "stable",
+      "upstream": { "ref": "defaults.js#claims (per-scope claim mapping)" },
+      "moonoidc": { "source": ["account.mbt"], "entry": "adapter-defined claims per scope" },
+      "status": "partial",
+      "note": "The scope->claims mapping lives in the account adapter, not in configuration."
+    },
+    {
+      "id": "config.adapter",
+      "dimension": "config",
+      "classification": "stable",
+      "upstream": { "ref": "defaults.js#adapter" },
+      "moonoidc": { "source": ["store.mbt"], "entry": "store~ argument on AuthorizationServer::new" },
+      "status": "implemented-unverified",
+      "note": "Injected programmatically rather than through a configuration file."
+    },
+    {
+      "id": "config.cookies",
+      "dimension": "config",
+      "classification": "stable",
+      "upstream": { "ref": "defaults.js#cookies (names, long/short secrets, domain, sameSite)" },
+      "moonoidc": { "source": ["cmd/server/main.mbt"], "entry": "fixed cookie names and attributes" },
+      "status": "partial",
+      "note": "Cookie names/attributes are hardcoded in the host; no short/long cookie split and no rotation keys."
+    },
+    {
+      "id": "config.discovery",
+      "dimension": "config",
+      "classification": "stable",
+      "upstream": { "ref": "defaults.js#discovery (custom metadata merging)" },
+      "moonoidc": { "source": ["config.mbt"], "entry": "metadata() built from provider state" },
+      "status": "missing",
+      "note": "No way to add or override discovery members."
+    },
+    {
+      "id": "config.extraParams",
+      "dimension": "config",
+      "classification": "stable",
+      "upstream": { "ref": "defaults.js#extraParams" },
+      "moonoidc": { "source": [], "entry": null },
+      "status": "missing"
+    },
+    {
+      "id": "config.features",
+      "dimension": "config",
+      "classification": "stable",
+      "upstream": { "ref": "defaults.js#features (per-feature enable/disable)" },
+      "moonoidc": { "source": ["config.mbt"], "entry": "individual booleans (fapi, request_object_encryption, ciba_delivery_modes, ...)" },
+      "status": "missing",
+      "note": "There is no feature map; capability is implied by the implementation and a few booleans. Features cannot be switched off per deployment."
+    },
+    {
+      "id": "config.formats",
+      "dimension": "config",
+      "classification": "stable",
+      "upstream": { "ref": "defaults.js#formats (jwt/opaque per token type)" },
+      "moonoidc": { "source": ["flow.mbt"], "entry": "JWT access tokens only" },
+      "status": "missing"
+    },
+    {
+      "id": "config.jwks",
+      "dimension": "config",
+      "classification": "stable",
+      "upstream": { "ref": "defaults.js#jwks (inline keys or {keys:...} path)" },
+      "moonoidc": { "source": ["keystore.mbt", "cmd/server/main.mbt"], "entry": "data/keys.json, data/enc.json, data/enc-ec.json" },
+      "status": "partial",
+      "note": "Keys are loaded from host-managed files with rotation; upstream takes jwks in configuration."
+    },
+    {
+      "id": "config.scopes",
+      "dimension": "config",
+      "classification": "stable",
+      "upstream": { "ref": "defaults.js#scopes (global scope registry)" },
+      "moonoidc": { "source": ["config.mbt"], "entry": "union of client scopes" },
+      "status": "partial",
+      "note": "Scopes are derived from clients; there is no global registry or per-scope claim mapping in configuration."
+    },
+    {
+      "id": "config.subjectTypes",
+      "dimension": "config",
+      "classification": "stable",
+      "upstream": { "ref": "defaults.js#subjectTypes (public, pairwise)" },
+      "moonoidc": { "source": ["config.mbt"], "entry": "subject_types_supported: [public]" },
+      "status": "missing",
+      "note": "Only public subjects are supported; pairwise identifiers and sector_identifier_uri derivation are absent."
+    },
+    {
+      "id": "config.responseTypes",
+      "dimension": "config",
+      "classification": "stable",
+      "upstream": { "ref": "defaults.js#responseTypes" },
+      "moonoidc": { "source": ["authorization.mbt"], "entry": "code + hybrid variants only" },
+      "status": "partial",
+      "note": "The supported set is fixed in code and excludes id_token/none."
+    },
+    {
+      "id": "config.clientAuthMethods",
+      "dimension": "config",
+      "classification": "stable",
+      "upstream": { "ref": "defaults.js#clientAuthMethods" },
+      "moonoidc": { "source": ["client_auth.mbt"], "entry": "6 methods incl. tls_client_auth" },
+      "status": "partial",
+      "note": "tls_client_auth is proxy-header only; the set is not configurable."
+    },
+    {
+      "id": "config.extraClientMetadata",
+      "dimension": "config",
+      "classification": "stable",
+      "upstream": { "ref": "defaults.js#extraClientMetadata (properties + validator)" },
+      "moonoidc": { "source": [], "entry": null },
+      "status": "missing"
+    },
+    {
+      "id": "config.interactions",
+      "dimension": "config",
+      "classification": "stable",
+      "upstream": { "ref": "defaults.js#interactions (policy, url, cookies)" },
+      "moonoidc": { "source": ["interaction.mbt"], "entry": "interaction_checks~ array" },
+      "status": "partial",
+      "note": "Checks are injectable programmatically, but there is no per-prompt policy object, no interaction URL and no cookie policy."
+    },
+    {
+      "id": "config.enabledJWA",
+      "dimension": "config",
+      "classification": "stable",
+      "upstream": { "ref": "defaults.js#enabledJWA (per-purpose algorithm allow-lists)" },
+      "moonoidc": { "source": ["config.mbt"], "entry": "fixed algorithm sets" },
+      "status": "missing",
+      "note": "Algorithms are hardcoded (RS256 ID/access tokens, ES256/RS256/PS256 DPoP, RSA-OAEP/A256GCM JWE)."
+    },
+    {
+      "id": "config.clockTolerance",
+      "dimension": "config",
+      "classification": "stable",
+      "upstream": { "ref": "defaults.js#clockTolerance (15s)" },
+      "moonoidc": { "source": ["client_auth.mbt", "request_object.mbt"], "entry": "fixed skew windows" },
+      "status": "partial",
+      "note": "Skew is hardcoded per check rather than configured once."
+    },
+    {
+      "id": "config.conformIdTokenClaims",
+      "dimension": "config",
+      "classification": "stable",
+      "upstream": { "ref": "defaults.js#conformIdTokenClaims (true)" },
+      "moonoidc": { "source": ["flow.mbt"], "entry": "ID Token always carries the scope claims" },
+      "status": "missing",
+      "note": "No option and no userinfo-only claim mode."
+    },
+    {
+      "id": "config.allowOmittingSingleRegisteredRedirectUri",
+      "dimension": "config",
+      "classification": "stable",
+      "upstream": { "ref": "defaults.js#allowOmittingSingleRegisteredRedirectUri (true)" },
+      "moonoidc": { "source": ["authorization.mbt"], "entry": "redirect_uri is always required" },
+      "status": "missing"
+    },
+    {
+      "id": "config.acceptQueryParamAccessTokens",
+      "dimension": "config",
+      "classification": "stable",
+      "upstream": { "ref": "defaults.js#acceptQueryParamAccessTokens (false)" },
+      "moonoidc": { "source": ["flow.mbt"], "entry": "bearer only from Authorization header" },
+      "status": "missing",
+      "note": "The upstream option to accept access_token in the query is absent."
+    },
+    {
+      "id": "config.enableHttpPostMethods",
+      "dimension": "config",
+      "classification": "stable",
+      "upstream": { "ref": "defaults.js#enableHttpPostMethods (false)" },
+      "moonoidc": { "source": [], "entry": null },
+      "status": "missing"
+    },
+    {
+      "id": "config.fetch",
+      "dimension": "config",
+      "classification": "stable",
+      "upstream": { "ref": "defaults.js#fetch, fetchResponseBodyLimits" },
+      "moonoidc": { "source": ["registration.mbt"], "entry": "host-side jwks_uri/sector fetch with size limit" },
+      "status": "partial",
+      "note": "Fetching exists only for registration documents and is host-injected; there is no configurable fetch or generic limits."
+    },
+    {
+      "id": "api.registerGrantType",
+      "dimension": "api",
+      "classification": "stable",
+      "upstream": { "ref": "types/provider.d.ts#registerGrantType" },
+      "moonoidc": { "source": [], "entry": null },
+      "status": "missing",
+      "note": "Grant types are a closed enum in the engine; there is no extension point."
+    },
+    {
+      "id": "api.registerResponseMode",
+      "dimension": "api",
+      "classification": "stable",
+      "upstream": { "ref": "types/provider.d.ts#registerResponseMode" },
+      "moonoidc": { "source": [], "entry": null },
+      "status": "missing"
+    },
+    {
+      "id": "api.interactionDetails_result_finished",
+      "dimension": "api",
+      "classification": "stable",
+      "upstream": { "ref": "types/provider.d.ts#interactionDetails / interactionResult / interactionFinished" },
+      "moonoidc": { "source": ["flow.mbt"], "entry": "begin/login/approve/deny primitives" },
+      "status": "partial",
+      "note": "Equivalent engine primitives exist, but no interaction details object, no mergeWithLastSubmission and no 'finished' continuation."
+    },
+    {
+      "id": "api.backchannelResult",
+      "dimension": "api",
+      "classification": "stable",
+      "upstream": { "ref": "types/provider.d.ts#backchannelResult" },
+      "moonoidc": { "source": ["ciba.mbt"], "entry": "ciba_approve" },
+      "status": "partial",
+      "note": "Approving/denying exists; acr/amr/authTime/sessionUid/rar options are not modelled."
+    },
+    {
+      "id": "api.urlFor_routeNames",
+      "dimension": "api",
+      "classification": "stable",
+      "upstream": { "ref": "types/provider.d.ts#urlFor / pathFor / cookieName" },
+      "moonoidc": { "source": ["config.mbt"], "entry": "issuer() + fixed paths in the host" },
+      "status": "missing"
+    },
+    {
+      "id": "api.entities",
+      "dimension": "api",
+      "classification": "stable",
+      "upstream": { "ref": "types/index.d.ts entity classes + Provider entity getters" },
+      "moonoidc": { "source": [], "entry": null },
+      "status": "missing",
+      "note": "No model classes are exposed; states are records inside the engine."
+    },
+    {
+      "id": "api.events",
+      "dimension": "api",
+      "classification": "stable",
+      "upstream": { "ref": "types/events.js (model lifecycle, endpoint errors, interaction/session)" },
+      "moonoidc": { "source": ["events.mbt", "flow.mbt"], "entry": "observe~ callback with string event names" },
+      "status": "partial",
+      "note": "A single observe callback receives unprefixed decision names (token.issued, refresh.issued, credential.*); upstream emits ~50 typed events including error events, model lifecycle and grant.revoked.",
+      "remaining": ["event name and payload parity", "error events", "listener registration API"]
+    },
+    {
+      "id": "event.model_lifecycle",
+      "dimension": "event",
+      "classification": "stable",
+      "upstream": { "ref": "types/events.js: access_token.*, authorization_code.*, refresh_token.*, grant.*, device_code.*, interaction.*, session.*, replay_detection.*" },
+      "moonoidc": { "source": ["events.mbt", "flow.mbt"], "entry": null },
+      "status": "missing",
+      "note": "The engine emits decision events only; no artifact save/destroy/consume events are exposed.",
+      "remaining": ["emit per-artifact lifecycle events with typed payloads"]
+    },
+    {
+      "id": "event.endpoint_errors",
+      "dimension": "event",
+      "classification": "stable",
+      "upstream": { "ref": "types/events.js: authorization.error, grant.error, introspection.error, registration_*.error, end_session*.error, jwks.error, discovery.error, device_authorization.error" },
+      "moonoidc": { "source": ["cmd/server/main.mbt"], "entry": "host metric oauth.error.<code>" },
+      "status": "partial",
+      "note": "The reference host counts errors for metrics, but the library emits no per-endpoint error events and exposes no listener API.",
+      "remaining": ["endpoint error events with error/client context"]
+    },
+    {
+      "id": "event.interaction_session",
+      "dimension": "event",
+      "classification": "stable",
+      "upstream": { "ref": "types/events.js: interaction.started/ended, backchannel.success/error, end_session.success" },
+      "moonoidc": { "source": ["flow.mbt"], "entry": null },
+      "status": "missing",
+      "remaining": ["interaction and backchannel outcome events"]
+    },
+    {
+      "id": "api.store_port",
+      "dimension": "api",
+      "classification": "custom",
+      "upstream": { "ref": "lib/adapters/memory_adapter.js" },
+      "moonoidc": { "source": ["store.mbt"], "entry": "Store with memory/journal/cached adapters + Journal replay" },
+      "status": "partial",
+      "note": "A MoonBit-native port equal in spirit to an Adapter, with a documented gap list in adapter.contract."
+    },
+    {
+      "id": "api.sign_callback",
+      "dimension": "api",
+      "classification": "custom",
+      "upstream": { "ref": "externalSigningSupport experiment (upstream can also sign internally via jose)" },
+      "moonoidc": { "source": ["flow.mbt"], "entry": "sign~ injected by the host" },
+      "status": "implemented-unverified",
+      "note": "The engine never holds signing keys; the host supplies the signer. This is a custom equivalent of external signing."
+    },
+    {
+      "id": "api.accounts_adapter",
+      "dimension": "api",
+      "classification": "stable",
+      "upstream": { "ref": "Account adapter (findAccount), claims callback" },
+      "moonoidc": { "source": ["account.mbt"], "entry": "AccountStore with claims(subject, scopes)" },
+      "status": "implemented-unverified"
+    }
+  ]
+}

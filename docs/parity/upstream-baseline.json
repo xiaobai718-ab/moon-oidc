@@ -1,0 +1,359 @@
+{
+  "schema": "moonoidc.parity-baseline/1",
+  "generated_at": "2026-12-14",
+  "purpose": "The single frozen comparison baseline: which upstream commit MoonOIDC is compared against, which upstream facts were read from source, and which MoonOIDC commit the registry describes. Every capability entry in capabilities.json cites this file.",
+  "moonoidc": {
+    "repository": "https://github.com/xiaobai718-ab/moon-oidc",
+    "commit": "02aec7372a2a11c5d69a86d0a2f5546ef25ed73a",
+    "reviewed_baseline": {
+      "commit": "29f58a1b0bbf777e0ea51701ea34c5df652a28b2",
+      "test_count": 253,
+      "note": "The guide was written against 29f58a1; HEAD 02aec73 adds the refresh ID Token round (S48) and 257 tests."
+    },
+    "module_version": "0.3.0",
+    "language": "MoonBit",
+    "preferred_target": "native",
+    "test_command": "moon test --target native --deny-warn",
+    "test_count": 264,
+    "test_breakdown": "257 package tests + 7 differential scenarios (tests/differential)",
+    "reproduced_at": "2026-12-14: moon fmt --check, moon check --target native --deny-warn, moon test --target native --deny-warn (264 passed), moon build --target native --deny-warn all exit 0",
+    "last_green_ci": {
+      "run": 49224385064,
+      "url": "https://github.com/xiaobai718-ab/moon-oidc/actions/runs/49224385064",
+      "platforms": ["ubuntu-latest", "windows-latest"],
+      "status": "success"
+    },
+    "dependencies": [
+      "moonbitstack/mooncrypt@0.5.2",
+      "moonbitstack/moonseed@0.2.1",
+      "moonbitstack/mooncred@0.9.0"
+    ]
+  },
+  "upstream": {
+    "package": "oidc-provider",
+    "version": "9.16.1",
+    "commit": "6b5d64a4028a641e0f372bea4338394dc506cddc",
+    "repository": "https://github.com/panva/node-oidc-provider",
+    "license": "MIT",
+    "runtime": "Node.js (reference and tests only; never part of the MoonOIDC runtime)",
+    "dependencies": {
+      "debug": "^4.4.3",
+      "jose": "^6.2.17",
+      "koa": "^3.3.0"
+    },
+    "test_dev_dependencies": {
+      "openid-client": "^6.8.9",
+      "sinon": "^22.1.0",
+      "supertest": "^7.3.2",
+      "timekeeper": "^2.3.1",
+      "undici": "^8.12.4",
+      "fast-check": "^4.10.2",
+      "lodash": "^4.18.1",
+      "selfsigned": "^5.5.0"
+    },
+    "authority_files": {
+      "features": "lib/helpers/features.js",
+      "defaults": "lib/helpers/defaults.js",
+      "routes": "lib/helpers/initialize_app.js (route table), lib/helpers/defaults.js (routes defaults)",
+      "public_api": "types/index.d.ts, types/provider.d.ts, types/configuration.d.ts",
+      "events": "types/events.js",
+      "models": "lib/models/*.js",
+      "actions": "lib/actions/**/*.js",
+      "tests": "test/, certification/"
+    }
+  },
+  "stable_features": {
+    "source": "lib/helpers/features.js#STABLE",
+    "count": 24,
+    "names": [
+      "backchannelLogout",
+      "ciba",
+      "claimsParameter",
+      "clientCredentials",
+      "deviceFlow",
+      "devInteractions",
+      "dPoP",
+      "encryption",
+      "fapi",
+      "introspection",
+      "jwtResponseModes",
+      "jwtIntrospection",
+      "jwtUserinfo",
+      "mTLS",
+      "pushedAuthorizationRequests",
+      "registration",
+      "registrationManagement",
+      "requestObjects",
+      "resourceIndicators",
+      "richAuthorizationRequests",
+      "revocation",
+      "rpInitiatedLogout",
+      "rpMetadataChoices",
+      "userinfo"
+    ]
+  },
+  "experimental_features": {
+    "source": "lib/helpers/features.js#EXPERIMENTS",
+    "count": 5,
+    "entries": [
+      {
+        "name": "openid4vci",
+        "title": "OpenID for Verifiable Credential Issuance 1.0",
+        "version": "experimental-01"
+      },
+      {
+        "name": "webMessageResponseMode",
+        "title": "OAuth 2.0 Web Message Response Mode",
+        "version": "individual-draft-01"
+      },
+      {
+        "name": "externalSigningSupport",
+        "title": "External Signing Key Support",
+        "version": "experimental-01"
+      },
+      {
+        "name": "attestClientAuth",
+        "title": "OAuth 2.0 Attestation-Based Client Authentication",
+        "version": "draft-12"
+      },
+      {
+        "name": "clientIdMetadataDocument",
+        "title": "OAuth Client ID Metadata Document",
+        "version": "draft-03"
+      }
+    ]
+  },
+  "default_routes": {
+    "source": "lib/helpers/defaults.js#routes",
+    "entries": {
+      "authorization": "/auth",
+      "backchannel_authentication": "/backchannel",
+      "code_verification": "/device",
+      "challenge": "/challenge",
+      "device_authorization": "/device/auth",
+      "end_session": "/session/end",
+      "introspection": "/token/introspection",
+      "jwks": "/jwks",
+      "pushed_authorization_request": "/request",
+      "registration": "/reg",
+      "revocation": "/token/revocation",
+      "token": "/token",
+      "userinfo": "/me",
+      "credential": "/credential"
+    }
+  },
+  "default_ttl": {
+    "source": "lib/helpers/defaults.js#ttl (functions at lines 354-423)",
+    "seconds": {
+      "AccessToken": 3600,
+      "AuthorizationCode": 60,
+      "BackchannelAuthenticationRequest": 600,
+      "ClientCredentials": 600,
+      "DeviceCode": 600,
+      "Grant": 1209600,
+      "IdToken": 3600,
+      "Interaction": 3600,
+      "PreAuthorizedCode": 600,
+      "RefreshToken": 1209600,
+      "Session": 1209600
+    },
+    "notes": [
+      "RefreshToken TTL stops extending chains at one year and preserves browser-token expiry for public web clients.",
+      "BackchannelAuthenticationRequest TTL is min(600, requested_expiry).",
+      "Several TTLs call shouldChange(): upstream logs a warning when they are left at defaults."
+    ]
+  },
+  "defaults": {
+    "source": "lib/helpers/defaults.js top-level keys",
+    "top_level_keys": [
+      "acrValues",
+      "adapter",
+      "claims",
+      "clients",
+      "clientDefaults",
+      "clockTolerance",
+      "conformIdTokenClaims",
+      "allowOmittingSingleRegisteredRedirectUri",
+      "acceptQueryParamAccessTokens",
+      "cookies",
+      "discovery",
+      "extraParams",
+      "features",
+      "formats",
+      "jwks",
+      "responseTypes",
+      "pkce",
+      "routes",
+      "scopes",
+      "subjectTypes",
+      "clientAuthMethods",
+      "ttl",
+      "extraClientMetadata",
+      "interactions",
+      "enabledJWA",
+      "fetch",
+      "fetchResponseBodyLimits",
+      "enableHttpPostMethods"
+    ],
+    "values": {
+      "clientDefaults": {
+        "grant_types": ["authorization_code"],
+        "id_token_signed_response_alg": "RS256",
+        "response_types": ["code"],
+        "token_endpoint_auth_method": "client_secret_basic"
+      },
+      "clockTolerance": 15,
+      "conformIdTokenClaims": true,
+      "allowOmittingSingleRegisteredRedirectUri": true,
+      "acceptQueryParamAccessTokens": false,
+      "enableHttpPostMethods": false,
+      "responseTypes": ["code id_token", "code", "id_token", "none"],
+      "scopes": ["openid", "offline_access"],
+      "subjectTypes": ["public"],
+      "clientAuthMethods": [
+        "client_secret_basic",
+        "client_secret_jwt",
+        "client_secret_post",
+        "private_key_jwt",
+        "none"
+      ]
+    }
+  },
+  "grants": {
+    "source": "lib/actions/grants/*.js",
+    "names": [
+      "authorization_code",
+      "refresh_token",
+      "client_credentials",
+      "device_code",
+      "ciba",
+      "pre_authorized_code"
+    ]
+  },
+  "response_modes": {
+    "source": "lib/helpers/initialize_app.js lines 139-157",
+    "always": ["query", "fragment", "form_post"],
+    "with_jwtResponseModes": [
+      "jwt",
+      "query.jwt",
+      "fragment.jwt",
+      "form_post.jwt"
+    ],
+    "with_webMessageResponseMode": ["web_message"],
+    "with_both": ["web_message.jwt"]
+  },
+  "models": {
+    "source": "lib/models/*.js",
+    "names": [
+      "AccessToken",
+      "AuthorizationCode",
+      "BackchannelAuthenticationRequest",
+      "BaseModel",
+      "BaseToken",
+      "Claims",
+      "Client",
+      "ClientCredentials",
+      "DeviceCode",
+      "Grant",
+      "IdToken",
+      "InitialAccessToken",
+      "Interaction",
+      "PreAuthorizedCode",
+      "PushedAuthorizationRequest",
+      "RefreshToken",
+      "RegistrationAccessToken",
+      "ReplayDetection",
+      "Session"
+    ]
+  },
+  "public_api": {
+    "source": "types/provider.d.ts, types/index.d.ts",
+    "provider_members": [
+      "urlFor",
+      "pathFor",
+      "cookieName",
+      "registerResponseMode",
+      "backchannelResult",
+      "interactionResult",
+      "interactionFinished",
+      "interactionDetails",
+      "registerGrantType",
+      "on/once/addListener (events)"
+    ],
+    "provider_entity_classes": [
+      "Grant",
+      "Client",
+      "AccessToken",
+      "InitialAccessToken",
+      "RefreshToken",
+      "AuthorizationCode",
+      "RegistrationAccessToken",
+      "PushedAuthorizationRequest",
+      "ClientCredentials",
+      "DeviceCode",
+      "BackchannelAuthenticationRequest",
+      "PreAuthorizedCode",
+      "BaseToken",
+      "IdToken",
+      "Claims",
+      "ReplayDetection",
+      "ResourceServer",
+      "OIDCContext",
+      "Session",
+      "Interaction"
+    ],
+    "exported_types": [
+      "AccessToken",
+      "AuthorizationCode",
+      "BackchannelAuthenticationRequest",
+      "Claims",
+      "Client",
+      "ClientCredentials",
+      "DeviceCode",
+      "Grant",
+      "IdToken",
+      "InitialAccessToken",
+      "Interaction",
+      "OIDCContext",
+      "PreAuthorizedCode",
+      "PushedAuthorizationRequest",
+      "RefreshToken",
+      "RegistrationAccessToken",
+      "ReplayDetection",
+      "Session"
+    ]
+  },
+  "events": {
+    "source": "types/events.js",
+    "note": "The full list is extracted mechanically by docs/parity/capabilities.json generation; the file groups model lifecycle events (saved/destroyed/consumed/issued), endpoint .error events and interaction/session/backchannel events."
+  },
+  "comparison_rules": {
+    "compared": [
+      "HTTP status code",
+      "OAuth error code and error_description presence",
+      "Location/redirect parameters (names and presence)",
+      "Content-Type",
+      "WWW-Authenticate challenge presence",
+      "response member names",
+      "token/claims semantics: iss/aud/sub/scope/exp windows/typ/alg/kid relations",
+      "state transitions: code consumed once, family revocation, session ending"
+    ],
+    "not_compared": [
+      "random bytes (code, state, jti, nonce, salt)",
+      "signature bytes",
+      "HTML body markup and styling",
+      "JS internal structure",
+      "field order"
+    ],
+    "normalization": [
+      "replace random-looking values by their kind (code/token/jti) while keeping length class and relationships",
+      "compare exp/iat against a test clock with an explicit tolerance rather than ignoring time",
+      "sort object keys before comparison"
+    ]
+  },
+  "environment_constraints": {
+    "node_reference_server": "not runnable in this sandbox: node is not on the process allowlist and the clone has no node_modules (npm ci needs network). The differential harness therefore records the MoonOIDC side and compares against source-derived expectations; upstream recordings are added where a Node environment exists.",
+    "python_integration_scripts": "not runnable locally for the same reason; they remain CI gates.",
+    "ci": "moon fmt --check, moon check/build/test --deny-warn on ubuntu-latest and windows-latest."
+  }
+}

@@ -1,4 +1,6 @@
 /_build/
+/tools/_build/
+/tests/differential/_build/
 /.mooncakes/
 /.moon-lock
 /.DS_Store

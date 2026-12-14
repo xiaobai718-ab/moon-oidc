@@ -1,0 +1,210 @@
+# Parity registry (generated)
+
+> This file is rendered from `docs/parity/capabilities.json` by `moon run tools/parity_report.mbtx`.
+> Do not edit it by hand; edit the registry and re-run the generator. `--check` fails when the two disagree.
+
+Baseline: `docs/parity/upstream-baseline.json` (upstream oidc-provider v9.16.1, commit 6b5d64a4028a641e0f372bea4338394dc506cddc; MoonOIDC HEAD in that file).
+
+Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified` | `blocked`. `verified` requires a recorded comparison with upstream (differential run or migrated upstream test); file existence never counts.
+
+## Totals
+
+| status | count |
+| --- | --- |
+| verified | 0 |
+| implemented-unverified | 48 |
+| partial | 42 |
+| missing | 30 |
+| blocked | 0 |
+| **total** | **120** |
+
+## By dimension
+
+| dimension | total | verified | implemented-unverified | partial | missing | blocked |
+| --- | --- | --- | --- | --- | --- | --- |
+| feature | 29 | 0 | 11 | 14 | 4 | 0 |
+| endpoint | 17 | 0 | 11 | 3 | 3 | 0 |
+| grant | 6 | 0 | 6 | 0 | 0 | 0 |
+| response_mode | 5 | 0 | 3 | 1 | 1 | 0 |
+| response_type | 4 | 0 | 2 | 0 | 2 | 0 |
+| model | 17 | 0 | 11 | 6 | 0 | 0 |
+| adapter | 2 | 0 | 0 | 2 | 0 | 0 |
+| config | 27 | 0 | 2 | 11 | 14 | 0 |
+| api | 10 | 0 | 2 | 4 | 4 | 0 |
+| event | 3 | 0 | 0 | 1 | 2 | 0 |
+
+## feature
+
+| id | class | status | upstream | MoonOIDC | gap |
+| --- | --- | --- | --- | --- | --- |
+| `feature.backchannelLogout` | stable | **implemented-unverified** | lib/helpers/features.js#backchannelLogout; lib/actions/end_session.js | AuthorizationServer::logout_token, backchannel delivery (flow.mbt, cmd/server/main.mbt) | Signed logout token with iss/aud/sub/sid/events; delivery happens in the host. |
+| `feature.ciba` | stable | **partial** | lib/helpers/features.js#ciba; lib/actions/authorization/ciba.js; lib/actions/grants/ciba.js | /bc-authorize, ciba_approve (ciba.mbt, cmd/server/main.mbt) | poll/ping/push delivery objects exist, but there is no runnable approval channel or notification client in the host. |
+| `feature.claimsParameter` | stable | **partial** | lib/helpers/features.js#claimsParameter; lib/actions/authorization/claims.js; lib/models/claims.js | parse_claims_parameter, select_claims, merge_id_token_claims (claims.mbt, flow.mbt) | id_token/userinfo members, essential treated as hard requirement; value/values and acr/amr semantics are absent. |
+| `feature.clientCredentials` | stable | **implemented-unverified** | lib/helpers/features.js#clientCredentials; lib/actions/grants/client_credentials.js | AuthorizationServer::client_credentials (flow.mbt) |  |
+| `feature.deviceFlow` | stable | **implemented-unverified** | lib/helpers/features.js#deviceFlow; lib/actions/authorization/device.js; lib/actions/grants/device_code.js | /device_authorization, /device, device_code grant (device.mbt, cmd/server/main.mbt) |  |
+| `feature.devInteractions` | stable | **partial** | lib/helpers/features.js#devInteractions; lib/actions/interaction.js; lib/views/* | GET /authorize renders a form, POST /login resolves the interaction (cmd/server/main.mbt) | A working browser flow exists but not upstream's /interaction/:uid render/submit/abort routes, view templates or prompt-specific pages. |
+| `feature.dPoP` | stable | **implemented-unverified** | lib/helpers/features.js#dPoP; lib/actions/authorization/sender_constraints.js | DPoP proof validation, jkt binding, nonce (dpop.mbt) |  |
+| `feature.encryption` | stable | **partial** | lib/helpers/features.js#encryption | JWE ID Token, encrypted request object (jwe.mbt, flow.mbt, request_encryption.mbt) | ID Token encryption and request-object encryption exist; UserInfo encryption and the full alg/enc matrix do not. |
+| `feature.fapi` | stable | **partial** | lib/helpers/features.js#fapi; lib/helpers/features/fapi.js | Provider::fapi + a handful of guards (config.mbt) | Only asymmetric client auth, code-only response types and sender-constrained tokens are enforced; the rest of the profile is host policy today. |
+| `feature.introspection` | stable | **implemented-unverified** | lib/helpers/features.js#introspection; lib/actions/introspection.js | AuthorizationServer::introspect (flow.mbt) |  |
+| `feature.jwtResponseModes` | stable | **partial** | lib/helpers/features.js#jwtResponseModes; lib/response_modes/jwt.js | query.jwt/fragment.jwt/form_post.jwt (authorization.mbt, flow.mbt) | The jwt response mode family exists, but client pre-registration metadata (authorization_signed_response_alg and friends) is not enforced the way upstream does. |
+| `feature.jwtIntrospection` | stable | **partial** | lib/helpers/features.js#jwtIntrospection; lib/actions/introspection.js | introspect_for -> Plain\|Signed (introspection.mbt) | Signed answers exist for RS256 only; upstream's media type, outer claims and encryption are not matched. |
+| `feature.jwtUserinfo` | stable | **missing** | lib/helpers/features.js#jwtUserinfo; lib/actions/userinfo.js |  |  |
+| `feature.mTLS` | stable | **partial** | lib/helpers/features.js#mTLS; lib/helpers/client_auth.js | tls_client_auth via trusted proxy header, certificate-bound tokens (client_auth.mbt) | Only proxy-header tls_client_auth plus RFC 8705 cnf binding; no self_signed_tls_client_auth and no TLS stack certificate handling. |
+| `feature.pushedAuthorizationRequests` | stable | **implemented-unverified** | lib/helpers/features.js#pushedAuthorizationRequests; lib/actions/authorization/pushed_authorization_requests.js | POST /par, request_uri (par.mbt, cmd/server/main.mbt) |  |
+| `feature.registration` | stable | **implemented-unverified** | lib/helpers/features.js#registration; lib/actions/registration.js | POST /register (registration.mbt, cmd/server/registration.mbt) |  |
+| `feature.registrationManagement` | stable | **implemented-unverified** | lib/helpers/features.js#registrationManagement; lib/actions/registration.js | GET/PUT/DELETE /register/:id (registration.mbt, cmd/server/registration.mbt) |  |
+| `feature.requestObjects` | stable | **implemented-unverified** | lib/helpers/features.js#requestObjects; lib/actions/authorization/process_request_object.js | request= signed/encrypted JWT (request_object.mbt, request_encryption.mbt) |  |
+| `feature.resourceIndicators` | stable | **implemented-unverified** | lib/helpers/features.js#resourceIndicators; lib/actions/authorization/scopes.js | resource parameter, audience handling (flow.mbt, config.mbt) |  |
+| `feature.richAuthorizationRequests` | stable | **partial** | lib/helpers/features.js#richAuthorizationRequests | authorization_details (authorization.mbt, flow.mbt) | Only the OID4VCI openid_credential type is accepted; upstream keeps the details opaque and echoes them. |
+| `feature.revocation` | stable | **implemented-unverified** | lib/helpers/features.js#revocation; lib/actions/revocation.js | AuthorizationServer::revoke, POST /revoke (flow.mbt) |  |
+| `feature.rpInitiatedLogout` | stable | **partial** | lib/helpers/features.js#rpInitiatedLogout; lib/actions/end_session.js | GET /end_session (flow.mbt, cmd/server/main.mbt) | id_token_hint validation and post_logout_redirect_uri work, but there is no confirmation page, success route or POST variant. |
+| `feature.rpMetadataChoices` | stable | **partial** | lib/helpers/features.js#rpMetadataChoices | subset of response-shape metadata (registration.mbt) | Registration accepts id_token_encrypted_response_*, introspection_signed_response_alg and sector_identifier_uri only. |
+| `feature.userinfo` | stable | **partial** | lib/helpers/features.js#userinfo; lib/actions/userinfo.js | AuthorizationServer::userinfo, GET /userinfo (flow.mbt, claims.mbt) | GET only; scope narrowing, claims and DPoP/mTLS binding exist, POST and signed responses do not. |
+| `feature.openid4vci` | experimental | **partial** | lib/helpers/features.js#openid4vci (experimental-01); lib/actions/credential.js; lib/actions/openid_credential_issuer.js | /.well-known/openid-credential-issuer, /credential, pre_authorized_code (vci.mbt, cmd/server/main.mbt) | Pre-authorized code, authorization_code variant, deferred issuance and offer URI exist; format is driven by our own credential configuration rather than the fixed upstream experiment surface. |
+| `feature.webMessageResponseMode` | experimental | **missing** | lib/helpers/features.js#webMessageResponseMode (individual-draft-01) |  |  |
+| `feature.externalSigningSupport` | experimental | **partial** | lib/helpers/features.js#externalSigningSupport (experimental-01) | sign callback injected by the host (flow.mbt, keystore.mbt) | The signer is already a host callback, which is the same idea, but there is no external signer adapter contract (async signing, key metadata, error propagation) and no test with a real remote signer. |
+| `feature.attestClientAuth` | experimental | **missing** | lib/helpers/features.js#attestClientAuth (draft-12); lib/actions/challenge.js |  |  |
+| `feature.clientIdMetadataDocument` | experimental | **missing** | lib/helpers/features.js#clientIdMetadataDocument (draft-03) |  |  |
+
+## endpoint
+
+| id | class | status | upstream | MoonOIDC | gap |
+| --- | --- | --- | --- | --- | --- |
+| `endpoint.authorization` | stable | **implemented-unverified** | lib/actions/authorization/index.js; route defaults.authorization=/auth | GET /authorize (authorization.mbt, flow.mbt, cmd/server/main.mbt) |  |
+| `endpoint.authorization_resume` | stable | **partial** | lib/actions/authorization/resume.js; route authorization/:uid | POST /login continues the pending interaction (cmd/server/main.mbt) | Resumption is a single POST route rather than upstream's /auth/:uid GET resume route. |
+| `endpoint.token` | stable | **implemented-unverified** | lib/actions/token.js | POST /token (flow.mbt, cmd/server/main.mbt) |  |
+| `endpoint.userinfo` | stable | **partial** | lib/actions/userinfo.js | GET /userinfo (flow.mbt, cmd/server/main.mbt) | GET only; CORS and POST are missing. |
+| `endpoint.jwks` | stable | **implemented-unverified** | lib/actions/jwks.js | GET /jwks (keystore.mbt, cmd/server/main.mbt) |  |
+| `endpoint.discovery_openid` | stable | **implemented-unverified** | lib/actions/discovery.js; /.well-known/openid-configuration | GET /.well-known/openid-configuration (config.mbt) |  |
+| `endpoint.discovery_oauth` | stable | **missing** | lib/actions/discovery.js; /.well-known/oauth-authorization-server |  |  |
+| `endpoint.registration` | stable | **implemented-unverified** | lib/actions/registration.js | POST /register, GET/PUT/DELETE /register/:id (cmd/server/registration.mbt) |  |
+| `endpoint.revocation` | stable | **implemented-unverified** | lib/actions/revocation.js | POST /revoke (flow.mbt, cmd/server/main.mbt) |  |
+| `endpoint.introspection` | stable | **implemented-unverified** | lib/actions/introspection.js | POST /introspect (flow.mbt, introspection.mbt, cmd/server/main.mbt) |  |
+| `endpoint.par` | stable | **implemented-unverified** | lib/actions/authorization/pushed_authorization_requests.js | POST /par (par.mbt, cmd/server/main.mbt) |  |
+| `endpoint.device_authorization` | stable | **implemented-unverified** | lib/actions/authorization/device.js | POST /device_authorization, GET/POST /device (device.mbt, cmd/server/main.mbt) |  |
+| `endpoint.backchannel_authentication` | stable | **implemented-unverified** | lib/actions/authorization/ciba.js | POST /bc-authorize (ciba.mbt, cmd/server/main.mbt) |  |
+| `endpoint.end_session` | stable | **partial** | lib/actions/end_session.js | GET /end_session (flow.mbt, cmd/server/main.mbt) | No confirm/success routes and no POST variant. |
+| `endpoint.credential` | experimental | **implemented-unverified** | lib/actions/credential.js; /.well-known/openid-credential-issuer | POST /credential, /.well-known/openid-credential-issuer (vci.mbt, cmd/server/main.mbt) |  |
+| `endpoint.challenge` | experimental | **missing** | lib/actions/challenge.js (attestClientAuth or openid4vci) |  |  |
+| `endpoint.interaction_dev` | stable | **missing** | lib/actions/interaction.js (/interaction/:uid render/submit/abort) |  |  |
+
+## grant
+
+| id | class | status | upstream | MoonOIDC | gap |
+| --- | --- | --- | --- | --- | --- |
+| `grant.authorization_code` | stable | **implemented-unverified** | lib/actions/grants/authorization_code.js | AuthorizationServer::exchange (flow.mbt) |  |
+| `grant.refresh_token` | stable | **implemented-unverified** | lib/actions/grants/refresh_token.js | AuthorizationServer::refresh (flow.mbt) |  |
+| `grant.client_credentials` | stable | **implemented-unverified** | lib/actions/grants/client_credentials.js | client_credentials (flow.mbt) |  |
+| `grant.device_code` | stable | **implemented-unverified** | lib/actions/grants/device_code.js | device_code grant (device.mbt) |  |
+| `grant.ciba` | stable | **implemented-unverified** | lib/actions/grants/ciba.js | ciba grant (ciba.mbt) |  |
+| `grant.pre_authorized_code` | experimental | **implemented-unverified** | lib/actions/grants/pre_authorized_code.js | pre_authorized_code grant (vci.mbt) |  |
+
+## response_mode
+
+| id | class | status | upstream | MoonOIDC | gap |
+| --- | --- | --- | --- | --- | --- |
+| `response_mode.query` | stable | **implemented-unverified** | lib/response_modes/index.js | query (authorization.mbt) |  |
+| `response_mode.fragment` | stable | **implemented-unverified** | lib/response_modes/index.js | fragment (authorization.mbt) |  |
+| `response_mode.form_post` | stable | **implemented-unverified** | lib/response_modes/index.js | form_post (authorization.mbt) |  |
+| `response_mode.jwt` | stable | **partial** | lib/response_modes/jwt.js (jwt, query.jwt, fragment.jwt, form_post.jwt) | query.jwt, fragment.jwt, form_post.jwt (authorization.mbt, flow.mbt) | The three qualified jwt modes exist; bare `jwt` does not, and client signing metadata is not enforced. |
+| `response_mode.web_message` | experimental | **missing** | lib/response_modes/index.js#webMessage |  |  |
+
+## response_type
+
+| id | class | status | upstream | MoonOIDC | gap |
+| --- | --- | --- | --- | --- | --- |
+| `response_type.code` | stable | **implemented-unverified** | lib/helpers/defaults.js#responseTypes | code (authorization.mbt) |  |
+| `response_type.code_id_token` | stable | **implemented-unverified** | lib/helpers/defaults.js#responseTypes | code id_token (+ token variants) (authorization.mbt, flow.mbt) |  |
+| `response_type.id_token` | stable | **missing** | lib/helpers/defaults.js#responseTypes includes 'id_token' |  |  |
+| `response_type.none` | stable | **missing** | lib/helpers/defaults.js#responseTypes includes 'none' |  |  |
+
+## model
+
+| id | class | status | upstream | MoonOIDC | gap |
+| --- | --- | --- | --- | --- | --- |
+| `model.Client` | stable | **partial** | lib/models/client.js | Client struct + Provider registry (config.mbt, registration.mbt) | A typed Client covers the metadata this implementation uses; the full upstream metadata surface (subject_type, sector_identifier_uri, request_object_signing_alg, userinfo_*, tls_*, etc.) is not modelled. |
+| `model.Session` | stable | **implemented-unverified** | lib/models/session.js | Session record + session store keys (flow.mbt, store.mbt) |  |
+| `model.Grant` | stable | **partial** | lib/models/grant.js | CodeGrant/RefreshGrant records (flow.mbt) | Per-artefact records instead of a generic Grant model; no grant-level token inventory or revoke-by-grant API. |
+| `model.Interaction` | stable | **implemented-unverified** | lib/models/interaction.js | pending interaction record (flow.mbt) |  |
+| `model.AccessToken` | stable | **implemented-unverified** | lib/models/access_token.js | issued JWT + store record (flow.mbt) |  |
+| `model.RefreshToken` | stable | **implemented-unverified** | lib/models/refresh_token.js | RefreshGrant + rotation family (flow.mbt) |  |
+| `model.AuthorizationCode` | stable | **implemented-unverified** | lib/models/authorization_code.js | CodeTicket/CodeGrant (flow.mbt) |  |
+| `model.DeviceCode` | stable | **implemented-unverified** | lib/models/device_code.js | device record (device.mbt) |  |
+| `model.BackchannelAuthenticationRequest` | stable | **implemented-unverified** | lib/models/backchannel_authentication_request.js | ciba request record (ciba.mbt) |  |
+| `model.PushedAuthorizationRequest` | stable | **implemented-unverified** | lib/models/pushed_authorization_request.js | par request store record (par.mbt) |  |
+| `model.ReplayDetection` | stable | **implemented-unverified** | lib/models/replay_detection.js | jti/dpop replay store keys (client_auth.mbt, dpop.mbt) |  |
+| `model.RegistrationAccessToken` | stable | **partial** | lib/models/registration_access_token.js | token_hash on the dynamic record (registration.mbt) | Hashed token stored with the client record; no separate model, no rotation semantics. |
+| `model.InitialAccessToken` | stable | **partial** | lib/models/initial_access_token.js | MOON_OIDC_INITIAL_ACCESS_TOKEN env check (cmd/server/registration.mbt) | A static bearer compared by the host; upstream stores initial access tokens as models with lifecycle. |
+| `model.IdToken` | stable | **implemented-unverified** | lib/models/id_token.js | claims map + seal_id_token (flow.mbt) |  |
+| `model.Claims` | stable | **partial** | lib/models/claims.js | AccountStore::claims + select_claims (account.mbt, claims.mbt) | Account claims come from the adapter; the scope->claims mapping table is ours, not upstream's claims configuration. |
+| `model.ResourceServer` | stable | **partial** | lib/models/resource_server.js | resources string list (config.mbt) | Resource identifiers are configured as strings without per-resource scope/ttl/format metadata. |
+| `model.PreAuthorizedCode` | experimental | **implemented-unverified** | lib/models/pre_authorized_code.js | pre-authorized code record (vci.mbt) |  |
+
+## adapter
+
+| id | class | status | upstream | MoonOIDC | gap |
+| --- | --- | --- | --- | --- | --- |
+| `adapter.contract` | stable | **partial** | lib/adapters/memory_adapter.js; docs/README adapter contract | Store port: get/put/delete/take/list + memory/journal/cached adapters (store.mbt) | The port is synchronous and key-based; upstream adapters also expose model-level upsert/consume/find with per-model keys and TTL. |
+| `adapter.grant_revocation` | stable | **partial** | lib/models/grant.js#revoke; grant.revoked event | revoke_family + revoke family keys (flow.mbt) | Family revocation exists; there is no adapter-level grantId revocation cascade hook. |
+
+## config
+
+| id | class | status | upstream | MoonOIDC | gap |
+| --- | --- | --- | --- | --- | --- |
+| `config.clients` | stable | **partial** | defaults.js#clients | clients[] with client_id/redirect_uris/scopes/auth (config.mbt, config_file.mbt) | Static clients are supported with a smaller metadata surface than upstream's ClientMetadata. |
+| `config.clientDefaults` | stable | **partial** | defaults.js#clientDefaults | implicit per-client defaults (config.mbt) | Defaults are hardcoded (auth method, response type, alg) rather than configured globally. |
+| `config.ttl` | stable | **missing** | defaults.js#ttl (11 artifact TTLs, functions allowed) | constants (access 600, code/device/par/ciba 600, refresh 30 days) (flow.mbt, ciba.mbt, vci.mbt) | No configurable TTL table; every TTL is a code constant, and the defaults differ from upstream (e.g. access token 600 vs 3600). |
+| `config.routes` | stable | **missing** | defaults.js#routes | fixed paths (/authorize, /token, ...) (cmd/server/main.mbt) | Route paths are fixed in the host and cannot be remapped (upstream uses /auth, /me, /reg, /session/end by default). |
+| `config.pkce` | stable | **implemented-unverified** | defaults.js#pkce.required (boolean or callback) | Provider::new(pkce_required~); default = public clients or FAPI (authorization.mbt, flow.mbt, config.mbt) | The default policy now matches upstream (public clients and FAPI must use PKCE, confidential clients may omit it) and a deployment can replace it with a `(Client) -> Bool` callback. Codes issued without a challenge are exchanged without a verifier. |
+| `config.acrValues` | stable | **missing** | defaults.js#acrValues |  |  |
+| `config.claims` | stable | **partial** | defaults.js#claims (per-scope claim mapping) | adapter-defined claims per scope (account.mbt) | The scope->claims mapping lives in the account adapter, not in configuration. |
+| `config.adapter` | stable | **implemented-unverified** | defaults.js#adapter | store~ argument on AuthorizationServer::new (store.mbt) | Injected programmatically rather than through a configuration file. |
+| `config.cookies` | stable | **partial** | defaults.js#cookies (names, long/short secrets, domain, sameSite) | fixed cookie names and attributes (cmd/server/main.mbt) | Cookie names/attributes are hardcoded in the host; no short/long cookie split and no rotation keys. |
+| `config.discovery` | stable | **missing** | defaults.js#discovery (custom metadata merging) | metadata() built from provider state (config.mbt) | No way to add or override discovery members. |
+| `config.extraParams` | stable | **missing** | defaults.js#extraParams |  |  |
+| `config.features` | stable | **missing** | defaults.js#features (per-feature enable/disable) | individual booleans (fapi, request_object_encryption, ciba_delivery_modes, ...) (config.mbt) | There is no feature map; capability is implied by the implementation and a few booleans. Features cannot be switched off per deployment. |
+| `config.formats` | stable | **missing** | defaults.js#formats (jwt/opaque per token type) | JWT access tokens only (flow.mbt) |  |
+| `config.jwks` | stable | **partial** | defaults.js#jwks (inline keys or {keys:...} path) | data/keys.json, data/enc.json, data/enc-ec.json (keystore.mbt, cmd/server/main.mbt) | Keys are loaded from host-managed files with rotation; upstream takes jwks in configuration. |
+| `config.scopes` | stable | **partial** | defaults.js#scopes (global scope registry) | union of client scopes (config.mbt) | Scopes are derived from clients; there is no global registry or per-scope claim mapping in configuration. |
+| `config.subjectTypes` | stable | **missing** | defaults.js#subjectTypes (public, pairwise) | subject_types_supported: [public] (config.mbt) | Only public subjects are supported; pairwise identifiers and sector_identifier_uri derivation are absent. |
+| `config.responseTypes` | stable | **partial** | defaults.js#responseTypes | code + hybrid variants only (authorization.mbt) | The supported set is fixed in code and excludes id_token/none. |
+| `config.clientAuthMethods` | stable | **partial** | defaults.js#clientAuthMethods | 6 methods incl. tls_client_auth (client_auth.mbt) | tls_client_auth is proxy-header only; the set is not configurable. |
+| `config.extraClientMetadata` | stable | **missing** | defaults.js#extraClientMetadata (properties + validator) |  |  |
+| `config.interactions` | stable | **partial** | defaults.js#interactions (policy, url, cookies) | interaction_checks~ array (interaction.mbt) | Checks are injectable programmatically, but there is no per-prompt policy object, no interaction URL and no cookie policy. |
+| `config.enabledJWA` | stable | **missing** | defaults.js#enabledJWA (per-purpose algorithm allow-lists) | fixed algorithm sets (config.mbt) | Algorithms are hardcoded (RS256 ID/access tokens, ES256/RS256/PS256 DPoP, RSA-OAEP/A256GCM JWE). |
+| `config.clockTolerance` | stable | **partial** | defaults.js#clockTolerance (15s) | fixed skew windows (client_auth.mbt, request_object.mbt) | Skew is hardcoded per check rather than configured once. |
+| `config.conformIdTokenClaims` | stable | **missing** | defaults.js#conformIdTokenClaims (true) | ID Token always carries the scope claims (flow.mbt) | No option and no userinfo-only claim mode. |
+| `config.allowOmittingSingleRegisteredRedirectUri` | stable | **missing** | defaults.js#allowOmittingSingleRegisteredRedirectUri (true) | redirect_uri is always required (authorization.mbt) |  |
+| `config.acceptQueryParamAccessTokens` | stable | **missing** | defaults.js#acceptQueryParamAccessTokens (false) | bearer only from Authorization header (flow.mbt) | The upstream option to accept access_token in the query is absent. |
+| `config.enableHttpPostMethods` | stable | **missing** | defaults.js#enableHttpPostMethods (false) |  |  |
+| `config.fetch` | stable | **partial** | defaults.js#fetch, fetchResponseBodyLimits | host-side jwks_uri/sector fetch with size limit (registration.mbt) | Fetching exists only for registration documents and is host-injected; there is no configurable fetch or generic limits. |
+
+## api
+
+| id | class | status | upstream | MoonOIDC | gap |
+| --- | --- | --- | --- | --- | --- |
+| `api.registerGrantType` | stable | **missing** | types/provider.d.ts#registerGrantType |  | Grant types are a closed enum in the engine; there is no extension point. |
+| `api.registerResponseMode` | stable | **missing** | types/provider.d.ts#registerResponseMode |  |  |
+| `api.interactionDetails_result_finished` | stable | **partial** | types/provider.d.ts#interactionDetails / interactionResult / interactionFinished | begin/login/approve/deny primitives (flow.mbt) | Equivalent engine primitives exist, but no interaction details object, no mergeWithLastSubmission and no 'finished' continuation. |
+| `api.backchannelResult` | stable | **partial** | types/provider.d.ts#backchannelResult | ciba_approve (ciba.mbt) | Approving/denying exists; acr/amr/authTime/sessionUid/rar options are not modelled. |
+| `api.urlFor_routeNames` | stable | **missing** | types/provider.d.ts#urlFor / pathFor / cookieName | issuer() + fixed paths in the host (config.mbt) |  |
+| `api.entities` | stable | **missing** | types/index.d.ts entity classes + Provider entity getters |  | No model classes are exposed; states are records inside the engine. |
+| `api.events` | stable | **partial** | types/events.js (model lifecycle, endpoint errors, interaction/session) | observe~ callback with string event names (events.mbt, flow.mbt) | A single observe callback receives unprefixed decision names (token.issued, refresh.issued, credential.*); upstream emits ~50 typed events including error events, model lifecycle and grant.revoked. |
+| `api.store_port` | custom | **partial** | lib/adapters/memory_adapter.js | Store with memory/journal/cached adapters + Journal replay (store.mbt) | A MoonBit-native port equal in spirit to an Adapter, with a documented gap list in adapter.contract. |
+| `api.sign_callback` | custom | **implemented-unverified** | externalSigningSupport experiment (upstream can also sign internally via jose) | sign~ injected by the host (flow.mbt) | The engine never holds signing keys; the host supplies the signer. This is a custom equivalent of external signing. |
+| `api.accounts_adapter` | stable | **implemented-unverified** | Account adapter (findAccount), claims callback | AccountStore with claims(subject, scopes) (account.mbt) |  |
+
+## event
+
+| id | class | status | upstream | MoonOIDC | gap |
+| --- | --- | --- | --- | --- | --- |
+| `event.model_lifecycle` | stable | **missing** | types/events.js: access_token.*, authorization_code.*, refresh_token.*, grant.*, device_code.*, interaction.*, session.*, replay_detection.* | events.mbt, flow.mbt | The engine emits decision events only; no artifact save/destroy/consume events are exposed. |
+| `event.endpoint_errors` | stable | **partial** | types/events.js: authorization.error, grant.error, introspection.error, registration_*.error, end_session*.error, jwks.error, discovery.error, device_authorization.error | host metric oauth.error.<code> (cmd/server/main.mbt) | The reference host counts errors for metrics, but the library emits no per-endpoint error events and exposes no listener API. |
+| `event.interaction_session` | stable | **missing** | types/events.js: interaction.started/ended, backchannel.success/error, end_session.success | flow.mbt |  |
+
+## How this list is maintained
+
+1. A behaviour is only `verified` when a differential scenario or a migrated upstream test records the comparison; see `docs/parity/DIVERGENCES.md` and `tests/differential/`.
+2. Any observed behavioural difference gets an entry in `DIVERGENCES.md` with a minimal reproduction and a decision (fix, accept, or blocked).
+3. Counts here are capability counts, not completion percentages.

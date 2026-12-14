@@ -1,5 +1,7 @@
 # MoonOIDC 开发交接与实施指南
 
+> **2026-12-14：目标已扩大为 node-oidc-provider v9.16.1 的完整功能与行为移植。** 旧交接里的“本期边界/不要求全部扩展”不再生效。能力清单与缺口以 `docs/parity/PARITY.md`（由 `docs/parity/capabilities.json` 渲染）、`docs/parity/DIVERGENCES.md`、`docs/parity/upstream-baseline.json` 与 `tests/differential/` 为准；本文件保留为历史背景与工程注意事项。
+
 更新时间：2026-12-07。读者：接手开发的模型或开发者。
 > **2026-12-09 状态更新（S0–S8 之后）**：§4/§5 描述的是 M 阶段基线，以下细节已被后续阶段取代，阅读时以 `docs/PARITY.md` 与 `docs/CONFORMANCE.md` 为准：
 >

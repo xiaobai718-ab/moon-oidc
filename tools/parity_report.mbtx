@@ -1,0 +1,215 @@
+---
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/json",
+  "moonbitlang/core/env",
+  "moonbitlang/core/string",
+}
+---
+
+// Render docs/parity/PARITY.md from docs/parity/capabilities.json.
+//
+//   moon run tools/parity_report.mbtx            # write the document
+//   moon run tools/parity_report.mbtx --check    # fail if the document is stale
+
+fn field(json : Json, name : String) -> Json? {
+  match json {
+    Object(fields) => fields.get(name)
+    _ => None
+  }
+}
+
+fn string_field(json : Json, name : String) -> String {
+  match field(json, name) {
+    Some(String(value)) => value
+    _ => ""
+  }
+}
+
+fn array_field(json : Json, name : String) -> Array[Json] {
+  match field(json, name) {
+    Some(Array(items)) => items
+    _ => []
+  }
+}
+
+fn escape(text : String) -> String {
+  let b = StringBuilder::new()
+  for i in 0..<text.length() {
+    let c = text[i]
+    if c == '|' {
+      b.write_string("\\|")
+    } else if c == '\n' {
+      b.write_string(" ")
+    } else {
+      b.write_char(Char::from_int(c.to_int()))
+    }
+  }
+  b.to_string()
+}
+
+fn status_of(entry : Json) -> String {
+  let status = string_field(entry, "status")
+  if status.is_empty() {
+    "unknown"
+  } else {
+    status
+  }
+}
+
+fn count_status(entries : Array[Json], wanted : String) -> Int32 {
+  let mut total = 0
+  for entry in entries {
+    if status_of(entry) == wanted {
+      total += 1
+    }
+  }
+  total
+}
+
+fn render(registry : Json) -> String {
+  let entries = array_field(registry, "capabilities")
+  let dimensions = array_field(registry, "dimensions")
+  let baseline = string_field(registry, "baseline")
+  let out = StringBuilder::new()
+  out.write_string("# Parity registry (generated)\n\n")
+  out.write_string(
+    "> This file is rendered from `docs/parity/capabilities.json` by " +
+    "`moon run tools/parity_report.mbtx`.\n> Do not edit it by hand; edit the registry " +
+    "and re-run the generator. `--check` fails when the two disagree.\n\n",
+  )
+  out.write_string("Baseline: `\{baseline}` (upstream oidc-provider v9.16.1, commit " +
+  "6b5d64a4028a641e0f372bea4338394dc506cddc; MoonOIDC HEAD in that file).\n\n")
+  out.write_string("Status vocabulary: `missing` | `partial` | `implemented-unverified` | " +
+  "`verified` | `blocked`. `verified` requires a recorded comparison with upstream " +
+  "(differential run or migrated upstream test); file existence never counts.\n\n")
+  out.write_string("## Totals\n\n")
+  out.write_string("| status | count |\n| --- | --- |\n")
+  for status in [
+    "verified", "implemented-unverified", "partial", "missing", "blocked",
+  ] {
+    out.write_string("| \{status} | \{count_status(entries, status)} |\n")
+  }
+  out.write_string("| **total** | **\{entries.length()}** |\n\n")
+  out.write_string("## By dimension\n\n")
+  out.write_string("| dimension | total | verified | implemented-unverified | partial | missing | blocked |\n")
+  out.write_string("| --- | --- | --- | --- | --- | --- | --- |\n")
+  for dimension in dimensions {
+    let name = match dimension {
+      String(value) => value
+      _ => ""
+    }
+    if name.is_empty() {
+      continue
+    }
+    let group : Array[Json] = []
+    for entry in entries {
+      if string_field(entry, "dimension") == name {
+        group.push(entry)
+      }
+    }
+    out.write_string(
+      "| \{name} | \{group.length()} | \{count_status(group, "verified")} | " +
+      "\{count_status(group, "implemented-unverified")} | \{count_status(group, "partial")} | " +
+      "\{count_status(group, "missing")} | \{count_status(group, "blocked")} |\n",
+    )
+  }
+  out.write_string("\n")
+  for dimension in dimensions {
+    let name = match dimension {
+      String(value) => value
+      _ => ""
+    }
+    if name.is_empty() {
+      continue
+    }
+    let group : Array[Json] = []
+    for entry in entries {
+      if string_field(entry, "dimension") == name {
+        group.push(entry)
+      }
+    }
+    if group.is_empty() {
+      continue
+    }
+    out.write_string("## \{name}\n\n")
+    out.write_string("| id | class | status | upstream | MoonOIDC | gap |\n")
+    out.write_string("| --- | --- | --- | --- | --- | --- |\n")
+    for entry in group {
+      let id = string_field(entry, "id")
+      let class_ = string_field(entry, "classification")
+      let upstream = escape(string_field(field(entry, "upstream").unwrap_or(Json::empty_object()), "ref"))
+      let moon = match field(entry, "moonoidc") {
+        Some(source) => {
+          let entry_name = string_field(source, "entry")
+          let files : Array[String] = []
+          for file in array_field(source, "source") {
+            match file {
+              String(value) => files.push(value)
+              _ => ()
+            }
+          }
+          let file_text = files.join(", ")
+          if entry_name.is_empty() {
+            file_text
+          } else if file_text.is_empty() {
+            entry_name
+          } else {
+            entry_name + " (" + file_text + ")"
+          }
+        }
+        None => ""
+      }
+      let gap = escape(string_field(entry, "remaining"))
+      let note = escape(string_field(entry, "note"))
+      let gap_text = if note.is_empty() && gap.is_empty() {
+        ""
+      } else if gap.is_empty() {
+        note
+      } else if note.is_empty() {
+        gap
+      } else {
+        note + " **Remaining:** " + gap
+      }
+      out.write_string(
+        "| `\{id}` | \{class_} | **\{status_of(entry)}** | \{upstream} | \{escape(moon)} | \{gap_text} |\n",
+      )
+    }
+    out.write_string("\n")
+  }
+  out.write_string("## How this list is maintained\n\n")
+  out.write_string(
+    "1. A behaviour is only `verified` when a differential scenario or a migrated " +
+    "upstream test records the comparison; see `docs/parity/DIVERGENCES.md` and " +
+    "`tests/differential/`.\n" +
+    "2. Any observed behavioural difference gets an entry in `DIVERGENCES.md` with a " +
+    "minimal reproduction and a decision (fix, accept, or blocked).\n" +
+    "3. Counts here are capability counts, not completion percentages.\n",
+  )
+  out.to_string()
+}
+
+fn main {
+  let check = @env.args().contains("--check")
+  let registry_text = @fs.read_text("docs/parity/capabilities.json") catch {
+    error => fail("cannot read the registry: \{error}")
+  }
+  let registry = @json.parse(registry_text) catch {
+    error => fail("the registry is not valid JSON: \{error}")
+  }
+  let rendered = render(registry)
+  let path = "docs/parity/PARITY.md"
+  if check {
+    let current = @fs.read_text(path) catch { _ => "" }
+    if current == rendered {
+      println("docs/parity/PARITY.md matches the registry")
+    } else {
+      fail("docs/parity/PARITY.md is stale; run: moon run tools/parity_report.mbtx")
+    }
+  } else {
+    @fs.write_text(path, rendered) catch {
+      error => fail("cannot write \{path}: \{error}")
+    }
+    println("wrote \{path} (\{rendered.length()} chars)")
+  }
+}
