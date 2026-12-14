@@ -22,6 +22,8 @@ pub fn cached_store(Store, Store) -> Store
 
 pub fn cbor_of_json(@json.Json) -> Cbor
 
+pub fn check_session_state(String, String, String, String?) -> SessionStatus
+
 pub let ciba_interval : Int64
 
 pub let ciba_lifetime : Int64
@@ -120,6 +122,8 @@ pub fn merge_id_token_claims(Map[String, @json.Json], Map[String, @json.Json], A
 
 pub fn open_request_object(StringView, rsa? : @rsa.PrivateKey?, agreement? : AgreementKey?) -> Result[String, String]
 
+pub fn origin_of(String) -> String
+
 pub let par_lifetime : Int64
 
 pub fn parse_claims_parameter(String) -> Result[RequestedClaims, OAuthError]
@@ -165,6 +169,8 @@ pub let sd_jwt_alg : String
 pub fn select_claims(Map[String, @json.Json], Array[RequestedClaim]) -> Result[Map[String, @json.Json], OAuthError]
 
 pub let session_lifetime : Int64
+
+pub fn session_state(String, String, String, String) -> String
 
 pub fn store_key(String, String) -> String
 
@@ -547,6 +553,13 @@ pub(all) struct Session {
   auth_time : Int64
   expires : Int64
 }
+
+pub(all) enum SessionStatus {
+  Unchanged
+  Changed
+  Error
+}
+pub fn SessionStatus::name(Self) -> String
 
 pub struct Store {
   get : (String) -> @json.Json?

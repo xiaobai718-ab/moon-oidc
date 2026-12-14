@@ -542,6 +542,21 @@ fn AuthorizationServer::authorization_response(
   if request.state is Some(state) {
     parameters.push(("state", state))
   }
+  // OIDC Session Management 1.0: the RP stores this next to its own session cookie and the
+  // iframe notices when this browser's session is no longer the one it remembers.
+  if sid is Some(opbs) {
+    parameters.push(
+      (
+        "session_state",
+        session_state(
+          request.client_id,
+          origin_of(request.redirect_uri),
+          opbs,
+          (self.random)(),
+        ),
+      ),
+    )
+  }
   let mut access_token : String? = None
   if request.has_response_type("token") {
     let token = self.issue_access_token(request, subject, auth_time, sid, None)

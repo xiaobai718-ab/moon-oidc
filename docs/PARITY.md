@@ -379,6 +379,13 @@
 - `authorize`/`begin`/`begin_session` 新增可选 `claims~` 参数：在授权时**先校验**（畸形参数当场 `invalid_request`），原样存进 `ValidatedAuthorization`，经 `CodeTicket` 与 `grant_snapshot` 持久化，重启后仍在；
 - ID Token 在 code 兑换与混合响应的前通道两条路径上都应用它（`id_token_for` 与 `redeem` 内联的两处）；
 - 已完成（2026-12-09）：3 条新断言（`s40_wbtest.mbt`），合计 242 项测试。已知限制：刷新路径不重发 ID Token（因此 claims 也不重新应用）；`value`/`values` 未支持；`/userinfo` 仍用它自己的查询参数解析，未改成共用 `claims.mbt`。
+
+### S44 Session Management 1.0
+
+- 新文件 `session_management.mbt`：`session_state(client, origin, opbs, salt)` 算出 `<base64url sha256(client+origin+opbs+salt)>.<salt>`，`origin_of(redirect_uri)` 取 scheme://host[:port]；`opbs` 就用浏览会话 id（本设计的“会话”就是它）；
+- `check_session_state(state, client, origin, opbs)`：用当前状态重算，答 `Unchanged`/`Changed`/`Error`；未登录、换了会话、或别的 client 拿同一个值来问，都是 `Changed`；形状不对是 `Error` 而不是猜；
+- 授权响应在带 `sid` 时多一个 `session_state`（每个响应一个新盐）；发现文档发布 `check_session_iframe: <issuer>/session/check`；
+- 已完成（2026-12-09）：3 条新断言（`s41_wbtest.mbt`），合计 245 项测试。已知限制：**iframe 页面与 cookie 属宿主**（引擎只算值、只答检查，与 CIBA 投递同一处理方式）；参考宿主尚未提供该页面。
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。

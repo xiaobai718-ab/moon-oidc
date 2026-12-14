@@ -307,6 +307,8 @@ pub fn Provider::metadata(self : Provider) -> Json {
     "introspection_endpoint": self.issuer + "/introspect",
     "introspection_endpoint_auth_methods_supported": methods,
     "end_session_endpoint": self.issuer + "/end_session",
+    // OIDC Session Management 1.0: the RP embeds this in a hidden iframe.
+    "check_session_iframe": self.issuer + "/session/check",
     "scopes_supported": scopes,
     "claims_supported": [
       "sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "name", "email", "email_verified",
