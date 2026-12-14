@@ -71,7 +71,9 @@ test "the ID Token carries the claim set OIDC Core 3.1.3.6 requires" {
   guard fields.get("iat") is Some(Number(iat, ..)) else { fail("no iat") }
   guard fields.get("exp") is Some(Number(exp, ..)) else { fail("no exp") }
   assert_eq(iat.to_int(), 1000)
-  assert_eq(exp.to_int(), 1600)
+  // The ID Token lives for the configured ID Token TTL (upstream default 3600).
+  let id_token_exp = (1000L + Ttl::default().id_token()).to_int()
+  assert_eq(exp.to_int(), id_token_exp)
   // A single audience needs no authorized party, and the plain code flow
   // carries no front-channel hash.
   assert_false(fields.contains("azp"))

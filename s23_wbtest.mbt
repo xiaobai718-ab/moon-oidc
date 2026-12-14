@@ -162,7 +162,7 @@ test "an expired subject token cannot be exchanged" {
   let now = Ref(1000L)
   let engine = exchange_engine(now)
   let subject = exchange_subject(engine)
-  now.val += 601L
+  now.val += Ttl::default().access_token() + 1L
   assert_true(
     exchange(engine, subject, scope=Some("openid"))
     is Err({ error: "invalid_grant", .. }),

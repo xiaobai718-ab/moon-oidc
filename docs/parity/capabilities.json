@@ -789,10 +789,10 @@
       "dimension": "config",
       "classification": "stable",
       "upstream": { "ref": "defaults.js#ttl (11 artifact TTLs, functions allowed)" },
-      "moonoidc": { "source": ["flow.mbt", "ciba.mbt", "vci.mbt"], "entry": "constants (access 600, code/device/par/ciba 600, refresh 30 days)" },
-      "status": "missing",
-      "note": "No configurable TTL table; every TTL is a code constant, and the defaults differ from upstream (e.g. access token 600 vs 3600).",
-      "remaining": ["ttl configuration object", "dynamic TTL callbacks", "align default values"]
+      "moonoidc": { "source": ["ttl.mbt", "config.mbt", "config_file.mbt"], "entry": "Ttl::default/new, Provider::new(ttl~), config key \"ttl\"" },
+      "status": "implemented-unverified",
+      "note": "All eleven artifacts use the upstream defaults (access and ID tokens 3600s, code 60s, device/CIBA/pre-authorized/client-credentials 600s, refresh/session/grant 14 days, interaction 3600s) and each can be overridden by value in the configuration file or programmatically.",
+      "remaining": ["per-artifact callbacks", "differential run confirming expires_in against the reference server"]
     },
     {
       "id": "config.routes",

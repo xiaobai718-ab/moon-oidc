@@ -51,7 +51,9 @@ priv struct CodeGrant {
 ///|
 /// Refresh token lifetime. Rotated tokens inherit a fresh lifetime from their
 /// rotation, so an actively used grant does not expire mid-session.
-pub let refresh_lifetime : Int64 = 30L * 24L * 60L * 60L
+/// Refresh token lifetime (upstream default: 14 days). The engine applies
+/// `Provider::ttl().refresh_token`; this constant is the default it starts from.
+pub let refresh_lifetime : Int64 = 14L * 24L * 60L * 60L
 
 ///|
 /// One refresh token in a rotation family. Reuse of an already rotated token
@@ -80,6 +82,12 @@ priv struct RefreshGrant {
 }
 
 ///|
+
+///|
+/// The artifact lifetimes this deployment applies (upstream `configuration.ttl`).
+fn AuthorizationServer::ttl(self : AuthorizationServer) -> Ttl {
+  self.provider.ttl()
+}
 
 ///|
 /// Report one observable event. The engine emits at the points where it makes a
@@ -196,7 +204,9 @@ pub(all) enum AuthorizationFailure {
 ///|
 /// Browser sessions live for eight hours. `consents` remembers, per user and
 /// client, which scopes were approved so repeat requests skip the prompt.
-pub let session_lifetime : Int64 = 8L * 60L * 60L
+/// Browser session lifetime (upstream default: 14 days). The engine applies
+/// `Provider::ttl().session`; this constant is the default it starts from.
+pub let session_lifetime : Int64 = 14L * 24L * 60L * 60L
 
 ///|
 /// Bound pending state expires after five minutes. Without a session this always
@@ -409,7 +419,7 @@ fn AuthorizationServer::decide(
   self.pending[id] = {
     request,
     browser,
-    expires: now + 300,
+    expires: now + self.ttl().interaction,
     attempts: 0,
     session: keep,
     reasons: names,
@@ -471,7 +481,7 @@ fn AuthorizationServer::issue_access_token(
     "client_id": Json::string(request.client_id),
     "scope": Json::string(request.scopes.join(" ")),
     "iat": Json::number(now.to_double()),
-    "exp": Json::number((now + 600).to_double()),
+    "exp": Json::number((now + self.ttl().access_token).to_double()),
     "jti": Json::string((self.random)()),
   }
   if sid is Some(sid) {
@@ -497,7 +507,7 @@ fn AuthorizationServer::issue_access_token(
     request,
     subject,
     auth_time,
-    expires: now + 600,
+    expires: now + self.ttl().access_token,
     sid,
     jkt,
     cert,
@@ -664,7 +674,7 @@ fn AuthorizationServer::id_token_for(
     "sub": Json::string(subject),
     "aud": Json::string(request.client_id),
     "iat": Json::number(now.to_double()),
-    "exp": Json::number((now + 600).to_double()),
+    "exp": Json::number((now + self.ttl().id_token).to_double()),
     "auth_time": Json::number(auth_time.to_double()),
   }
   if sid is Some(sid) {
@@ -888,7 +898,7 @@ pub fn AuthorizationServer::open_session(
     sid,
     subject,
     auth_time: now,
-    expires: now + session_lifetime,
+    expires: now + self.ttl().session,
   }
   (self.store.put)(store_key("session", sid), session_entry(session))
   session
@@ -1697,7 +1707,7 @@ pub fn AuthorizationServer::redeem(
     "sub": Json::string(ticket.subject),
     "aud": Json::string(client_id),
     "iat": Json::number(now.to_double()),
-    "exp": Json::number((now + 600).to_double()),
+    "exp": Json::number((now + self.ttl().access_token).to_double()),
     "auth_time": Json::number(ticket.auth_time.to_double()),
   }
   if ticket.nonce is Some(nonce) {
@@ -1748,7 +1758,7 @@ pub fn AuthorizationServer::redeem(
     subject: ticket.subject,
     auth_time: ticket.auth_time,
     scopes: ticket.scopes.copy(),
-    expires: now + refresh_lifetime,
+    expires: now + self.ttl().refresh_token,
     sid: ticket.sid,
     jkt: dpop_jkt,
     cert,
@@ -1769,7 +1779,7 @@ pub fn AuthorizationServer::redeem(
     "access_token": access_token,
     "token_type": token_type,
     "id_token": id_token,
-    "expires_in": 600,
+    "expires_in": Json::number(self.ttl().access_token.to_double()),
     "refresh_token": refresh_token,
     "scope": ticket.scopes.join(" "),
   }
@@ -1985,7 +1995,7 @@ pub fn AuthorizationServer::refresh(
       "sub": Json::string(grant.subject),
       "aud": Json::string(client_id),
       "iat": Json::number(now.to_double()),
-      "exp": Json::number((now + 600).to_double()),
+      "exp": Json::number((now + self.ttl().id_token).to_double()),
       "auth_time": Json::number(grant.auth_time.to_double()),
     }
     if grant.sid is Some(sid) {
@@ -2064,7 +2074,7 @@ pub fn AuthorizationServer::refresh(
     subject: grant.subject,
     auth_time: grant.auth_time,
     scopes: scopes.copy(),
-    expires: now + refresh_lifetime,
+    expires: now + self.ttl().refresh_token,
     sid: grant.sid,
     jkt,
     cert,
@@ -2083,7 +2093,7 @@ pub fn AuthorizationServer::refresh(
   let response : Map[String, Json] = {
     "access_token": access_token,
     "token_type": token_type,
-    "expires_in": 600,
+    "expires_in": Json::number(self.ttl().access_token.to_double()),
     "refresh_token": rotated,
     "scope": scopes.join(" "),
   }

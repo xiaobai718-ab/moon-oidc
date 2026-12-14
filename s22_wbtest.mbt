@@ -102,7 +102,7 @@ test "an expired backchannel request reports expired_token" {
   let now = Ref(1000L)
   let engine = ciba_engine(now)
   let id = ciba_start(engine, "openid")
-  now.val += 121L
+  now.val += Ttl::default().backchannel_authentication_request() + 1L
   assert_true(
     engine.ciba_token(id, "demo-web") is Err({ error: "expired_token", .. }),
   )

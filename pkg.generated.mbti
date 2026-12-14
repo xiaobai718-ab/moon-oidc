@@ -539,11 +539,12 @@ pub fn Provider::delete_dynamic_client(Self, String) -> Bool
 pub fn Provider::fapi(Self) -> Bool
 pub fn Provider::issuer(Self) -> String
 pub fn Provider::metadata(Self) -> @json.Json
-pub fn Provider::new(String, Array[Client], allow_loopback_http? : Bool, trust_proxy_client_cert? : Bool, certificate_bound_access_tokens? : Bool, require_dpop_nonce? : Bool, session_bound_tokens? : Bool, fapi? : Bool, request_object_encryption? : Bool, ciba_delivery_modes? : Array[String], credentials? : Array[CredentialConfiguration], resources? : Array[String], registration_rules? : Array[RegistrationRule], pkce_required? : ((Client) -> Bool)?) -> Result[Self, ConfigError]
+pub fn Provider::new(String, Array[Client], allow_loopback_http? : Bool, trust_proxy_client_cert? : Bool, certificate_bound_access_tokens? : Bool, require_dpop_nonce? : Bool, session_bound_tokens? : Bool, fapi? : Bool, request_object_encryption? : Bool, ciba_delivery_modes? : Array[String], credentials? : Array[CredentialConfiguration], resources? : Array[String], registration_rules? : Array[RegistrationRule], pkce_required? : ((Client) -> Bool)?, ttl? : Ttl) -> Result[Self, ConfigError]
 pub fn Provider::register_dynamic_client(Self, ClientRegistration, String) -> Result[Unit, ConfigError]
 pub fn Provider::registration_metadata(Self, String) -> @json.Json?
 pub fn Provider::require_dpop_nonce(Self) -> Bool
 pub fn Provider::requires_pkce(Self, Client) -> Bool
+pub fn Provider::ttl(Self) -> Ttl
 pub fn Provider::update_dynamic_client(Self, String, ClientRegistration) -> Result[Unit, ConfigError]
 pub fn Provider::validate_authorization(Self, AuthorizationRequest) -> Result[ValidatedAuthorization, OAuthError]
 pub fn Provider::verify_registration_token(Self, String, String) -> Bool
@@ -600,6 +601,24 @@ pub struct Store {
 pub fn Store::clear(Self, String) -> Unit
 pub fn Store::count(Self, String) -> Int32
 pub fn Store::has(Self, String) -> Bool
+
+pub struct Ttl {
+  // private fields
+}
+pub fn Ttl::access_token(Self) -> Int64
+pub fn Ttl::authorization_code(Self) -> Int64
+pub fn Ttl::backchannel_authentication_request(Self) -> Int64
+pub fn Ttl::client_credentials(Self) -> Int64
+pub fn Ttl::default() -> Self
+pub fn Ttl::device_code(Self) -> Int64
+pub fn Ttl::grant(Self) -> Int64
+pub fn Ttl::id_token(Self) -> Int64
+pub fn Ttl::interaction(Self) -> Int64
+pub fn Ttl::new(access_token? : Int64?, authorization_code? : Int64?, backchannel_authentication_request? : Int64?, client_credentials? : Int64?, device_code? : Int64?, grant? : Int64?, id_token? : Int64?, interaction? : Int64?, pre_authorized_code? : Int64?, refresh_token? : Int64?, session? : Int64?) -> Result[Self, String]
+pub fn Ttl::pre_authorized_code(Self) -> Int64
+pub fn Ttl::refresh_token(Self) -> Int64
+pub fn Ttl::session(Self) -> Int64
+pub fn Ttl::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) struct ValidatedAuthorization {

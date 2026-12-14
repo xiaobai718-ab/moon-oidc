@@ -78,6 +78,8 @@ pub struct Provider {
   /// RFC 7636 / RFC 9700 2.1.1: when a deployment wants a different PKCE policy it
   /// supplies one; the default requires PKCE for public clients and for FAPI.
   priv pkce_required : ((Client) -> Bool)?
+  /// Artifact lifetimes (upstream `configuration.ttl`), with upstream defaults.
+  priv ttl : Ttl
   priv assertion_replays : Map[String, Int64]
 }
 
@@ -122,6 +124,7 @@ pub fn Provider::new(
   resources~ : Array[String] = [],
   registration_rules~ : Array[RegistrationRule] = [],
   pkce_required~ : ((Client) -> Bool)? = None,
+  ttl~ : Ttl = Ttl::default(),
 ) -> Result[Provider, ConfigError] {
   guard valid_origin(issuer, allow_loopback_http~) else {
     return Err(InvalidIssuer)
@@ -243,8 +246,15 @@ pub fn Provider::new(
     resources: resources.copy(),
     registration_rules: registration_rules.copy(),
     pkce_required,
+    ttl,
     assertion_replays: Map([]),
   })
+}
+
+///|
+/// The artifact lifetimes this deployment applies.
+pub fn Provider::ttl(self : Provider) -> Ttl {
+  self.ttl
 }
 
 ///|

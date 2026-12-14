@@ -290,7 +290,7 @@ pub fn AuthorizationServer::device_authorize(
     client_id,
     user_code,
     scopes: scopes.copy(),
-    expires: (self.clock)() + device_lifetime,
+    expires: (self.clock)() + self.ttl().device_code,
     interval: device_interval,
     last_poll: 0L,
     status: "pending",
@@ -307,7 +307,7 @@ pub fn AuthorizationServer::device_authorize(
     "verification_uri_complete": Json::string(
       self.provider.issuer() + "/device?user_code=" + form_encode(user_code),
     ),
-    "expires_in": Json::number(device_lifetime.to_double()),
+    "expires_in": Json::number(self.ttl().device_code.to_double()),
     "interval": Json::number(device_interval.to_double()),
     "scope": Json::string(scopes.join(" ")),
   })
@@ -411,7 +411,7 @@ fn AuthorizationServer::issue_grant_tokens(
     subject,
     auth_time,
     scopes: scopes.copy(),
-    expires: now + refresh_lifetime,
+    expires: now + self.ttl().refresh_token,
     sid: None,
     jkt,
     cert,
@@ -431,7 +431,7 @@ fn AuthorizationServer::issue_grant_tokens(
   let fields : Map[String, Json] = {
     "access_token": Json::string(access_token),
     "token_type": Json::string(token_type),
-    "expires_in": Json::number(600.0),
+    "expires_in": Json::number(self.ttl().access_token.to_double()),
     "refresh_token": Json::string(refresh_token),
     "scope": Json::string(scopes.join(" ")),
   }
@@ -441,7 +441,7 @@ fn AuthorizationServer::issue_grant_tokens(
       "sub": Json::string(subject),
       "aud": Json::string(client_id),
       "iat": Json::number(now.to_double()),
-      "exp": Json::number((now + 600).to_double()),
+      "exp": Json::number((now + self.ttl().id_token).to_double()),
       "auth_time": Json::number(auth_time.to_double()),
     }
     let id_token = match
@@ -609,7 +609,7 @@ pub fn AuthorizationServer::client_credentials(
   Ok({
     "access_token": Json::string(access_token),
     "token_type": Json::string(token_type),
-    "expires_in": Json::number(600.0),
+    "expires_in": Json::number(self.ttl().client_credentials.to_double()),
     "scope": Json::string(scopes.join(" ")),
   })
 }

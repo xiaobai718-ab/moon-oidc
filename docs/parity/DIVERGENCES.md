@@ -11,7 +11,7 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 | id | area | status | severity |
 | --- | --- | --- | --- |
 | D-001 | route paths | open | high |
-| D-002 | artifact TTLs | open | high |
+| D-002 | artifact TTLs | fixed | high |
 | D-003 | PKCE requirement policy | fixed | high |
 | D-004 | response types `id_token`, `none` | open | high |
 | D-005 | `/.well-known/oauth-authorization-server` | open | medium |
@@ -50,10 +50,13 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 | DeviceCode | 600 s | 600 s |
 | BackchannelAuthenticationRequest | ≤600 s | 600 s (`ciba.mbt`) |
 
-- **Reproduction**: token response `expires_in` is `600` in MoonOIDC; upstream returns
-  `3600` for the same logical configuration.
-- **Decision**: implement `config.ttl` (values and functions) and set the defaults to the
-  upstream numbers; keep the test clock assertions.
+- **Reproduction**: token response `expires_in` was `600` in MoonOIDC; upstream returns `3600`
+  for the same logical configuration.
+- **Fixed** in P1 slice 2: `ttl.mbt` defines the eleven artifact lifetimes with the upstream
+  defaults, `Provider::new(ttl~)` carries them, the engine reads them at every issue site
+  (access/ID token, code, device, CIBA, interaction, refresh, session, client credentials,
+  token exchange), and the configuration file accepts a `"ttl"` table. Tests that advance a
+  test clock now read the TTL instead of hardcoding `600`/`1600`.
 
 ## D-003 — PKCE was always required
 

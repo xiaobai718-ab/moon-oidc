@@ -157,6 +157,95 @@ fn parse_jwks(
 }
 
 ///|
+/// Parse the optional `ttl` table (upstream `configuration.ttl`). Only the artifacts a
+/// deployment names are overridden; everything else keeps the upstream default.
+fn parse_ttl(fields : Map[String, Json]) -> Result[Ttl, ConfigError] {
+  let table = match fields.get("ttl") {
+    None =>
+      match Ttl::new() {
+        Ok(table) => return Ok(table)
+        Err(reason) => return Err(InvalidConfig(reason))
+      }
+    Some(Object(table)) => table
+    Some(_) => return Err(InvalidConfig("ttl must be an object"))
+  }
+  let read = fn(name : String) -> Result[Int64?, ConfigError] {
+    match table.get(name) {
+      None => Ok(None)
+      Some(Number(value, ..)) =>
+        if value == value.round() && value > 0.0 {
+          Ok(Some(value.to_int64()))
+        } else {
+          Err(InvalidConfig("ttl.\{name} must be a positive integer"))
+        }
+      Some(_) => Err(InvalidConfig("ttl.\{name} must be a number"))
+    }
+  }
+  let access_token = match read("access_token") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let authorization_code = match read("authorization_code") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let backchannel_authentication_request = match
+    read("backchannel_authentication_request") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let client_credentials = match read("client_credentials") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let device_code = match read("device_code") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let grant = match read("grant") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let id_token = match read("id_token") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let interaction = match read("interaction") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let pre_authorized_code = match read("pre_authorized_code") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let refresh_token = match read("refresh_token") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let session = match read("session") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  match
+    Ttl::new(
+      access_token~,
+      authorization_code~,
+      backchannel_authentication_request~,
+      client_credentials~,
+      device_code~,
+      grant~,
+      id_token~,
+      interaction~,
+      pre_authorized_code~,
+      refresh_token~,
+      session~,
+    ) {
+    Ok(table) => Ok(table)
+    Err(reason) => Err(InvalidConfig(reason))
+  }
+}
+
+///|
 fn parse_clients(
   fields : Map[String, Json],
 ) -> Result[Array[Client], ConfigError] {
@@ -435,6 +524,10 @@ pub fn load_config(
     Ok(accounts) => accounts
     Err(error) => return Err(error)
   }
+  let ttl = match parse_ttl(fields) {
+    Ok(ttl) => ttl
+    Err(error) => return Err(error)
+  }
   let provider = match
     Provider::new(
       issuer,
@@ -449,6 +542,7 @@ pub fn load_config(
       ciba_delivery_modes~,
       credentials~,
       resources~,
+      ttl~,
     ) {
     Ok(provider) => provider
     Err(error) => return Err(error)

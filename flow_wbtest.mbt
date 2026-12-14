@@ -62,7 +62,7 @@ test "interaction expires before login" {
   let now = Ref(1000L)
   let engine = test_engine(now)
   let id = engine.begin(valid_request(), "browser").unwrap()
-  now.val = 1300L
+  now.val = 1000L + Ttl::default().interaction() + 1L
   assert_true(
     engine.login(id, "browser", Some("demo-user"), consent=true) is Err(_),
   )
@@ -106,7 +106,9 @@ test "valid token grants access until expiry" {
     fail("expected an access token")
   }
   assert_true(engine.userinfo(token) is Ok(_))
-  now.val = 1600L
+  // The access token lives for the configured access-token TTL (upstream default 3600).
+  let access_token_ttl = Ttl::default().access_token()
+  now.val = 1000L + access_token_ttl + 1L
   assert_true(engine.userinfo(token) is Err({ error: "invalid_token", .. }))
 }
 
@@ -203,7 +205,8 @@ test "ID Token NumericDate values are JSON numbers" {
   assert_true(
     captured.val is Object(fields) &&
     fields.get("iat") is Some(Number(1000, ..)) &&
-    fields.get("exp") is Some(Number(1600, ..)) &&
+    fields.get("exp") is Some(Number(exp, ..)) &&
+    exp == 1000.0 + Ttl::default().access_token().to_double() &&
     fields.get("auth_time") is Some(Number(1000, ..)),
   )
 }
