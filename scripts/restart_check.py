@@ -99,14 +99,14 @@ def main():
             kid_after = json.loads(after.request('/jwks')[1])['keys'][0]['kid']
             assert kid_after == kid_before, (kid_before, kid_after)
             checks.append('signing key identity survives restart')
-            status, body, _ = after.request('/userinfo',
+            status, body, _ = after.request('/me',
                 headers={'Authorization': 'Bearer ' + access})
             assert status == 200, (status, body)
             checks.append('access token issued before restart still works')
             assert after.exchange(code, verifier)[0] == 400, 'consumed code came back'
             checks.append('consumed authorization code stays consumed')
             _, _, _, new_access = obtain(base)
-            assert after.request('/userinfo',
+            assert after.request('/me',
                 headers={'Authorization': 'Bearer ' + new_access})[0] == 200
             checks.append('new tokens can still be issued after restart')
         finally:

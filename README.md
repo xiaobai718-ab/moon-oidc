@@ -51,23 +51,23 @@ python scripts/client_demo.py --report docs/mvp-example.json
 
 - `users[].sub` 是该用户的稳定 OIDC subject；`users[].password_hash` 只接受 `pbkdf2-sha256$迭代次数$salt$派生密钥` 记录，不接受明文或普通 SHA-256。
 - 文件里的 `issuer` 可省略：省略时宿主按监听端口生成 `http://127.0.0.1:<port>`（仅当 `allow_loopback_http` 为 true 时合法）；`MOON_OIDC_ISSUER` 可覆盖两者，便于放到 TLS 终止代理之后。
-- 每个客户端有独立回调和 scope；请求未注册的 scope 会在 `/authorize` 直接返回 `invalid_scope`，不同客户端的授权码不能互用。
+- 每个客户端有独立回调和 scope；请求未注册的 scope 会在 `/auth` 直接返回 `invalid_scope`，不同客户端的授权码不能互用。
 - `token_endpoint_auth_method` 可为 `none`（默认，public client）、`client_secret_basic`、`client_secret_post`、`client_secret_jwt`、`private_key_jwt` 或 `tls_client_auth`。凭据必须与方法匹配：basic/post 用 `client_secret_hash`（PBKDF2）；`client_secret_jwt` 用 `client_secret_jwt_key`（HS256 共享密钥，配置里是明文，必须像任何客户端密钥一样保护）；`private_key_jwt` 用 `client_jwks`（内联 RSA `{kid,n,e}` 公钥，不含私钥）；`tls_client_auth` 用 `tls_client_auth_subject`，并且顶层必须显式设置 `"trust_proxy_client_cert": true`，服务只信任可信代理写入的 `X-Client-Cert-Subject`。凭据缺失、多套并用或不匹配都会返回 401，不会退化成无认证。
-- 顶层 `"certificate_bound_access_tokens": true`（需同时开启 `trust_proxy_client_cert`）让签发的 access/refresh token 绑定到客户端证书：代理转发 base64 DER 的 `X-Client-Cert`，服务自己算 SHA-256，写入 `cnf["x5t#S256"]`；绑定的令牌后续调用 `/userinfo` 或刷新时必须给出相同证书，`/introspect` 会返回 `cnf`。
+- 顶层 `"certificate_bound_access_tokens": true`（需同时开启 `trust_proxy_client_cert`）让签发的 access/refresh token 绑定到客户端证书：代理转发 base64 DER 的 `X-Client-Cert`，服务自己算 SHA-256，写入 `cnf["x5t#S256"]`；绑定的令牌后续调用 `/me` 或刷新时必须给出相同证书，`/token/introspection` 会返回 `cnf`。
 - 顶层 `"require_dpop_nonce": true` 要求带 DPoP proof 的请求使用服务当前发布的 nonce：缺失或过期时返回 `use_dpop_nonce` 并在 `DPoP-Nonce` 头里给出新值，客户端重试即可。
 - 顶层 `"fapi": true` 启用 FAPI 风格的收紧：只接受非对称客户端认证（`private_key_jwt`/`tls_client_auth`）、只接受纯 `code` 响应类型、access token 必须带 DPoP `jkt` 或 mTLS 证书（否则 `invalid_request`）。PAR-only 等宿主层策略不在此开关内。
-- 顶层 `"session_bound_tokens": true` 让带 `sid` 的令牌跟浏览器会话同命：会话结束时 access token 立即在 `/userinfo` 失效、刷新返回 `invalid_grant`、内省变 `active:false`；不开时保持旧语义（退出只结束会话，已签发令牌按自身有效期生效）。
-- 顶层 `"resources": ["https://api.example.com"]` 列出愿意为之签发令牌的资源（RFC 8707）：授权请求或 token 请求带 `resource`（可重复）时，access token 的 `aud` 是该资源；点名多个资源时 `aud` 是数组，重复同一个 URI 只算一次。请求里只要有一个未登记的资源，整单返回 `invalid_target`；这类令牌不能用于 `/userinfo`。
-- 客户端可用 `"introspection_signed_response_alg": "RS256"` 要求内省响应是签名 JWT（RFC 7662 §2.1）：`/introspect` 改为返回同一份内省对象的紧凑 JWT，`Content-Type: application/jwt`；可选算法只有发现文档里发布的 `introspection_signing_alg_values_supported`，写别的值在配置/注册阶段就被拒绝，不会在运行时悄悄退回明文。
+- 顶层 `"session_bound_tokens": true` 让带 `sid` 的令牌跟浏览器会话同命：会话结束时 access token 立即在 `/me` 失效、刷新返回 `invalid_grant`、内省变 `active:false`；不开时保持旧语义（退出只结束会话，已签发令牌按自身有效期生效）。
+- 顶层 `"resources": ["https://api.example.com"]` 列出愿意为之签发令牌的资源（RFC 8707）：授权请求或 token 请求带 `resource`（可重复）时，access token 的 `aud` 是该资源；点名多个资源时 `aud` 是数组，重复同一个 URI 只算一次。请求里只要有一个未登记的资源，整单返回 `invalid_target`；这类令牌不能用于 `/me`。
+- 客户端可用 `"introspection_signed_response_alg": "RS256"` 要求内省响应是签名 JWT（RFC 7662 §2.1）：`/token/introspection` 改为返回同一份内省对象的紧凑 JWT，`Content-Type: application/jwt`；可选算法只有发现文档里发布的 `introspection_signing_alg_values_supported`，写别的值在配置/注册阶段就被拒绝，不会在运行时悄悄退回明文。
 - 客户端可用 `"id_token_encrypted_response_alg": "RSA-OAEP-256"`（与 `"id_token_encrypted_response_enc"`、公钥放在 `client_jwks`）要求加密 ID Token：签发的 ID Token 以 JWE 返回，所有随机量由服务熵源生成；`enc` 支持 `A256GCM` 与 `A128CBC-HS256`/`A192CBC-HS384`/`A256CBC-HS512`，`RSA1_5` 与其它 `enc` 在配置阶段拒绝。
 - JWT 客户端断言的 `aud` 接受当前端点 URL、issuer 或 `/token`；断言必须带非空 `jti`，验证成功后同一条断言不能再次使用。客户端认证失败返回 401，和授权码绑定错误（400）区分；只有请求带 `Authorization` 头时才附带 `Basic` challenge。
-- `/authorize` 支持 `code`、`code id_token`、`code token`、`code id_token token`。纯 `code` 默认 `query`，hybrid 默认 `fragment`，也可以显式使用 `form_post`；hybrid 不允许 `query`。hybrid 的 ID Token 带 `c_hash`（有 code 时）和 `at_hash`（有 access token 时）。
-- `/token` 还支持 `client_credentials`（仅 confidential，`sub=client_id`，不签发 ID token）、RFC 8628 `device_code`、CIBA `poll` 与 RFC 8693 token exchange。交换只能变窄：`scope` 必须是原令牌的子集，`audience` 必须是登记过的资源，新令牌不附 refresh token。设备流先 POST `/device_authorization`，用户在 `/device` 输入代码并批准/拒绝；轮询返回 `authorization_pending`、`slow_down`、`access_denied` 或 `expired_token`。设备授权是 10 分钟短期状态，不写入状态快照。
-- `POST /par` 支持 RFC 9126 pushed authorization request，返回 90 秒一次性 `request_uri`；`/authorize?request_uri=` 忽略其他查询参数并使用推送时保存的请求。JAR `request` 对象使用客户端 HS256 或 RS256 密钥验签，校验 `iss`/`aud`/`exp` 与 `client_id`。 顶层 `"request_object_encryption": true` 时，本部署在 JWKS 里额外发布一把 `use:"enc"` 的 RSA 公钥，并接受用 `RSA-OAEP-256` + `A256GCM` 加密的 `request`（RFC 9101 §5.3）：先解密再验签；未启用时收到加密对象返回 `invalid_request`。
-- `POST /register` 支持 RFC 7591 动态注册，`GET/PUT/DELETE /register/:id` 用 registration access token 管理；注册时校验 redirect_uris、grant_types、response_types 和认证方式的一致性。设置 `MOON_OIDC_INITIAL_ACCESS_TOKEN` 后，注册入口要求相同的 Bearer token。动态注册表是进程内状态，服务重启后不保留。
+- `/auth` 支持 `code`、`code id_token`、`code token`、`code id_token token`。纯 `code` 默认 `query`，hybrid 默认 `fragment`，也可以显式使用 `form_post`；hybrid 不允许 `query`。hybrid 的 ID Token 带 `c_hash`（有 code 时）和 `at_hash`（有 access token 时）。
+- `/token` 还支持 `client_credentials`（仅 confidential，`sub=client_id`，不签发 ID token）、RFC 8628 `device_code`、CIBA `poll` 与 RFC 8693 token exchange。交换只能变窄：`scope` 必须是原令牌的子集，`audience` 必须是登记过的资源，新令牌不附 refresh token。设备流先 POST `/device/auth`，用户在 `/device` 输入代码并批准/拒绝；轮询返回 `authorization_pending`、`slow_down`、`access_denied` 或 `expired_token`。设备授权是 10 分钟短期状态，不写入状态快照。
+- `POST /request` 支持 RFC 9126 pushed authorization request，返回 90 秒一次性 `request_uri`；`/auth?request_uri=` 忽略其他查询参数并使用推送时保存的请求。JAR `request` 对象使用客户端 HS256 或 RS256 密钥验签，校验 `iss`/`aud`/`exp` 与 `client_id`。 顶层 `"request_object_encryption": true` 时，本部署在 JWKS 里额外发布一把 `use:"enc"` 的 RSA 公钥，并接受用 `RSA-OAEP-256` + `A256GCM` 加密的 `request`（RFC 9101 §5.3）：先解密再验签；未启用时收到加密对象返回 `invalid_request`。
+- `POST /reg` 支持 RFC 7591 动态注册，`GET/PUT/DELETE /reg/:id` 用 registration access token 管理；注册时校验 redirect_uris、grant_types、response_types 和认证方式的一致性。设置 `MOON_OIDC_INITIAL_ACCESS_TOKEN` 后，注册入口要求相同的 Bearer token。动态注册表是进程内状态，服务重启后不保留。
 - 注册可以只用 `jwks_uri` / `sector_identifier_uri` 引用外部文档：宿主先按 https 拉取（不跟随跳转、上限 64 KiB），引擎只读字节并在注册阶段校验——`jwks_uri` 必须是含合法 RSA 公钥的 `{"keys":[...]}`，`sector_identifier_uri` 的数组必须列出该客户端的每个 `redirect_uri`；文档拉不到即注册失败，不会静默注册成没有密钥的客户端。
-- 浏览器会话的 `sid` 会写入授权码/刷新流程签发的 ID Token；刷新签出的 ID Token 仍带原 `nonce`，并重新应用授权时 `claims` 参数点名的声明（scope 不含 `openid` 时不签发 ID Token）；`/end_session` 支持 `id_token_hint` 验签、issuer/expiry/client 绑定校验，并向配置了 `backchannel_logout_uri` 的客户端发送带 `sid`/`sub`/`events` 的 back-channel logout token，随后关闭会话。
-- access token 是 RS256 JWT，含 `aud`/`scope`/`client_id`/`sub`/`exp`/`jti`（会话流还带 `sid`）。token 端点可带 ES256 DPoP proof，服务计算 `jkt` 并写入 access/refresh token 的 `cnf`；`/userinfo` 要求匹配的 DPoP proof（含 `ath`），重放 proof 会被拒绝。
+- 浏览器会话的 `sid` 会写入授权码/刷新流程签发的 ID Token；刷新签出的 ID Token 仍带原 `nonce`，并重新应用授权时 `claims` 参数点名的声明（scope 不含 `openid` 时不签发 ID Token）；`/session/end` 支持 `id_token_hint` 验签、issuer/expiry/client 绑定校验，并向配置了 `backchannel_logout_uri` 的客户端发送带 `sid`/`sub`/`events` 的 back-channel logout token，随后关闭会话。
+- access token 是 RS256 JWT，含 `aud`/`scope`/`client_id`/`sub`/`exp`/`jti`（会话流还带 `sid`）。token 端点可带 ES256 DPoP proof，服务计算 `jkt` 并写入 access/refresh token 的 `cnf`；`/me` 要求匹配的 DPoP proof（含 `ath`），重放 proof 会被拒绝。
 演示文件内置两个账号：`alice` / `demo-password`（sub `demo-user`）与 `bob` / `bob-password`（sub `demo-user-bob`）；机密客户端 `demo-confidential` 的密钥为 `demo-secret`。它们只是本地演示凭据，明文只写在本文档里，仓库只保存 PBKDF2 记录。
 
 生成新密码记录或校验配置（密码从环境变量读入，不进入 shell 历史或进程参数）：
@@ -88,7 +88,7 @@ moon run cmd/server --target native
 演示账号：`alice` / `demo-password` 或 `bob` / `bob-password`。浏览器打开下面地址，输入任一账号密码并选择允许授权：
 
 ```text
-http://127.0.0.1:3000/authorize?client_id=demo-web&redirect_uri=http%3A%2F%2F127.0.0.1%3A8080%2Fcallback&response_type=code&scope=openid%20profile%20email&state=demo-state&nonce=demo-nonce&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256
+http://127.0.0.1:3000/auth?client_id=demo-web&redirect_uri=http%3A%2F%2F127.0.0.1%3A8080%2Fcallback&response_type=code&scope=openid%20profile%20email&state=demo-state&nonce=demo-nonce&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256
 ```
 
 浏览器会跳转到 http://127.0.0.1:8080/callback?code=...&state=demo-state。示例不启动 8080 网页，地址栏 code 即供客户端交换的授权码；自动客户端解析同一条 302 回调。授权码有效 60 秒。
@@ -99,10 +99,10 @@ http://127.0.0.1:3000/authorize?client_id=demo-web&redirect_uri=http%3A%2F%2F127
 curl -X POST http://127.0.0.1:3000/token -H "Content-Type: application/x-www-form-urlencoded" --data-urlencode "grant_type=authorization_code" --data-urlencode "client_id=demo-web" --data-urlencode "redirect_uri=http://127.0.0.1:8080/callback" --data-urlencode "code=CODE" --data-urlencode "code_verifier=dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
 ```
 
-响应包含 access_token、token_type=Bearer、expires_in=600、id_token 和 scope。再用实际的 ACCESS_TOKEN 请求：
+响应包含 access_token、token_type=Bearer、expires_in=3600、id_token 和 scope。再用实际的 ACCESS_TOKEN 请求：
 
 ```sh
-curl http://127.0.0.1:3000/userinfo -H "Authorization: Bearer ACCESS_TOKEN"
+curl http://127.0.0.1:3000/me -H "Authorization: Bearer ACCESS_TOKEN"
 ```
 
 已启动服务时，也可执行 python scripts/client_demo.py --base http://127.0.0.1:3000 自动完成演示。脚本生成的 verifier、state、nonce 均为新的随机值。
@@ -114,7 +114,7 @@ curl http://127.0.0.1:3000/userinfo -H "Authorization: Bearer ACCESS_TOKEN"
 - `keys.json`：签名密钥记录。每把密钥用“生成时录下的熵流”保存，重启时重放得到同一把密钥，并用已存公钥校验；不会导出或写出私钥分量，也不会静默换钥。
 - `state.json`：未消费的授权码、有效 Access Token 授权、已用授权码墓碑。写入采用临时文件加原子重命名，崩溃后只会是旧文档或新文档。
 
-关键顺序：`/token` 先消费授权码并落盘，再校验并签发令牌。崩溃只会丢码，不会让已消费的码复活；损坏的状态文件会阻止启动，而不是当成空历史。登录交互（5 分钟、浏览器绑定）仍在内存，重启后需要重新发起。
+关键顺序：`/token` 先消费授权码并落盘，再校验并签发令牌。崩溃只会丢码，不会让已消费的码复活；损坏的状态文件会阻止启动，而不是当成空历史。登录交互（60 分钟、浏览器绑定）仍在内存，重启后需要重新发起。
 
 轮换密钥（旧密钥在 168 小时重叠窗口内继续发布在 JWKS，新令牌用新 kid 签名）：
 
@@ -123,11 +123,11 @@ moon run cmd/admin --target native -- rotate-key data
 moon run cmd/server --target native
 ```
 
-重启后用旧 Access Token 访问 `/userinfo` 仍有效，已消费的 code 仍被拒绝；这两点由端到端重启用例验证。当前是单实例文件持久化，没有多实例一致性与分布式锁。
+重启后用旧 Access Token 访问 `/me` 仍有效，已消费的 code 仍被拒绝；这两点由端到端重启用例验证。当前是单实例文件持久化，没有多实例一致性与分布式锁。
 
 ## 示例应用（两个真实回调 RP）
 
-`cmd/demo-rp` 是一个带真实回调地址的最小 RP（不是库）：`:8080` 用 `demo-web`，`:8081` 用 `demo-app`。它发起带 PKCE 的重定向、在 `/callback` 校验 state 并交换授权码、调用 UserInfo 展示身份，`/logout` 调 `/end_session`。
+`cmd/demo-rp` 是一个带真实回调地址的最小 RP（不是库）：`:8080` 用 `demo-web`，`:8081` 用 `demo-app`。它发起带 PKCE 的重定向、在 `/callback` 校验 state 并交换授权码、调用 UserInfo 展示身份，`/logout` 调 `/session/end`。
 
 ```sh
 moon run cmd/server --target native
@@ -162,24 +162,24 @@ GitHub Actions 在 main 推送、PR 和手动触发时，使用固定的 MoonBit
 | --- | --- |
 | GET /.well-known/openid-configuration | 从实际配置与已实现能力生成：授权类型、响应类型与模式、RS256/ES256、scope 列表、客户端认证方式、DPoP 算法 |
 | GET /jwks | RSA 公钥，不含私钥 |
-| GET /authorize | 按客户端校验回调与 scope；code 与三种 hybrid；`query`/`fragment`/`form_post`；支持 `request_uri`（PAR）与 `request`（JAR）；`prompt=none`/`login`/`consent` 与 `max_age`；参数错误经可信 `redirect_uri` 返回（带 `state`）；JARM 签名响应（`query.jwt`/`fragment.jwt`/`form_post.jwt`）；创建浏览器绑定的登录交互 |
+| GET /auth | 按客户端校验回调与 scope；code 与三种 hybrid；`query`/`fragment`/`form_post`；支持 `request_uri`（PAR）与 `request`（JAR）；`prompt=none`/`login`/`consent` 与 `max_age`；参数错误经可信 `redirect_uri` 返回（带 `state`）；JARM 签名响应（`query.jwt`/`fragment.jwt`/`form_post.jwt`）；创建浏览器绑定的登录交互 |
 | POST /login | 账号适配器校验 PBKDF2 密码；明确允许/拒绝授权；检查 interaction、HttpOnly cookie 与 Origin |
 | POST /token | 七种授权类型：authorization_code、refresh_token、client_credentials、device_code、CIBA（`urn:openid:params:grant-type:ciba`）、token exchange（`urn:ietf:params:oauth:grant-type:token-exchange`）、pre-authorized_code（`urn:ietf:params:oauth:grant-type:pre-authorized_code`）；六种客户端认证方式；Access Token 为 RS256 JWT，可带 DPoP 绑定（`cnf.jkt`）；`resource` 指示符决定 `aud`（RFC 8707，可重复，多个资源时是数组） |
-| POST /revoke | RFC 7009 撤销，需客户端认证；只能撤销自己名下的令牌，未知令牌也返回 200 |
-| POST /introspect | RFC 7662 内省，需 confidential 客户端认证，只回应自己名下的令牌；客户端登记了 `introspection_signed_response_alg` 时返回签名 JWT（`application/jwt`） |
-| POST /par | RFC 9126 推送授权请求；客户端认证后返回 90 秒一次性 `request_uri` |
-| POST /device_authorization、GET/POST /device | RFC 8628 设备流：返回 `device_code`/`user_code`，用户在验证页批准或拒绝 |
-| POST /bc-authorize | CIBA：带 `login_hint` 开启后台认证请求，返回 `auth_req_id`/`expires_in`/`interval`；用户离开通道批准后，客户端用 `/token` 轮询取令牌。宿主通过 `ciba_approve` 记录审批结果。支持 `poll`（默认）、`ping` 与 `push` 三种交付模式（`ciba_delivery_modes`），后两种需要客户端的 `client_notification_endpoint` 与 `client_notification_token`；引擎只给出 `CibaDelivery`，真正投递由宿主完成 |
-| POST /register、GET/PUT/DELETE /register/:id | RFC 7591/7592 动态注册与管理，注册后立即可用于授权与令牌流程 |
-| GET /end_session | RP 发起退出：校验已登记的 `post_logout_redirect_uri` 与 `id_token_hint`，结束会话、向注册了 `backchannel_logout_uri` 的客户端发送注销令牌并发重定向 |
-| GET /userinfo | 需带 `openid` scope 的 Access Token（否则 `insufficient_scope` 与 403）；可用 `scope` 收窄、用 `claims` 逐项点名（与授权请求同一套解析，`essential` 缺失即 400；空成员表示不点名）；DPoP 绑定的令牌必须附匹配 proof（含 `ath`），证书绑定的令牌必须附匹配证书 |
+| POST /token/revocation | RFC 7009 撤销，需客户端认证；只能撤销自己名下的令牌，未知令牌也返回 200 |
+| POST /token/introspection | RFC 7662 内省，需 confidential 客户端认证，只回应自己名下的令牌；客户端登记了 `introspection_signed_response_alg` 时返回签名 JWT（`application/jwt`） |
+| POST /request | RFC 9126 推送授权请求；客户端认证后返回 90 秒一次性 `request_uri` |
+| POST /device/auth、GET/POST /device | RFC 8628 设备流：返回 `device_code`/`user_code`，用户在验证页批准或拒绝 |
+| POST /backchannel | CIBA：带 `login_hint` 开启后台认证请求，返回 `auth_req_id`/`expires_in`/`interval`；用户离开通道批准后，客户端用 `/token` 轮询取令牌。宿主通过 `ciba_approve` 记录审批结果。支持 `poll`（默认）、`ping` 与 `push` 三种交付模式（`ciba_delivery_modes`），后两种需要客户端的 `client_notification_endpoint` 与 `client_notification_token`；引擎只给出 `CibaDelivery`，真正投递由宿主完成 |
+| POST /reg、GET/PUT/DELETE /reg/:id | RFC 7591/7592 动态注册与管理，注册后立即可用于授权与令牌流程 |
+| GET /session/end | RP 发起退出：校验已登记的 `post_logout_redirect_uri` 与 `id_token_hint`，结束会话、向注册了 `backchannel_logout_uri` 的客户端发送注销令牌并发重定向 |
+| GET /me | 需带 `openid` scope 的 Access Token（否则 `insufficient_scope` 与 403）；可用 `scope` 收窄、用 `claims` 逐项点名（与授权请求同一套解析，`essential` 缺失即 400；空成员表示不点名）；DPoP 绑定的令牌必须附匹配 proof（含 `ath`），证书绑定的令牌必须附匹配证书 |
 | GET /health | 阶段自述与客户端/账号数量，供本地与 CI 探测 |
 | GET /metrics | Prometheus 文本（`moon_oidc_events_total{event="..."}`）：引擎上报的事件（`token.issued`、`refresh.issued`、`credential.*`）与宿主按错误码计数的失败（`oauth.error.*`） |
 | GET /.well-known/openid-credential-issuer | OID4VCI 发现文档：`credential_issuer`、`credential_endpoint`、`credential_configurations_supported` |
 | POST /credential | 用带 `c_nonce` 的 Access Token 换取凭证：`proof` 必须是内联 JWK 的 JWS（ES256/RS256/PS256），`aud` 为本 issuer、`nonce` 未用过；成功后返回新 `c_nonce`。凭证以 `cnf.jwk` 绑定到该 proof 的密钥；配置了 `selective` 的声明以 `vc+sd-jwt` 下发（披露附在签发 JWT 之后），配置了 `doc_type` 的以 `mso_mdoc` 下发（CBOR 文档，每条声明带盐并进 MSO 摘要，COSE_Sign1 签名）。部署当下无法签发时可回 202 + `transaction_id`，钱包带上该 id 轮询同一端点（无需 proof），就绪后 200 返回凭证 |
 | GET /credential_offer/:id | OID4VCI §4.1.2：兑现凭据 offer 的 URI，返回 store 里的 offer 文档；记录一次性读取、120 秒过期 |
 
-登录交互有效 300 秒，授权码 60 秒，Access Token 600 秒（RS256 JWT，含 `aud`/`scope`/`client_id`/`jti`，会话流带 `sid`），Refresh Token 30 天且每次刷新轮换，浏览器会话 8 小时；PAR 的 `request_uri` 90 秒一次性，device code 10 分钟。同一浏览器登录一次后，后续授权请求复用会话：已记住同意的客户端直接发码，未记住的只显示同意页（不再要密码）。退出只结束浏览器会话，不会让已签发的 JWT 立即失效。交互/code/access/refresh 均使用 OS 256-bit 随机数，熵源失败即停止；授权码重放会撤销关联 Access Token，Refresh Token 重放会撤销整个 token family。DPoP（ES256）绑定写入 `cnf.jkt`，绑定的 access/refresh 令牌必须带匹配 proof，proof 重放被拒绝。登录最多 5 次密码尝试；请求读取有大小与超时限制，重复参数被拒绝，状态设有数量上限及过期清理。服务不记录密码或凭据。
+默认 TTL 与上游一致且可在配置的 `ttl` 里覆盖：登录交互 3600 秒，授权码 60 秒，Access Token 与 ID Token 3600 秒（RS256 JWT，含 `aud`/`scope`/`client_id`/`jti`，会话流带 `sid`），Refresh Token 14 天且每次刷新轮换，浏览器会话 14 天；PAR 的 `request_uri` 90 秒一次性，device code 10 分钟。同一浏览器登录一次后，后续授权请求复用会话：已记住同意的客户端直接发码，未记住的只显示同意页（不再要密码）。退出只结束浏览器会话，不会让已签发的 JWT 立即失效。交互/code/access/refresh 均使用 OS 256-bit 随机数，熵源失败即停止；授权码重放会撤销关联 Access Token，Refresh Token 重放会撤销整个 token family。DPoP（ES256）绑定写入 `cnf.jkt`，绑定的 access/refresh 令牌必须带匹配 proof，proof 重放被拒绝。登录最多 5 次密码尝试；请求读取有大小与超时限制，重复参数被拒绝，状态设有数量上限及过期清理。服务不记录密码或凭据。
 
 单元测试（264 项，含 `tests/differential` 的 7 条差分场景）覆盖 RFC 7636 附录 B 哈希向量、RFC 7914 的 PBKDF2-HMAC-SHA256 向量、配置解析与冲突、账号认证与 scope 资料映射、交互/code/access 过期、一次性消费、重试限制、scope 和 NumericDate 数字编码、ID Token claims 集与 `c_hash`/`at_hash`、hybrid 与响应模式、六种客户端认证、PAR/JAR、动态注册、device 四态、会话与 back-channel logout、DPoP、快照/恢复与换 Store 实现、OID4VCI 的 SD-JWT 披露、`kb-jwt` 展示校验与 mdoc（CBOR/COSE_Sign1）签发校验，以及已消费码不复活、已用码墓标、密钥记录重生成与轮换窗口；规范条款与测试的对应关系见 `docs/CONFORMANCE.md`。独立 HTTP 客户端另验证 state/nonce、公钥验签、issuer/audience/exp、UserInfo、错误密码、跨浏览器/Origin、错误 verifier、客户端/回调绑定、拒绝授权、篡改 JWT、重复参数、重放，以及多账号 sub/资料、第二客户端 scope 隔离、跨客户端换码、confidential client 认证与 401 语义。scripts/smoke.py 为同一客户端验证的兼容入口。
 

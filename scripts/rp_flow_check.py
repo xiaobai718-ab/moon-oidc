@@ -117,7 +117,7 @@ def follow_to_callback(browser, start_url, provider):
     status, _, headers = browser.get(start_url)
     assert status == 302, (start_url, status)
     authorize_url = headers['Location']
-    assert authorize_url.startswith(provider + '/authorize?'), authorize_url
+    assert authorize_url.startswith(provider + '/auth?'), authorize_url
     return authorize_url
 
 
@@ -186,7 +186,7 @@ def main():
             checks.append('second app reuses the session and its own scope')
             # Logout from the first app ends the browser session.
             status, _, headers = browser.get('http://127.0.0.1:8080/logout')
-            assert status == 302 and '/end_session' in headers['Location'], (status, headers)
+            assert status == 302 and '/session/end' in headers['Location'], (status, headers)
             status, _, headers = browser.get(headers['Location'])
             assert status == 302 and headers['Location'].startswith(
                 'http://127.0.0.1:8080/after-logout'), (status, headers)

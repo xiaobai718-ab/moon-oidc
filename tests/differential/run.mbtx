@@ -187,7 +187,7 @@ fn authorize_url(
   for pair in extra {
     fields.push(pair)
   }
-  issuer + "/authorize?" + form_encode(fields)
+  issuer + "/auth?" + form_encode(fields)
 }
 
 ///| Resolve the login interaction and return the code from the redirect.
@@ -463,7 +463,7 @@ fn main {
       let (userinfo_status, _, userinfo_body) = fetch(
         client,
         @http.RequestMethod::Get,
-        issuer + "/userinfo",
+        issuer + "/me",
         "",
         bearer,
       )
@@ -478,7 +478,7 @@ fn main {
       let (post_status, _, _) = fetch(
         client,
         @http.RequestMethod::Post,
-        issuer + "/userinfo",
+        issuer + "/me",
         "",
         bearer,
       )

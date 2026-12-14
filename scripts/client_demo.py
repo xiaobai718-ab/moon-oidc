@@ -67,7 +67,7 @@ class Client:
             response_type='code', scope='openid profile email',
             code_challenge=b64(hashlib.sha256(verifier.encode()).digest()),
             code_challenge_method='S256', state=secrets.token_urlsafe(16), nonce=secrets.token_urlsafe(16))
-        status, html, _ = self.request('/authorize?' + urllib.parse.urlencode(params) + extra)
+        status, html, _ = self.request('/auth?' + urllib.parse.urlencode(params) + extra)
         assert status == 200, (status, html)
         interaction = re.search("name='interaction' value='([^']+)'", html).group(1)
         return params, verifier, interaction
@@ -86,7 +86,7 @@ class Client:
         params = dict(client_id=client_id, redirect_uri=redirect_uri, response_type='code',
             scope=scope, code_challenge=b64(hashlib.sha256(verifier.encode()).digest()),
             code_challenge_method='S256', state=secrets.token_urlsafe(16), nonce=secrets.token_urlsafe(16))
-        status, html, _ = self.request('/authorize?' + urllib.parse.urlencode(params))
+        status, html, _ = self.request('/auth?' + urllib.parse.urlencode(params))
         return status, html, params, verifier
     def exchange_for(self, client_id, redirect_uri, code, verifier):
         status, body, _ = self.request('/token', dict(grant_type='authorization_code',
@@ -109,7 +109,7 @@ def scenario_m2(base):
         code = urllib.parse.parse_qs(urllib.parse.urlparse(headers['Location']).query)['code'][0]
         status, tokens = client.exchange_for(web[0], web[1], code, verifier)
         assert status == 200, (username, tokens)
-        status, body, _ = client.request('/userinfo',
+        status, body, _ = client.request('/me',
             headers={'Authorization': 'Bearer ' + tokens['access_token']})
         assert status == 200
         profiles[username] = json.loads(body)
@@ -131,7 +131,7 @@ def scenario_m2(base):
     code = urllib.parse.parse_qs(urllib.parse.urlparse(headers['Location']).query)['code'][0]
     status, tokens = client.exchange_for(app[0], app[1], code, verifier)
     assert status == 200, tokens
-    status, body, _ = client.request('/userinfo',
+    status, body, _ = client.request('/me',
         headers={'Authorization': 'Bearer ' + tokens['access_token']})
     info = json.loads(body)
     assert info['sub'] == 'demo-user' and info['name'] == 'Alice (local demo)'
@@ -141,7 +141,7 @@ def scenario_m2(base):
     params = dict(client_id=app[0], redirect_uri=app[1], response_type='code',
         scope='openid profile email', code_challenge=b64(hashlib.sha256(verifier.encode()).digest()),
         code_challenge_method='S256')
-    status, _, headers = client.request('/authorize?' + urllib.parse.urlencode(params))
+    status, _, headers = client.request('/auth?' + urllib.parse.urlencode(params))
     # RFC 6749 §4.1.2.1: a trusted client learns about a parameter error through
     # its own redirect_uri, so the answer is a redirect and not a local 400.
     location = urllib.parse.urlparse(headers['Location'])
@@ -226,10 +226,10 @@ def scenario_m4(base):
         client_id='demo-web', refresh_token=rotated['refresh_token']))
     assert status == 400, 'rotated token survived a replay'
     checks.append('refresh replay revokes the token family')
-    status, _, _ = client.request('/revoke', dict(token=rotated['access_token'],
+    status, _, _ = client.request('/token/revocation', dict(token=rotated['access_token'],
         token_type_hint='access_token', client_id='demo-web'))
     assert status == 200
-    assert client.request('/userinfo',
+    assert client.request('/me',
         headers={'Authorization': 'Bearer ' + rotated['access_token']})[0] == 401
     checks.append('revocation takes effect for UserInfo')
     return checks
@@ -245,7 +245,7 @@ def scenario(base, password):
         'urn:ietf:params:oauth:grant-type:token-exchange',
         'urn:ietf:params:oauth:grant-type:pre-authorized_code'}, metadata['grant_types_supported']
     assert metadata['backchannel_token_delivery_modes_supported'] == ['poll']
-    assert metadata['backchannel_authentication_endpoint'] == base + '/bc-authorize'
+    assert metadata['backchannel_authentication_endpoint'] == base + '/backchannel'
     status, body, _ = client.request('/jwks')
     jwks = json.loads(body)
     assert status == 200 and set(jwks['keys'][0]) == {'kty', 'n', 'e', 'use', 'alg', 'kid'}
@@ -265,10 +265,10 @@ def scenario(base, password):
     status, tokens = client.exchange(code, verifier)
     assert status == 200 and tokens['token_type'] == 'Bearer'
     claims = verify_id_token(tokens['id_token'], jwks, base, params['nonce'])
-    status, body, _ = client.request('/userinfo', headers={'Authorization': 'Bearer ' + tokens['access_token']})
+    status, body, _ = client.request('/me', headers={'Authorization': 'Bearer ' + tokens['access_token']})
     info = json.loads(body)
     assert status == 200 and info['sub'] == claims['sub'] and info['email'] == 'alice@example.test'
-    assert client.request('/userinfo', headers={'Authorization': 'Bearer invalid'})[0] == 401
+    assert client.request('/me', headers={'Authorization': 'Bearer invalid'})[0] == 401
     # Tampering is rejected by independent client verification.
     parts = tokens['id_token'].split('.')
     changed = dict(claims, sub='attacker')
@@ -277,7 +277,7 @@ def scenario(base, password):
     except AssertionError: pass
     else: raise AssertionError('Tampered ID Token accepted')
     assert client.exchange(code, verifier)[0] == 400
-    assert client.request('/userinfo', headers={'Authorization': 'Bearer ' + tokens['access_token']})[0] == 401
+    assert client.request('/me', headers={'Authorization': 'Bearer ' + tokens['access_token']})[0] == 401
     checks = ['login+consent', 'state+nonce', 'S256 exchange', 'independent RS256+claims verification',
         'UserInfo with issued access token', 'wrong password', 'browser binding', 'Origin rejection',
         'tampered JWT rejection', 'code replay rejection and access revocation']
@@ -300,7 +300,7 @@ def scenario(base, password):
     _, _, i = denier.start()
     status, _, h = denier.login(i, password=password, consent='no')
     assert status == 302 and 'error=access_denied' in h['Location'] and 'code=' not in h['Location']
-    assert client.request('/authorize?client_id=demo-web&client_id=evil')[0] == 400
+    assert client.request('/auth?client_id=demo-web&client_id=evil')[0] == 400
     checks += ['consent denial', 'duplicate parameter rejection']
     checks += scenario_m2(base)
     checks += scenario_m4(base)

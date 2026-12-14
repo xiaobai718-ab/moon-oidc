@@ -144,7 +144,7 @@ async fn exchange_code(
 
 ///|
 async fn userinfo(config : Config, access_token : String) -> Json {
-  let response = @http.get(config.provider + "/userinfo", headers={
+  let response = @http.get(config.provider + "/me", headers={
     "Authorization": "Bearer " + access_token,
   }) catch {
     _ => return { "error": "network_error" }
@@ -181,7 +181,7 @@ async fn main {
           let state = random_id()
           flows[state] = { verifier, }
           let location = config.provider +
-            "/authorize?client_id=" +
+            "/auth?client_id=" +
             form_encode(config.client_id) +
             "&redirect_uri=" +
             form_encode(config.redirect_uri) +
@@ -263,7 +263,7 @@ async fn main {
           }
         } else if req.meth == Get && path == "/logout" {
           let location = config.provider +
-            "/end_session?client_id=" +
+            "/session/end?client_id=" +
             form_encode(config.client_id) +
             "&post_logout_redirect_uri=" +
             form_encode("http://127.0.0.1:" + config.port + "/after-logout") +

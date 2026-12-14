@@ -40,9 +40,9 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
   defaults; `Provider::new(routes~)` carries them; discovery metadata and the reference
   host's dispatch/audience checks read the same table; the configuration file accepts a
   `"routes"` object and refuses paths that do not start with `/`, carry a query, or collide.
-- **Still to do**: `config/demo.json` deliberately pins the legacy paths so the existing
-  Python integration scripts and README examples keep working; the demo, scripts and README
-  should be moved to the upstream paths next.
+- **Also done**: `config/demo.json` no longer pins the legacy paths; `scripts/*.py`,
+  `cmd/demo-rp` and the README endpoint table/examples were moved to the upstream paths, so
+  the default deployment now serves what upstream serves.
 
 ## D-002 — Artifact TTLs differ from the upstream defaults
 

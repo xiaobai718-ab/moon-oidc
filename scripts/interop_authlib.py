@@ -114,11 +114,11 @@ def main():
                 hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode()
             state = secrets.token_urlsafe(16)
             authorize_url, _ = session.create_authorization_url(
-                base + '/authorize', state=state, code_challenge=challenge,
+                base + '/auth', state=state, code_challenge=challenge,
                 code_challenge_method='S256')
             status, page, headers = request(authorize_url)
             assert status == 200 and "name='interaction'" in page, (status, page[:200])
-            checks.append('Authlib authorization request accepted by /authorize')
+            checks.append('Authlib authorization request accepted by /auth')
             interaction = re.search("name='interaction' value='([^']+)'", page).group(1)
             status, _, headers = request(base + '/login', dict(
                 interaction=interaction, username='alice',
@@ -141,7 +141,7 @@ def main():
             assert claims['aud'] == 'demo-web', claims
             assert claims['sub'] == 'demo-user', claims
             checks.append('Authlib verified the RS256 ID Token against JWKS')
-            status, body, _ = request(base + '/userinfo', headers={
+            status, body, _ = request(base + '/me', headers={
                 'Authorization': 'Bearer ' + token['access_token']})
             assert status == 200, (status, body)
             info = json.loads(body)
@@ -152,11 +152,11 @@ def main():
             assert refreshed.get('access_token'), refreshed
             assert refreshed.get('refresh_token') != token.get('refresh_token')
             checks.append('Authlib refreshed and rotated the token')
-            status, _, _ = request(base + '/revoke', dict(
+            status, _, _ = request(base + '/token/revocation', dict(
                 token=refreshed['access_token'],
                 token_type_hint='access_token', client_id='demo-web'))
             assert status == 200, status
-            status, _, _ = request(base + '/userinfo', headers={
+            status, _, _ = request(base + '/me', headers={
                 'Authorization': 'Bearer ' + refreshed['access_token']})
             assert status == 401, status
             checks.append('Authlib revocation removed access')

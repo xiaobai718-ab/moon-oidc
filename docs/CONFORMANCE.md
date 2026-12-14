@@ -108,7 +108,7 @@
 
 | 条款 | 要求 | 证据 | 状态 |
 | --- | --- | --- | --- |
-| §3.1/3.2 | `/device_authorization` 返回 `device_code`/`user_code`/`verification_uri` | `device authorization polls pending, slow_down and then issues tokens` | ✅ |
+| §3.1/3.2 | `/device/auth` 返回 `device_code`/`user_code`/`verification_uri` | `device authorization polls pending, slow_down and then issues tokens` | ✅ |
 | §3.4 | `authorization_pending` → `slow_down` → 成功 | 同测试 | ✅ |
 | §3.4 | `access_denied`、`expired_token` | `device authorization reports access_denied and expired_token` | ✅ |
 | §3.4 | device code 绑定请求它的客户端 | `device token is bound to the client that requested it` | ✅ |
@@ -118,7 +118,7 @@
 
 | 条款 | 要求 | 证据 | 状态 |
 | --- | --- | --- | --- |
-| §7.1 | `/bc-authorize` 返回 `auth_req_id`/`expires_in`/`interval`，客户端必须先通过客户端认证 | `an approved backchannel request yields tokens when the client polls`（`s22_wbtest.mbt`） | ✅ |
+| §7.1 | `/backchannel` 返回 `auth_req_id`/`expires_in`/`interval`，客户端必须先通过客户端认证 | `an approved backchannel request yields tokens when the client polls`（`s22_wbtest.mbt`） | ✅ |
 | §7.1 | 必须带一个指名用户的 hint（本实现为 `login_hint`），否则 `invalid_request` | `a backchannel request needs a hint and a registered scope` | ✅ |
 | §10.1 | 轮询：未批准 `authorization_pending`；过快 `slow_down` 并扩大间隔；拒绝 `access_denied`；过期 `expired_token` | 同两条 | ✅ |
 | §7.1 | `requested_expiry` 只能缩短生命周期；非正数 → `invalid_request` | `a backchannel request needs a hint and a registered scope` | ✅ |
@@ -155,7 +155,7 @@
 
 | 条款 | 要求 | 证据 | 状态 |
 | --- | --- | --- | --- |
-| PAR §2.1 | `/par` 返回 `request_uri` 与 `expires_in` | `pushed authorization requests are one-time and preserve the request` | ✅ |
+| PAR §2.1 | `/request` 返回 `request_uri` 与 `expires_in` | `pushed authorization requests are one-time and preserve the request` | ✅ |
 | PAR §2.2 | `request_uri` 一次性 | 同测试 | ✅ |
 | PAR §2.2 | 绑定推送它的客户端，90 秒过期 | `pushed authorization is bound to its client and expires` | ✅ |
 | PAR §2.3 | 授权端点只使用存储参数 | `request_uri parameters cannot be tampered with at authorize`（`cmd/server`） | ✅ |
@@ -193,7 +193,7 @@
 | RP-Initiated Logout §2 | `id_token_hint` 验签、issuer、过期 | `id_token_hint verifies signature issuer and expiry`（`cmd/server`） | ✅ |
 | RP-Initiated Logout §2 | `post_logout_redirect_uri` 必须已登记：未登记的值、未知客户端、只给出其中一项都拒绝 | `a post_logout_redirect_uri must be one the client registered`（`cmd/server`） | ✅ |
 | — | 会话/同意跨重启保留 | `sessions and consents survive a restart` | ✅ |
-| OIDC Session Management / `session_bound_tokens` | 开启后，带 `sid` 的 access/refresh 令牌随浏览器会话结束而失效（`/userinfo` 返回 `invalid_token`、刷新返回 `invalid_grant`、内省 `active:false`）；不开时保持“退出只结束会话”的旧语义 | `a session-bound token stops working when the session ends`、`without session binding a token outlives the browser session`（`s21_wbtest.mbt`） | ✅ |
+| OIDC Session Management / `session_bound_tokens` | 开启后，带 `sid` 的 access/refresh 令牌随浏览器会话结束而失效（`/me` 返回 `invalid_token`、刷新返回 `invalid_grant`、内省 `active:false`）；不开时保持“退出只结束会话”的旧语义 | `a session-bound token stops working when the session ends`、`without session binding a token outlives the browser session`（`s21_wbtest.mbt`） | ✅ |
 
 ### 2.10 JWT 客户端认证（RFC 7519 / RFC 7523）与 mTLS
 
@@ -246,8 +246,8 @@
 | §2.2 | 无效/未登记的资源 → `invalid_target`（参数错误仍经可信 `redirect_uri` 返回） | `an unregistered or malformed resource is invalid_target` | ✅ |
 | §2.2 | token 请求可以重中已授予的资源，但不得换成另一个 | `the token request cannot substitute another resource`、`a refresh cannot move to another resource` | ✅ |
 | §2.2 | 刷新与轮换保留 audience；`client_credentials` 可在 token 请求里指定资源 | `an authorized resource becomes the access token audience`、`client_credentials names its resource server` | ✅ |
-| — | `aud` 为资源的令牌不能用于 `/userinfo`（它是资源令牌，不是身份令牌） | `an authorized resource becomes the access token audience` | ✅ |
-| §2.2 | device 流也接受 `resource`（`/device_authorization`），未登记同样 `invalid_target` | `the device grant carries its resource into the access token`（`s15_wbtest.mbt`） | ✅ |
+| — | `aud` 为资源的令牌不能用于 `/me`（它是资源令牌，不是身份令牌） | `an authorized resource becomes the access token audience` | ✅ |
+| §2.2 | device 流也接受 `resource`（`/device/auth`），未登记同样 `invalid_target` | `the device grant carries its resource into the access token`（`s15_wbtest.mbt`） | ✅ |
 | §2 | 一个请求可以点名多个资源；重复同一个 URI 只算一次 | `a repeated resource is one audience`（`s15_wbtest.mbt`） | ✅ |
 | §2.2 | 多资源令牌的 `aud` 是数组（RFC 7519 §4.1.3）；单资源仍是字符串，与旧行为一致 | `a grant for two resources carries both in aud`、`client_credentials can name several resources` | ✅ |
 | §2.2 | token 请求重复的资源集合必须与授权时一致（顺序无关）；只重复一部分也是另一种 audience | `the token request repeats the granted resource set` | ✅ |
@@ -364,7 +364,7 @@
 | 请求未登记的资源指示符 / 畸形资源 | `invalid_target`，经 `redirect_uri` 返回 | `an unregistered or malformed resource is invalid_target` |
 | token 请求换成另一个资源 | `invalid_target` | `the token request cannot substitute another resource` |
 | 刷新换成另一个资源 | `invalid_target`，且不消耗刷新令牌 | `a refresh cannot move to another resource` |
-| 用资源令牌调 `/userinfo` | `invalid_token` | `an authorized resource becomes the access token audience` |
+| 用资源令牌调 `/me` | `invalid_token` | `an authorized resource becomes the access token audience` |
 | token 请求只重复了多资源授权的一部分 | `invalid_target` | `the token request repeats the granted resource set` |
 | 多资源授权里有一个未登记的资源 | `invalid_target`（整单拒绝，不静默缩窄） | `client_credentials can name several resources` |
 | 表单里重复 `resource` 以外的参数 | 400 参数错误 | `parse_form accepts repeated resource parameters only`（`cmd/server`） |
