@@ -12,9 +12,9 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | status | count |
 | --- | --- |
 | verified | 0 |
-| implemented-unverified | 50 |
+| implemented-unverified | 53 |
 | partial | 42 |
-| missing | 28 |
+| missing | 25 |
 | blocked | 0 |
 | **total** | **120** |
 
@@ -23,10 +23,10 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | dimension | total | verified | implemented-unverified | partial | missing | blocked |
 | --- | --- | --- | --- | --- | --- | --- |
 | feature | 29 | 0 | 11 | 14 | 4 | 0 |
-| endpoint | 17 | 0 | 11 | 3 | 3 | 0 |
+| endpoint | 17 | 0 | 12 | 3 | 2 | 0 |
 | grant | 6 | 0 | 6 | 0 | 0 | 0 |
 | response_mode | 5 | 0 | 3 | 1 | 1 | 0 |
-| response_type | 4 | 0 | 2 | 0 | 2 | 0 |
+| response_type | 4 | 0 | 4 | 0 | 0 | 0 |
 | model | 17 | 0 | 11 | 6 | 0 | 0 |
 | adapter | 2 | 0 | 0 | 2 | 0 | 0 |
 | config | 27 | 0 | 4 | 11 | 12 | 0 |
@@ -77,7 +77,7 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | `endpoint.userinfo` | stable | **partial** | lib/actions/userinfo.js | GET /userinfo (flow.mbt, cmd/server/main.mbt) | GET only; CORS and POST are missing. |
 | `endpoint.jwks` | stable | **implemented-unverified** | lib/actions/jwks.js | GET /jwks (keystore.mbt, cmd/server/main.mbt) |  |
 | `endpoint.discovery_openid` | stable | **implemented-unverified** | lib/actions/discovery.js; /.well-known/openid-configuration | GET /.well-known/openid-configuration (config.mbt) |  |
-| `endpoint.discovery_oauth` | stable | **missing** | lib/actions/discovery.js; /.well-known/oauth-authorization-server |  |  |
+| `endpoint.discovery_oauth` | stable | **implemented-unverified** | lib/actions/discovery.js; /.well-known/oauth-authorization-server | GET /.well-known/oauth-authorization-server (same handler as openid-configuration) (cmd/server/main.mbt) | RFC 8414 metadata route served by the reference host from the same metadata document upstream uses. |
 | `endpoint.registration` | stable | **implemented-unverified** | lib/actions/registration.js | POST /register, GET/PUT/DELETE /register/:id (cmd/server/registration.mbt) |  |
 | `endpoint.revocation` | stable | **implemented-unverified** | lib/actions/revocation.js | POST /revoke (flow.mbt, cmd/server/main.mbt) |  |
 | `endpoint.introspection` | stable | **implemented-unverified** | lib/actions/introspection.js | POST /introspect (flow.mbt, introspection.mbt, cmd/server/main.mbt) |  |
@@ -116,8 +116,8 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | --- | --- | --- | --- | --- | --- |
 | `response_type.code` | stable | **implemented-unverified** | lib/helpers/defaults.js#responseTypes | code (authorization.mbt) |  |
 | `response_type.code_id_token` | stable | **implemented-unverified** | lib/helpers/defaults.js#responseTypes | code id_token (+ token variants) (authorization.mbt, flow.mbt) |  |
-| `response_type.id_token` | stable | **missing** | lib/helpers/defaults.js#responseTypes includes 'id_token' |  |  |
-| `response_type.none` | stable | **missing** | lib/helpers/defaults.js#responseTypes includes 'none' |  |  |
+| `response_type.id_token` | stable | **implemented-unverified** | lib/helpers/defaults.js#responseTypes includes 'id_token' | response_type=id_token (and id_token token), nonce required, fragment default (authorization.mbt, flow.mbt) | Implicit ID Token without a code: delivered in the fragment by default, nonce required (OIDC Core 3.2.2.1), no c_hash when no code is issued, at_hash when an access token accompanies it. |
+| `response_type.none` | stable | **implemented-unverified** | lib/helpers/defaults.js#responseTypes includes 'none' | response_type=none (must stand alone; state only) (authorization.mbt, flow.mbt) | Authorization-only response: `none` stands alone and the response carries state (and session_state when a session exists) with no code or token. |
 
 ## model
 

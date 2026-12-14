@@ -96,8 +96,10 @@ fn response_mode_kind(mode : String) -> String? {
 /// The response-type set after validation. Only combinations that include
 /// `code` are in this profile; `id_token` and `token` select hybrid responses.
 priv struct ResponseTypeSpec {
+  code : Bool
   id_token : Bool
   token : Bool
+  none : Bool
 }
 
 ///|
@@ -180,16 +182,28 @@ fn Provider::validate_authorization_params(
   guard !request.scope.is_blank() else {
     return Err(oauth_error("invalid_request", "scope is required"))
   }
-  // RFC 7636 + RFC 9700 §2.1.1: a public client must send a challenge; a confidential
-  // client may omit PKCE entirely unless the deployment's policy says otherwise. A
-  // challenge that *is* present is always validated below, required or not.
+  // RFC 6749 3.1.1 / OIDC Core 3.1.2.1: parse the response type set first, because PKCE,
+  // nonce and FAPI requirements all depend on which components it asks for.
+  let response_type = match parse_response_type(request.response_type) {
+    Some(response_type) => response_type
+    None =>
+      return Err(
+        oauth_error(
+          "unsupported_response_type", "Only code, id_token and none response types (and their hybrid combinations) are in this profile",
+        ),
+      )
+  }
+  // RFC 7636 + RFC 9700 §2.1.1: PKCE protects the code exchange. It applies when a code
+  // is requested; a public client must send a challenge, a confidential client may omit
+  // PKCE entirely unless the deployment's policy says otherwise. A challenge that *is*
+  // present is always validated below, required or not.
   let pkce_required = self.requires_pkce(client)
-  if pkce_required {
+  if response_type.code && pkce_required {
     guard !request.code_challenge.is_blank() else {
       return Err(oauth_error("invalid_request", "code_challenge is required"))
     }
   }
-  let has_challenge = !request.code_challenge.is_blank()
+  let has_challenge = response_type.code && !request.code_challenge.is_blank()
   if has_challenge {
     guard !request.code_challenge_method.is_blank() else {
       return Err(
@@ -197,18 +211,10 @@ fn Provider::validate_authorization_params(
       )
     }
   }
-  let response_type = match parse_response_type(request.response_type) {
-    Some(response_type) => response_type
-    None =>
-      return Err(
-        oauth_error(
-          "unsupported_response_type", "Only code and code hybrid response types are in this profile",
-        ),
-      )
-  }
   // A FAPI deployment takes the plain code response type only: the front channel
   // carries nothing but the code.
-  guard !self.fapi || (!response_type.id_token && !response_type.token) else {
+  guard !self.fapi ||
+    (response_type.code && !response_type.id_token && !response_type.token) else {
     return Err(
       oauth_error(
         "invalid_request", "This deployment requires the code response type",
@@ -360,27 +366,40 @@ pub fn authorization_details_grant(
 }
 
 ///|
-/// Parse an OIDC response_type as an order-independent set. `code` is required
-/// by this profile; duplicate or unknown values are a request error.
+/// Parse an OIDC response_type as an order-independent set. `code`, `id_token` and
+/// `token` combine freely; `none` must stand alone; a duplicate or unknown value is a
+/// request error. Bare `token` (no code, no ID Token) is not in this profile.
 fn parse_response_type(value : String) -> ResponseTypeSpec? {
   let mut code = false
   let mut id_token = false
   let mut token = false
+  let mut none = false
+  let mut parts = 0
   for part in value.split(" ") {
+    parts += 1
     match part.to_owned() {
       "code" => if code { return None } else { code = true }
       "id_token" => if id_token { return None } else { id_token = true }
       "token" => if token { return None } else { token = true }
+      "none" => if none { return None } else { none = true }
       _ => return None
     }
   }
-  guard code else { return None }
-  Some({ id_token, token, })
+  // RFC 6749 3.1.1: `none` is the absence of a response; it cannot be combined.
+  guard !none || parts == 1 else { return None }
+  guard code || id_token || none else { return None }
+  Some({ code, id_token, token, none, })
 }
 
 ///|
 fn ResponseTypeSpec::value(self : ResponseTypeSpec) -> String {
-  let parts : Array[String] = ["code"]
+  if self.none {
+    return "none"
+  }
+  let parts : Array[String] = []
+  if self.code {
+    parts.push("code")
+  }
   if self.id_token {
     parts.push("id_token")
   }

@@ -233,7 +233,13 @@ async fn main {
           })
         } else if req.meth == Get && path == "/metrics" {
           respond_text(conn, metrics.prometheus())
-        } else if req.meth == Get && path == "/.well-known/openid-configuration" {
+        } else if req.meth == Get &&
+          (
+            path == "/.well-known/openid-configuration" ||
+            path == "/.well-known/oauth-authorization-server"
+          ) {
+          // RFC 8414 and OIDC Discovery serve the same metadata document, as upstream
+          // does: both routes go through the one handler.
           respond(conn, 200, metadata)
         } else if req.meth == Get && path == routes.jwks() {
           respond(conn, 200, jwks)

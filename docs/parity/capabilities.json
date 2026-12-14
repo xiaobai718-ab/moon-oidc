@@ -373,9 +373,10 @@
       "dimension": "endpoint",
       "classification": "stable",
       "upstream": { "ref": "lib/actions/discovery.js; /.well-known/oauth-authorization-server" },
-      "moonoidc": { "source": [], "entry": null },
-      "status": "missing",
-      "remaining": ["RFC 8414 metadata route with the OAuth-only member set"]
+      "moonoidc": { "source": ["cmd/server/main.mbt"], "entry": "GET /.well-known/oauth-authorization-server (same handler as openid-configuration)" },
+      "status": "implemented-unverified",
+      "note": "RFC 8414 metadata route served by the reference host from the same metadata document upstream uses.",
+      "remaining": ["differential run against the reference server"]
     },
     {
       "id": "endpoint.registration",
@@ -581,18 +582,20 @@
       "dimension": "response_type",
       "classification": "stable",
       "upstream": { "ref": "lib/helpers/defaults.js#responseTypes includes 'id_token'" },
-      "moonoidc": { "source": [], "entry": null },
-      "status": "missing",
-      "remaining": ["implicit id_token response type"]
+      "moonoidc": { "source": ["authorization.mbt", "flow.mbt"], "entry": "response_type=id_token (and id_token token), nonce required, fragment default" },
+      "status": "implemented-unverified",
+      "note": "Implicit ID Token without a code: delivered in the fragment by default, nonce required (OIDC Core 3.2.2.1), no c_hash when no code is issued, at_hash when an access token accompanies it.",
+      "remaining": ["differential run against the reference server"]
     },
     {
       "id": "response_type.none",
       "dimension": "response_type",
       "classification": "stable",
       "upstream": { "ref": "lib/helpers/defaults.js#responseTypes includes 'none'" },
-      "moonoidc": { "source": [], "entry": null },
-      "status": "missing",
-      "remaining": ["none response type"]
+      "moonoidc": { "source": ["authorization.mbt", "flow.mbt"], "entry": "response_type=none (must stand alone; state only)" },
+      "status": "implemented-unverified",
+      "note": "Authorization-only response: `none` stands alone and the response carries state (and session_state when a session exists) with no code or token.",
+      "remaining": ["differential run against the reference server"]
     },
     {
       "id": "model.Client",

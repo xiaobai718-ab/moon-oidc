@@ -13,8 +13,8 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 | D-001 | route paths | fixed | high |
 | D-002 | artifact TTLs | fixed | high |
 | D-003 | PKCE requirement policy | fixed | high |
-| D-004 | response types `id_token`, `none` | open | high |
-| D-005 | `/.well-known/oauth-authorization-server` | open | medium |
+| D-004 | response types `id_token`, `none` | fixed | high |
+| D-005 | `/.well-known/oauth-authorization-server` | fixed | medium |
 | D-006 | UserInfo POST | open | medium |
 | D-007 | end_session confirm/success | open | medium |
 | D-008 | feature toggles | open | high |
@@ -91,7 +91,15 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
   else is `unsupported_response_type`.
 - **Reproduction**: `/authorize?...&response_type=id_token` → `unsupported_response_type`
   (upstream issues tokens in the fragment).
-- **Decision**: implement both, and make the supported set configurable (`config.responseTypes`).
+- **Fixed** in the D-004/D-005 slice: `parse_response_type` accepts implicit `id_token` and a
+  standalone `none` (combined `none` and bare `token` stay `unsupported_response_type`);
+  PKCE applies only when `code` is requested; implicit keeps the nonce requirement and the
+  fragment default; `authorization_response` issues a code only when asked and an implicit
+  ID Token has no `c_hash`; `response_types_supported` advertises both.
+- **Evidence**: `an id_token response type issues an ID Token and no code`,
+  `a none response type issues nothing but state`,
+  `response type validation and metadata match the new set`
+  (`tests/differential/differential_test.mbt`).
 
 ## D-005 — `/.well-known/oauth-authorization-server` is missing
 
@@ -99,7 +107,7 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
   (`initialize_app.js:180-186`).
 - **MoonOIDC** serves only `/.well-known/openid-configuration`.
 - **Reproduction**: `GET /.well-known/oauth-authorization-server` → 404.
-- **Decision**: add the RFC 8414 route.
+- **Fixed**: the reference host serves both `/.well-known/openid-configuration` and `/.well-known/oauth-authorization-server` from the same metadata document, as upstream does; `tests/differential/run.mbtx` checks the route.
 
 ## D-006 — UserInfo does not accept POST
 

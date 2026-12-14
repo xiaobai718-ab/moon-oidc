@@ -61,7 +61,7 @@ python scripts/client_demo.py --report docs/mvp-example.json
 - 客户端可用 `"introspection_signed_response_alg": "RS256"` 要求内省响应是签名 JWT（RFC 7662 §2.1）：`/token/introspection` 改为返回同一份内省对象的紧凑 JWT，`Content-Type: application/jwt`；可选算法只有发现文档里发布的 `introspection_signing_alg_values_supported`，写别的值在配置/注册阶段就被拒绝，不会在运行时悄悄退回明文。
 - 客户端可用 `"id_token_encrypted_response_alg": "RSA-OAEP-256"`（与 `"id_token_encrypted_response_enc"`、公钥放在 `client_jwks`）要求加密 ID Token：签发的 ID Token 以 JWE 返回，所有随机量由服务熵源生成；`enc` 支持 `A256GCM` 与 `A128CBC-HS256`/`A192CBC-HS384`/`A256CBC-HS512`，`RSA1_5` 与其它 `enc` 在配置阶段拒绝。
 - JWT 客户端断言的 `aud` 接受当前端点 URL、issuer 或 `/token`；断言必须带非空 `jti`，验证成功后同一条断言不能再次使用。客户端认证失败返回 401，和授权码绑定错误（400）区分；只有请求带 `Authorization` 头时才附带 `Basic` challenge。
-- `/auth` 支持 `code`、`code id_token`、`code token`、`code id_token token`。纯 `code` 默认 `query`，hybrid 默认 `fragment`，也可以显式使用 `form_post`；hybrid 不允许 `query`。hybrid 的 ID Token 带 `c_hash`（有 code 时）和 `at_hash`（有 access token 时）。
+- `/auth` 支持 `code`、`code id_token`、`code token`、`code id_token token`，以及隐式 `id_token`（可带 `token`）和仅授权的 `none`（必须单独出现，不带任何凭据）。纯 `code` 默认 `query`，含 `id_token`/`token` 的响应默认 `fragment`，也可以显式使用 `form_post`；hybrid/隐式不允许 `query`。ID Token 带 `nonce`（隐式必填），有 code 时带 `c_hash`、有 access token 时带 `at_hash`。
 - `/token` 还支持 `client_credentials`（仅 confidential，`sub=client_id`，不签发 ID token）、RFC 8628 `device_code`、CIBA `poll` 与 RFC 8693 token exchange。交换只能变窄：`scope` 必须是原令牌的子集，`audience` 必须是登记过的资源，新令牌不附 refresh token。设备流先 POST `/device/auth`，用户在 `/device` 输入代码并批准/拒绝；轮询返回 `authorization_pending`、`slow_down`、`access_denied` 或 `expired_token`。设备授权是 10 分钟短期状态，不写入状态快照。
 - `POST /request` 支持 RFC 9126 pushed authorization request，返回 90 秒一次性 `request_uri`；`/auth?request_uri=` 忽略其他查询参数并使用推送时保存的请求。JAR `request` 对象使用客户端 HS256 或 RS256 密钥验签，校验 `iss`/`aud`/`exp` 与 `client_id`。 顶层 `"request_object_encryption": true` 时，本部署在 JWKS 里额外发布一把 `use:"enc"` 的 RSA 公钥，并接受用 `RSA-OAEP-256` + `A256GCM` 加密的 `request`（RFC 9101 §5.3）：先解密再验签；未启用时收到加密对象返回 `invalid_request`。
 - `POST /reg` 支持 RFC 7591 动态注册，`GET/PUT/DELETE /reg/:id` 用 registration access token 管理；注册时校验 redirect_uris、grant_types、response_types 和认证方式的一致性。设置 `MOON_OIDC_INITIAL_ACCESS_TOKEN` 后，注册入口要求相同的 Bearer token。动态注册表是进程内状态，服务重启后不保留。
@@ -160,7 +160,7 @@ GitHub Actions 在 main 推送、PR 和手动触发时，使用固定的 MoonBit
 
 | 端点 | 行为 |
 | --- | --- |
-| GET /.well-known/openid-configuration | 从实际配置与已实现能力生成：授权类型、响应类型与模式、RS256/ES256、scope 列表、客户端认证方式、DPoP 算法 |
+| GET /.well-known/openid-configuration、GET /.well-known/oauth-authorization-server | 从实际配置与已实现能力生成（同一份元数据）：授权类型、响应类型与模式、RS256/ES256、scope 列表、客户端认证方式、DPoP 算法 |
 | GET /jwks | RSA 公钥，不含私钥 |
 | GET /auth | 按客户端校验回调与 scope；code 与三种 hybrid；`query`/`fragment`/`form_post`；支持 `request_uri`（PAR）与 `request`（JAR）；`prompt=none`/`login`/`consent` 与 `max_age`；参数错误经可信 `redirect_uri` 返回（带 `state`）；JARM 签名响应（`query.jwt`/`fragment.jwt`/`form_post.jwt`）；创建浏览器绑定的登录交互 |
 | POST /login | 账号适配器校验 PBKDF2 密码；明确允许/拒绝授权；检查 interaction、HttpOnly cookie 与 Origin |

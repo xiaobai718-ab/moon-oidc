@@ -61,7 +61,7 @@ test "a parameter error is reported through the trusted redirect_uri" {
 test "a rejected request answers where its response type expects" {
   let engine = test_engine(Ref(1000L))
   let implicit = engine.authorize(
-    { ..valid_request(), response_type: "id_token", },
+    { ..valid_request(), response_type: "code token unknown", },
     "browser",
     None,
   )

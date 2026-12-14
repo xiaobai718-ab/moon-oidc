@@ -231,7 +231,7 @@ test "metadata reports configured issuer scopes and only supported grants" {
   ])
   assert_eq(fields["code_challenge_methods_supported"], ["S256"])
   assert_eq(fields["response_types_supported"], [
-    "code", "code id_token", "code token", "code id_token token",
+    "code", "code id_token", "code token", "code id_token token", "id_token", "none",
   ])
   assert_eq(fields["response_modes_supported"], [
     "query", "fragment", "form_post", "query.jwt", "fragment.jwt", "form_post.jwt",
@@ -325,10 +325,10 @@ test "hybrid response types are order independent and modes are checked" {
     })
     is Err({ error: "invalid_request", .. }),
   )
-  // Only response types that include code are in this profile.
+  // Unknown or uncombinable response types are refused.
   for
     response_type in [
-      "token", "id_token", "none", "code foo", "code id_token id_token",
+      "token", "code foo", "code id_token id_token", "code none", "none code",
     ] {
     assert_true(
       provider().validate_authorization({ ..valid_request(), response_type, })

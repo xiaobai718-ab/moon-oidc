@@ -125,6 +125,16 @@ fn text(json : Json, name : String) -> String? {
   }
 }
 
+///| Whether a JSON array contains a given string, for metadata checks.
+fn has_string(items : Array[Json], wanted : String) -> Bool {
+  for item in items {
+    if item is String(value) && value == wanted {
+      return true
+    }
+  }
+  false
+}
+
 fn parse_json(body : String) -> Json {
   if body.is_empty() {
     Json::empty_object()
@@ -322,6 +332,39 @@ fn main {
         "upstream default route is /auth, observed " +
         text(metadata, "authorization_endpoint").unwrap_or("<missing>"),
         "lib/helpers/defaults.js#routes",
+      )
+      // RFC 8414: the OAuth-only well-known route serves the same metadata document.
+      let (oauth_metadata_status, _, oauth_metadata_body) = fetch(
+        client,
+        @http.RequestMethod::Get,
+        issuer + "/.well-known/oauth-authorization-server",
+        "",
+        Map([]),
+      )
+      let oauth_metadata = parse_json(oauth_metadata_body)
+      push(
+        checks,
+        "discovery.oauth_metadata_route",
+        oauth_metadata_status == 200 &&
+        text(oauth_metadata, "issuer") == Some(issuer) &&
+        text(oauth_metadata, "token_endpoint") == Some(issuer + "/token"),
+        "RFC 8414 metadata is served on /.well-known/oauth-authorization-server",
+        "lib/helpers/initialize_app.js:180-186",
+      )
+      push(
+        checks,
+        "discovery.response_types_implicit_and_none",
+        match metadata {
+          Object(fields) =>
+            match fields.get("response_types_supported") {
+              Some(Array(items)) =>
+                has_string(items, "id_token") && has_string(items, "none")
+              _ => false
+            }
+          _ => false
+        },
+        "response_types_supported advertises id_token and none",
+        "lib/helpers/defaults.js#responseTypes",
       )
       // ---- code + PKCE happy path ----
       let (code, flow_note) = match

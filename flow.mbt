@@ -552,8 +552,18 @@ fn AuthorizationServer::authorization_response(
   auth_time : Int64,
   sid : String?,
 ) -> Result[AuthorizationResponse, OAuthError] {
-  let code = self.insert_code(request, subject, auth_time, sid)
-  let parameters : Array[(String, String)] = [("code", code)]
+  // Implicit (`id_token`) and `none` responses carry no code; issue one only when the
+  // response type asks for it.
+  let code = if request.has_response_type("code") {
+    Some(self.insert_code(request, subject, auth_time, sid))
+  } else {
+    None
+  }
+  let parameters : Array[(String, String)] = []
+  match code {
+    Some(code) => parameters.push(("code", code))
+    None => ()
+  }
   if request.state is Some(state) {
     parameters.push(("state", state))
   }
@@ -578,18 +588,11 @@ fn AuthorizationServer::authorization_response(
     access_token = Some(token)
     parameters.push(("access_token", token))
     parameters.push(("token_type", "Bearer"))
-    parameters.push(("expires_in", "600"))
+    parameters.push(("expires_in", self.ttl().access_token.to_string()))
   }
   if request.has_response_type("id_token") {
     let id_token = match
-      self.id_token_for(
-        request,
-        subject,
-        auth_time,
-        Some(code),
-        access_token,
-        sid,
-      ) {
+      self.id_token_for(request, subject, auth_time, code, access_token, sid) {
       Ok(id_token) => id_token
       Err(error) => return Err(error)
     }

@@ -295,3 +295,88 @@ test "a claims request reaches the ID Token" {
   assert_true(claims is { "name": String("Alice (diff)"), .. })
   assert_true(claims is { "sub": String("diff-user"), .. })
 }
+
+///|
+test "an id_token response type issues an ID Token and no code" {
+  // OIDC Core 3.2.2.1 (implicit) and defaults.js#responseTypes: `id_token` delivers the
+  // ID Token in the fragment, without a code and therefore without c_hash.
+  let engine = differential_engine()
+  let request = {
+    ..diff_request("diff-web", "http://127.0.0.1:8099/callback", None),
+    response_type: "id_token",
+    nonce: Some("diff-nonce"),
+  }
+  let id = engine.begin(request, "browser").unwrap()
+  let response = engine
+    .login(id, "browser", Some("diff-user"), consent=true)
+    .unwrap()
+  guard response.parameter("id_token") is Some(token) else {
+    fail("expected an ID Token")
+  }
+  assert_true(response.parameter("code") is None)
+  assert_eq(response.mode, "fragment")
+  let claims = @json.parse(token) catch {
+    _ => fail("the ID Token is not a claim set")
+  }
+  assert_true(
+    claims is { "nonce": String("diff-nonce"), "sub": String("diff-user"), .. },
+  )
+  assert_false(claims is { "c_hash": String(_), .. })
+}
+
+///|
+test "a none response type issues nothing but state" {
+  // RFC 6749 3.1.2.1: `none` is used for authorization-only requests, typically with
+  // prompt=none; no credential crosses the front channel.
+  let engine = differential_engine()
+  let request = {
+    ..diff_request("diff-web", "http://127.0.0.1:8099/callback", None),
+    response_type: "none",
+  }
+  let id = engine.begin(request, "browser").unwrap()
+  let response = engine
+    .login(id, "browser", Some("diff-user"), consent=true)
+    .unwrap()
+  assert_eq(response.parameter("state"), Some("diff-state"))
+  assert_true(response.parameter("code") is None)
+  assert_true(response.parameter("id_token") is None)
+  assert_true(response.parameter("access_token") is None)
+  assert_eq(response.mode, "query")
+}
+
+///|
+test "response type validation and metadata match the new set" {
+  let config = differential_config()
+  let none_combo = {
+    ..diff_request("diff-web", "http://127.0.0.1:8099/callback", None),
+    response_type: "code none",
+  }
+  assert_true(
+    config.provider().validate_authorization(none_combo)
+    is Err({ error: "unsupported_response_type", .. }),
+  )
+  let bare_token = {
+    ..diff_request("diff-web", "http://127.0.0.1:8099/callback", None),
+    response_type: "token",
+  }
+  assert_true(
+    config.provider().validate_authorization(bare_token)
+    is Err({ error: "unsupported_response_type", .. }),
+  )
+  // OIDC Core 3.2.2.1: nonce is required for an implicit ID Token.
+  let without_nonce = {
+    ..diff_request("diff-web", "http://127.0.0.1:8099/callback", None),
+    response_type: "id_token",
+    nonce: None,
+  }
+  assert_true(
+    config.provider().validate_authorization(without_nonce)
+    is Err({ error: "invalid_request", .. }),
+  )
+  // Both new response types are advertised, next to the code family.
+  let metadata = config.provider().metadata()
+  guard metadata is Object(fields) else { fail("expected metadata") }
+  assert_eq(fields["response_types_supported"], [
+    "code", "code id_token", "code token", "code id_token token", "id_token", "none",
+  ])
+}

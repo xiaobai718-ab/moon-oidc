@@ -333,7 +333,7 @@ pub fn Provider::metadata(self : Provider) -> Json {
     "userinfo_endpoint": self.issuer + routes.userinfo(),
     "jwks_uri": self.issuer + routes.jwks(),
     "response_types_supported": [
-      "code", "code id_token", "code token", "code id_token token",
+      "code", "code id_token", "code token", "code id_token token", "id_token", "none",
     ],
     "response_modes_supported": [
       "query", "fragment", "form_post", "query.jwt", "fragment.jwt", "form_post.jwt",
