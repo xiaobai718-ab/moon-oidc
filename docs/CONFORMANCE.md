@@ -71,6 +71,7 @@
 | 3.1.2.6 | `response_mode=form_post` 自提交表单 | `response_mode is preserved for form_post and denied consent` | ✅ |
 | 3.1.2.6 | 表单渲染转义参数 | `form_post rendering escapes parameters`（`cmd/server`） | ✅ |
 | 3.1.3.6 | ID Token 必需 claims（`iss`/`sub`/`aud`/`iat`/`exp`/`auth_time`） | `the ID Token carries the claim set OIDC Core 3.1.3.6 requires`（`s8_wbtest.mbt`） | ✅ |
+| 12.2 | 刷新的响应在该 grant 的 scope 仍含 `openid` 时带 ID Token，不含则不带；刷新签出的 ID Token 仍带原 `nonce`，并重新应用 `claims` 点名的声明（必需声明在收窄后的 scope 下取不到时，在花掉 refresh token **之前**报 `invalid_request`） | `a refreshed ID Token repeats the nonce and the claims that were asked for`、`a refresh that drops openid carries no ID Token`、`an essential claim the narrowed scope cannot supply refuses without spending the token`、`the claims and nonce survive a snapshot and restore`（`s45_wbtest.mbt`） | ✅ |
 | 3.1.3.6 | `nonce` 回显 | `hybrid responses carry the requested front-channel artifacts`、上条 | ✅ |
 | 3.1.3.6 | `c_hash` 绑定授权码 | `hybrid responses carry the requested front-channel artifacts` | ✅ |
 | 3.1.3.6 | 单 audience 时不发 `azp` | 上条 s8 测试 | ◐（本 profile 的 ID Token 恒只有 `client_id` 一个 audience——资源 audience 只出现在 access token，因此永远走“不发 `azp`”这条分支，没有多 audience 场景可测） |

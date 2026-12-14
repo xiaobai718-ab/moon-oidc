@@ -408,7 +408,15 @@
 - `/userinfo` 原来自己维护一份解析（`parse_userinfo_claims`），与 `claims.mbt` 的 `parse_claims_parameter` 有两处真实分歧：`id_token` 成员里的畸形内容在这里被忽略、在授权端点却是 `invalid_request`；`{"userinfo": null}` 在这里被拒绝、在授权端点被当成“没点名”；
 - 现在两个入口都走 `parse_claims_parameter`，`/userinfo` 只取 `userinfo` 成员，过滤交给 `select_claims`（与 ID Token 同一条“点名就给、必需的缺了就报错”的规则），重复实现整个删除；
 - 语义随之对齐：`{}` / `{"userinfo": {}}` / `{"userinfo": null}` 都是“没点名”，答案仍是令牌 scope 决定的那一套（以前空成员会退化成只剩 `sub`）；点名才收窄，`sub` 永远返回；`id_token` 成员只影响 ID Token，不再顺手改变 `/userinfo`；
-- 已完成（2026-12-09）：2 条新断言（`s44_wbtest.mbt`），合计 253 项测试。已知限制：仍未支持 5.5.1 的 `value`/`values`；`acr` 等“等价声明”不做特殊处理；刷新路径仍不重发 ID Token。
+- 已完成（2026-12-09）：2 条新断言（`s44_wbtest.mbt`），合计 253 项测试。已知限制：仍未支持 5.5.1 的 `value`/`values`；`acr` 等“等价声明”不做特殊处理；刷新时重新应用 `claims` 由 S48 补齐。
+
+### S48 刷新签发的 ID Token（`nonce` 与 `claims` 随 refresh token 走）
+
+- 三个缺口一起补：授权码兑换时把 `nonce` 和 `claims` 参数丢掉了，所以刷新签出的 ID Token 既没有 `nonce`、也不重新应用 `claims`；而且不管 scope 里还有没有 `openid`，刷新一律签发 ID Token（上游 `issueIdToken` 在 scope 无 `openid` 时返回 undefined，我们自己的 device/CIBA 路径也只在该 scope 下签发）；
+- `RefreshGrant` 新增 `claims` / `nonce`，随记录序列化（`refresh_entry`/`refresh_restore`），代码兑换时从 `CodeTicket` 带入，轮换时原样传给下一个 grant，快照/恢复后仍在（device/CIBA 没有授权请求，两处都是 `None`）；
+- 刷新路径改为“先签名、再轮换”：ID Token 的声明集（注册声明 + `auth_time` + `sid` + `nonce` + `claims` 点名的声明，`sub` 仍不可覆盖）在被花费之前构造并签出，所以“必需声明在当前 scope 下取不到”这类拒绝**不会吃掉客户端的 refresh token**，客户端可以原样重试；
+- scope 不含 `openid` 时不再签发 ID Token，响应里也就没有 `id_token` 字段；
+- 已完成（2026-12-09）：4 条新断言（`s45_wbtest.mbt`），合计 257 项测试。已知限制：`acr`/`amr` 仍未签发；`c_hash`/`at_hash` 不适用于刷新；刷新签出的 ID Token 仍与 access token 同寿（600 秒），没有独立的 ID Token 有效期。
 
 ## 5. 风险与约束
 

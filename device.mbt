@@ -418,6 +418,8 @@ fn AuthorizationServer::issue_grant_tokens(
     resources: resources.copy(),
     act: None,
     details: [],
+    claims: None,
+    nonce: None,
     used: false,
   }
   (self.store.put)(store_key("family", access_token), Json::string(family))

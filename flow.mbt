@@ -71,6 +71,11 @@ priv struct RefreshGrant {
   /// RFC 9396 details granted with the authorization, carried across rotations so a
   /// refreshed token still says what it may be used for.
   details : Array[Json]
+  /// The `claims` parameter the client sent with the authorization and the `nonce` the
+  /// authentication response carried. A refreshed ID Token repeats both (upstream keeps
+  /// them on the refresh token), so rotating a token does not change what it says.
+  claims : String?
+  nonce : String?
   mut used : Bool
 }
 
@@ -1289,6 +1294,14 @@ fn refresh_restore(json : Json) -> RefreshGrant? {
     { "details": Array(items), .. } => items
     _ => []
   }
+  let claims = match json {
+    { "claims": String(raw), .. } => Some(raw)
+    _ => None
+  }
+  let nonce = match json {
+    { "nonce": String(value), .. } => Some(value)
+    _ => None
+  }
   Some({
     family,
     client_id,
@@ -1302,6 +1315,8 @@ fn refresh_restore(json : Json) -> RefreshGrant? {
     resources,
     act: read_act(json),
     details,
+    claims,
+    nonce,
     used,
   })
 }
@@ -1343,6 +1358,12 @@ fn refresh_entry(token : String, grant : RefreshGrant) -> Json {
   write_act(fields, grant.act)
   if !grant.details.is_empty() {
     fields["details"] = Json::array(grant.details)
+  }
+  if grant.claims is Some(raw) {
+    fields["claims"] = Json::string(raw)
+  }
+  if grant.nonce is Some(nonce) {
+    fields["nonce"] = Json::string(nonce)
   }
   Json::object(fields)
 }
@@ -1726,6 +1747,8 @@ pub fn AuthorizationServer::redeem(
     resources: ticket.grant().request.resources,
     act: None,
     details: ticket.authorization_details.copy(),
+    claims: ticket.claims,
+    nonce: ticket.nonce,
     used: false,
   }
   (self.store.put)(store_key("family", access_token), Json::string(family))
@@ -1944,23 +1967,58 @@ pub fn AuthorizationServer::refresh(
     Ok(_) => ()
     Err(error) => return Err(error)
   }
+  // OIDC Core 12.2: a refreshed response carries an ID Token while the grant still has
+  // `openid` — upstream's `issueIdToken` returns nothing otherwise. The token repeats the
+  // identity of the original, including the `nonce` it carried and the claims the client
+  // named, so rotating a token does not change what it says.
+  let id_token = if scopes.contains("openid") {
+    let id_claims : Map[String, Json] = {
+      "iss": Json::string(self.provider.issuer),
+      "sub": Json::string(grant.subject),
+      "aud": Json::string(client_id),
+      "iat": Json::number(now.to_double()),
+      "exp": Json::number((now + 600).to_double()),
+      "auth_time": Json::number(grant.auth_time.to_double()),
+    }
+    if grant.sid is Some(sid) {
+      id_claims["sid"] = Json::string(sid)
+    }
+    if grant.nonce is Some(nonce) {
+      id_claims["nonce"] = Json::string(nonce)
+    }
+    // OIDC Core 5.5: the claims the client named for the ID Token are applied again, against
+    // the scope this refresh actually asked for. An essential claim the narrowed scope cannot
+    // supply is refused here — before the presented token is spent — so the client can retry
+    // without narrowing instead of losing its refresh token to a failed answer.
+    if grant.claims is Some(raw) {
+      let requested = match parse_claims_parameter(raw) {
+        Ok(parsed) => parsed
+        Err(error) => return Err(error)
+      }
+      if !requested.id_token.is_empty() {
+        let available = match self.accounts.claims(grant.subject, scopes) {
+          Some(available) => available
+          None => Map([])
+        }
+        match merge_id_token_claims(id_claims, available, requested.id_token) {
+          Ok(_) => ()
+          Err(error) => return Err(error)
+        }
+      }
+    }
+    match self.seal_id_token(client_id, (self.sign)(Json::object(id_claims))) {
+      Ok(token) => Some(token)
+      Err(error) => return Err(error)
+    }
+  } else {
+    None
+  }
   // Rotation: the presented token is spent before the replacement exists.
   grant.used = true
   (self.store.put)(
     store_key("refresh", refresh_token),
     refresh_entry(refresh_token, grant),
   )
-  let claims : Map[String, Json] = {
-    "iss": Json::string(self.provider.issuer),
-    "sub": Json::string(grant.subject),
-    "aud": Json::string(client_id),
-    "iat": Json::number(now.to_double()),
-    "exp": Json::number((now + 600).to_double()),
-    "auth_time": Json::number(grant.auth_time.to_double()),
-  }
-  if grant.sid is Some(sid) {
-    claims["sid"] = Json::string(sid)
-  }
   let request : ValidatedAuthorization = {
     client_id,
     redirect_uri: "",
@@ -1987,11 +2045,6 @@ pub fn AuthorizationServer::refresh(
     cert~,
     act=grant.act,
   )
-  let id_token = match
-    self.seal_id_token(client_id, (self.sign)(Json::object(claims))) {
-    Ok(token) => token
-    Err(error) => return Err(error)
-  }
   (self.store.put)(
     store_key("family", access_token),
     Json::string(grant.family),
@@ -2010,6 +2063,8 @@ pub fn AuthorizationServer::refresh(
     resources: grant.resources,
     act: grant.act,
     details: grant.details.copy(),
+    claims: grant.claims,
+    nonce: grant.nonce,
     used: false,
   }
   (self.store.put)(
@@ -2021,9 +2076,12 @@ pub fn AuthorizationServer::refresh(
     "access_token": access_token,
     "token_type": token_type,
     "expires_in": 600,
-    "id_token": id_token,
     "refresh_token": rotated,
     "scope": scopes.join(" "),
+  }
+  match id_token {
+    Some(token) => response["id_token"] = Json::string(token)
+    None => ()
   }
   // A refreshed token that still grants a credential scope carries a fresh nonce, and
   // the details granted with the authorization come along with it.
