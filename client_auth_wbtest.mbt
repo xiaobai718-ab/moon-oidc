@@ -18,6 +18,7 @@ fn confidential_client() -> Client {
     post_logout_redirect_uris: [],
     client_notification_endpoint: None,
     id_token_encrypted_response_alg: None,
+    introspection_signed_response_alg: None,
     id_token_encrypted_response_enc: None,
   }
 }
@@ -234,6 +235,7 @@ fn client_secret_jwt_client() -> Client {
     post_logout_redirect_uris: [],
     client_notification_endpoint: None,
     id_token_encrypted_response_alg: None,
+    introspection_signed_response_alg: None,
     id_token_encrypted_response_enc: None,
   }
 }
@@ -253,6 +255,7 @@ fn private_key_jwt_client(jwk : Jwk) -> Client {
     post_logout_redirect_uris: [],
     client_notification_endpoint: None,
     id_token_encrypted_response_alg: None,
+    introspection_signed_response_alg: None,
     id_token_encrypted_response_enc: None,
   }
 }
@@ -272,6 +275,7 @@ fn tls_client_auth_client() -> Client {
     post_logout_redirect_uris: [],
     client_notification_endpoint: None,
     id_token_encrypted_response_alg: None,
+    introspection_signed_response_alg: None,
     id_token_encrypted_response_enc: None,
   }
 }

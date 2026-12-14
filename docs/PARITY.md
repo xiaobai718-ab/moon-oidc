@@ -392,6 +392,17 @@
 - 新文件 `registration_policy.mbt`：`RegistrationRule`（名字 + `decide`，返回 `Accept` 或 `Reject(reason)`）、`RegistrationContext`（client_id、客户端送的元数据、是否更新）与 `evaluate_registration`（**第一条拒绝生效**，理由是 `名字: 原因`）；
 - `Provider::new` 新增 `registration_rules~`（默认空 = 无意见）；`register_dynamic_client` 与 `update_dynamic_client` 在协议校验**之后**、写入之前跑规则，拒绝报为 `InvalidConfig`，与上游 `features.registration` policies 的位置一致；
 - 已完成（2026-12-09）：2 条新断言（`s42_wbtest.mbt`），合计 247 项测试。已知限制：策略只能接受/拒绝，**不能改写**元数据（上游可以）；策略只看元数据，不接宿主回调。
+
+### S46 JWT 化的 introspection
+
+- `Client` 新增 `introspection_signed_response_alg`：配置文件、静态客户端与动态注册（RFC 7591）都认这个键，注册响应按 §3.2.1 回显；
+- 新文件 `introspection.mbt`：`introspection_signing_alg_values()`（本部署可签的算法集，目前 `RS256`）与 `introspect_for(token, client)` —— 返回 `Plain(Json)` 或 `Signed(String)`，把 RFC 7662 的对象原样交给宿主注入的签名器；
+- 发现文档新增 `introspection_signing_alg_values_supported`，所以“客户端可以要求签名”这件事是可查的，不是暗号；
+- 不认识的算法在**配置/注册阶段**就拒绝（`InvalidClient` / `unsupported introspection_signed_response_alg`），而不是运行时假装签过或悄悄退回明文 —— 这是本轮与初版实现的一处修正：先前的“其它算法退回明文”等于对客户端失约；
+- 参考宿主按结果选 content type：`application/json` 或 `application/jwt`；
+- 顺带修掉一个新用例抓出来的真实缺口：注册客户端的存储序列化（`client_entry`）之前不写 `id_token_encrypted_response_alg`/`_enc`，所以动态注册的“加密 ID Token”在 `/token` 按 id 取客户端时就丢了一件配置；现在三个响应形状字段都随记录往返（`s5_wbtest.mbt` 增加了存储往返断言）；
+- 已完成（2026-12-09）：本轮新增 2 条断言（`s43_wbtest.mbt` 一条新增、一条原本“退回明文”的用例改写为“拒绝不支持的算法”，另在 `config_file_wbtest.mbt` 新增 1 条配置加载用例），合计 251 项测试。已知限制：不支持加密的 introspection 响应（只做签名侧）；签名算法集固定为 `RS256`（与 ID Token 同源）。
+
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。

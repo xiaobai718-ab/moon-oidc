@@ -18,6 +18,7 @@ fn encrypted_client(jwk : Jwk) -> Client {
     post_logout_redirect_uris: [],
     client_notification_endpoint: None,
     id_token_encrypted_response_alg: Some("RSA-OAEP-256"),
+    introspection_signed_response_alg: None,
     id_token_encrypted_response_enc: Some("A256GCM"),
   }
 }

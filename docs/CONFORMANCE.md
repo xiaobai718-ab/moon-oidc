@@ -174,6 +174,7 @@
 | RFC 7591 §2 | 解析元数据并校验 `grant_types`/`response_types`/认证方式一致性 | `dynamic registration parses a code client and validates consistency`、`dynamic registration rejects inconsistent metadata` | ✅ |
 | RFC 7591 §2 | 只注册 refresh_token 的客户端拒绝 | `refresh_token-only registration is rejected` | ✅ |
 | — | 注册还要过部署自己的规则（`registration_rules`）：规则拒绝时报 `InvalidConfig` 且带规则名与原因，新建与更新两条路径都适用 | `a rule can refuse a registration and say why`（`s42_wbtest.mbt`） | ✅ |
+| RFC 7662 §2 | 内省响应默认是 JSON；注册（或配置）了 `introspection_signed_response_alg` 时，返回同一对象的签名 JWT（`application/jwt`），算法在注册阶段按 `introspection_signing_alg_values_supported` 校验 | `a client that asked for signed introspection gets a JWT`、`the signed answer is advertised and a registered client may choose it`（`s43_wbtest.mbt`） | ✅ |
 | RFC 7592 §2 | 注册后可读取、更新、删除 | `dynamic registry supports register use read update and delete` | ✅ |
 | RFC 7591 §3 | 响应不改变已存元数据 | `registration responses do not mutate stored metadata`（`cmd/server`） | ✅ |
 | RFC 7591 §3 | `initial access token` 保护注册入口：设置后只接受该 bearer，未设置/空值时不限制 | `the registration endpoint is closed once an initial access token is set`（`cmd/server`） | ✅ |

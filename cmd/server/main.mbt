@@ -1282,14 +1282,16 @@ async fn main {
                   "error_description": "Introspection requires client authentication",
                 })
               } else {
-                respond(
-                  conn,
-                  200,
-                  engine.introspect(
+                // `features.jwtIntrospection`: a client that registered an algorithm gets
+                // the same object as a signed JWT, served as `application/jwt`.
+                match
+                  engine.introspect_for(
                     fields.get("token").unwrap_or(""),
                     client_id,
-                  ),
-                )
+                  ) {
+                  @oidc.Plain(answer) => respond(conn, 200, answer)
+                  @oidc.Signed(jwt) => respond_jwt(conn, jwt)
+                }
               }
             Err(e) =>
               respond_error(
@@ -1961,6 +1963,19 @@ fn hex_digit(n : Int32) -> Int32 {
   } else {
     -1
   }
+}
+
+///|
+/// A compact JWT answer (the signed introspection response).
+async fn respond_jwt(conn : @http.ServerConnection, body : String) -> Unit {
+  conn.send_response(200, "OK", extra_headers={
+    "Content-Type": "application/jwt",
+    "Cache-Control": "no-store",
+    "Connection": "close",
+    "X-Content-Type-Options": "nosniff",
+  })
+  conn.write(@utf8.encode(body))
+  conn.end_response()
 }
 
 ///|

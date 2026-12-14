@@ -31,6 +31,7 @@ fn fapi_client(client_id : String, auth_method : String) -> Client {
     post_logout_redirect_uris: [],
     client_notification_endpoint: None,
     id_token_encrypted_response_alg: None,
+    introspection_signed_response_alg: None,
     id_token_encrypted_response_enc: None,
   }
 }

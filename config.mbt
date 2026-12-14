@@ -31,6 +31,9 @@ pub(all) struct Client {
   post_logout_redirect_uris : Array[String]
   id_token_encrypted_response_alg : String?
   id_token_encrypted_response_enc : String?
+  /// When set, this client's introspection answers are signed JWTs (upstream's
+  /// `features.jwtIntrospection`).
+  introspection_signed_response_alg : String?
 }
 
 ///|
@@ -183,6 +186,11 @@ pub fn Provider::new(
     guard valid_id_token_encryption(client) else {
       return Err(InvalidClient(client.client_id))
     }
+    // RFC 7662 §2.1: a client asking for a signed introspection answer must
+    // name an algorithm this deployment signs with.
+    guard valid_introspection_signing(client) else {
+      return Err(InvalidClient(client.client_id))
+    }
     // A FAPI deployment refuses symmetric or absent client authentication outright.
     guard !fapi || fapi_client_auth(client.auth_method) else {
       return Err(InvalidClient(client.client_id))
@@ -212,6 +220,7 @@ pub fn Provider::new(
       client_notification_endpoint: client.client_notification_endpoint,
       post_logout_redirect_uris: client.post_logout_redirect_uris.copy(),
       id_token_encrypted_response_alg: client.id_token_encrypted_response_alg,
+      introspection_signed_response_alg: client.introspection_signed_response_alg,
       id_token_encrypted_response_enc: client.id_token_encrypted_response_enc,
     }
   }
@@ -310,6 +319,9 @@ pub fn Provider::metadata(self : Provider) -> Json {
     "revocation_endpoint_auth_methods_supported": methods,
     "introspection_endpoint": self.issuer + "/introspect",
     "introspection_endpoint_auth_methods_supported": methods,
+    // RFC 7662 §2.1: the algorithms a client may name when it wants the answer
+    // signed. Publishing them is what makes the registration choice checkable.
+    "introspection_signing_alg_values_supported": introspection_signing_alg_values(),
     "end_session_endpoint": self.issuer + "/end_session",
     // OIDC Session Management 1.0: the RP embeds this in a hidden iframe.
     "check_session_iframe": self.issuer + "/session/check",
@@ -793,6 +805,18 @@ fn read_resources(json : Json) -> Array[String] {
 /// away for want of a second AEAD.
 fn id_token_encryption_enc_values() -> Array[String] {
   ["A256GCM", "A128CBC-HS256", "A192CBC-HS384", "A256CBC-HS512"]
+}
+
+///|
+/// RFC 7662 §2.1: a client may require its introspection answers signed, and the
+/// algorithm has to be one this build signs with — otherwise the deployment would
+/// have to pretend, or quietly answer in plain JSON to a client that asked for a
+/// signature.
+fn valid_introspection_signing(client : Client) -> Bool {
+  match client.introspection_signed_response_alg {
+    None => true
+    Some(alg) => introspection_signing_alg_values().contains(alg)
+  }
 }
 
 ///|

@@ -92,6 +92,8 @@ pub let grant_type_token_exchange : String
 
 pub fn hash_password(String, Bytes, iterations? : Int32) -> String
 
+pub fn introspection_signing_alg_values() -> Array[String]
+
 pub fn journal_store() -> (Store, Journal)
 
 pub fn jwks_for(Array[KeyRecord], Int64) -> @json.Json
@@ -312,6 +314,7 @@ pub fn AuthorizationServer::device_token(Self, String, String, client_secret? : 
 pub fn AuthorizationServer::exchange(Self, String, String, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, dpop_jkt? : String?, mtls_cert? : String?, resources? : Array[String]) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::interaction_reasons(Self, String) -> Array[String]?
 pub fn AuthorizationServer::introspect(Self, String, String) -> @json.Json
+pub fn AuthorizationServer::introspect_for(Self, String, String) -> IntrospectionResponse
 pub fn AuthorizationServer::issue_credential(Self, String, @json.Json, dpop_jkt? : String?, mtls_cert? : String?, holder? : Map[String, @json.Json]?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::login(Self, String, String, String?, consent~ : Bool, session_id? : String?) -> Result[AuthorizationResponse, OAuthError]
 pub fn AuthorizationServer::logout_token(Self, String, String, String) -> Result[String, OAuthError]
@@ -369,6 +372,7 @@ pub(all) struct Client {
   post_logout_redirect_uris : Array[String]
   id_token_encrypted_response_alg : String?
   id_token_encrypted_response_enc : String?
+  introspection_signed_response_alg : String?
 }
 
 pub(all) struct ClientRegistration {
@@ -470,6 +474,11 @@ pub(all) enum InteractionReason {
 }
 pub fn InteractionReason::name(Self) -> String
 pub fn InteractionReason::needs_login(Self) -> Bool
+
+pub(all) enum IntrospectionResponse {
+  Plain(@json.Json)
+  Signed(String)
+}
 
 pub struct Journal {
   // private fields

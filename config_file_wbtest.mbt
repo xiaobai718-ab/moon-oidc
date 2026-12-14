@@ -187,3 +187,25 @@ test "configuration lists accepted resource indicators" {
     is Err(InvalidConfig(_)),
   )
 }
+
+///|
+test "a configured client can require a signed introspection answer" {
+  let json =
+    #|{"issuer": "https://id.example.com",
+    #| "clients": [{"client_id": "web", "redirect_uris": ["http://127.0.0.1:8080/callback"],
+    #|   "scopes": ["openid"], "introspection_signed_response_alg": "RS256"}],
+    #| "users": []}
+  let provider = load_config(json, None).unwrap().provider()
+  assert_eq(
+    provider.client("web").unwrap().introspection_signed_response_alg,
+    Some("RS256"),
+  )
+  // An algorithm this build cannot sign with is refused while the file is loaded, rather
+  // than discovered later when a client introspects its first token.
+  let bad =
+    #|{"issuer": "https://id.example.com",
+    #| "clients": [{"client_id": "web", "redirect_uris": ["http://127.0.0.1:8080/callback"],
+    #|   "scopes": ["openid"], "introspection_signed_response_alg": "PS256"}],
+    #| "users": []}
+  assert_true(load_config(bad, None) is Err(InvalidClient("web")))
+}

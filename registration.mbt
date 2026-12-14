@@ -61,6 +61,18 @@ fn client_entry(client : Client) -> Json {
   if client.client_notification_endpoint is Some(uri) {
     fields["client_notification_endpoint"] = Json::string(uri)
   }
+  // The response-shape choices a client registered must survive the store round trip;
+  // dropping them here would silently serve the default shape to a client that asked for
+  // something else.
+  if client.id_token_encrypted_response_alg is Some(alg) {
+    fields["id_token_encrypted_response_alg"] = Json::string(alg)
+  }
+  if client.id_token_encrypted_response_enc is Some(enc) {
+    fields["id_token_encrypted_response_enc"] = Json::string(enc)
+  }
+  if client.introspection_signed_response_alg is Some(alg) {
+    fields["introspection_signed_response_alg"] = Json::string(alg)
+  }
   Json::object(fields)
 }
 
@@ -135,6 +147,9 @@ fn client_restore(json : Json) -> Client? {
     post_logout_redirect_uris,
     id_token_encrypted_response_alg: optional_string_field(
       json, "id_token_encrypted_response_alg",
+    ),
+    introspection_signed_response_alg: optional_string_field(
+      json, "introspection_signed_response_alg",
     ),
     id_token_encrypted_response_enc: optional_string_field(
       json, "id_token_encrypted_response_enc",
@@ -593,6 +608,21 @@ pub fn parse_client_registration(
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  // RFC 7662 §2.1: a client may require its introspection answers signed. Naming
+  // an algorithm this deployment does not sign with is refused here, so the
+  // response shape never depends on an algorithm we would have to ignore.
+  let introspection_signed_response_alg = match
+    registration_optional_string(fields, "introspection_signed_response_alg") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let signed_alg_ok = match introspection_signed_response_alg {
+    Some(alg) => introspection_signing_alg_values().contains(alg)
+    None => true
+  }
+  guard signed_alg_ok else {
+    return Err("unsupported introspection_signed_response_alg")
+  }
   let has_code_grant = grant_types.contains("authorization_code")
   let response_types = match fields.get("response_types") {
     Some(Array(items)) =>
@@ -667,6 +697,7 @@ pub fn parse_client_registration(
     client_notification_endpoint,
     post_logout_redirect_uris: post_logout_redirect_uris.copy(),
     id_token_encrypted_response_alg,
+    introspection_signed_response_alg,
     id_token_encrypted_response_enc,
   }
   guard valid_dynamic_client(client, true) else {
@@ -705,6 +736,9 @@ pub fn parse_client_registration(
   }
   if id_token_encrypted_response_alg is Some(alg) {
     metadata["id_token_encrypted_response_alg"] = Json::string(alg)
+  }
+  if introspection_signed_response_alg is Some(alg) {
+    metadata["introspection_signed_response_alg"] = Json::string(alg)
   }
   if id_token_encrypted_response_enc is Some(enc) {
     metadata["id_token_encrypted_response_enc"] = Json::string(enc)

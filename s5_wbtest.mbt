@@ -227,6 +227,15 @@ test "a registered client can ask for an encrypted ID Token" {
       ..
     },
   )
+  // The choice must also survive the store round trip: `/token` looks the client up by id,
+  // and a client that lost these fields would silently get a plain (unencrypted) ID Token.
+  let provider = Provider::new("https://id.example.com", []).unwrap()
+  provider
+  .register_dynamic_client(registration, registration_token_hash("token"))
+  .unwrap()
+  let stored = provider.client("dyn-enc").unwrap()
+  assert_eq(stored.id_token_encrypted_response_alg, Some("RSA-OAEP-256"))
+  assert_eq(stored.id_token_encrypted_response_enc, Some("A256GCM"))
   // A weak algorithm, or an algorithm with no key to seal to, is refused.
   let weak : Json = {
     "redirect_uris": ["http://127.0.0.1:8080/callback"],

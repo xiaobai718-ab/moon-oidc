@@ -230,6 +230,11 @@ fn parse_clients(
           Ok(value) => value
           Err(error) => return Err(error)
         }
+        let introspection_signed_response_alg = match
+          optional_string(entry, "introspection_signed_response_alg") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
         clients.push({
           client_id,
           redirect_uris,
@@ -243,6 +248,7 @@ fn parse_clients(
           client_notification_endpoint,
           post_logout_redirect_uris,
           id_token_encrypted_response_alg,
+          introspection_signed_response_alg,
           id_token_encrypted_response_enc,
         })
       }
