@@ -12,9 +12,9 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | status | count |
 | --- | --- |
 | verified | 0 |
-| implemented-unverified | 49 |
+| implemented-unverified | 50 |
 | partial | 42 |
-| missing | 29 |
+| missing | 28 |
 | blocked | 0 |
 | **total** | **120** |
 
@@ -29,7 +29,7 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | response_type | 4 | 0 | 2 | 0 | 2 | 0 |
 | model | 17 | 0 | 11 | 6 | 0 | 0 |
 | adapter | 2 | 0 | 0 | 2 | 0 | 0 |
-| config | 27 | 0 | 3 | 11 | 13 | 0 |
+| config | 27 | 0 | 4 | 11 | 12 | 0 |
 | api | 10 | 0 | 2 | 4 | 4 | 0 |
 | event | 3 | 0 | 0 | 1 | 2 | 0 |
 
@@ -155,7 +155,7 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | `config.clients` | stable | **partial** | defaults.js#clients | clients[] with client_id/redirect_uris/scopes/auth (config.mbt, config_file.mbt) | Static clients are supported with a smaller metadata surface than upstream's ClientMetadata. |
 | `config.clientDefaults` | stable | **partial** | defaults.js#clientDefaults | implicit per-client defaults (config.mbt) | Defaults are hardcoded (auth method, response type, alg) rather than configured globally. |
 | `config.ttl` | stable | **implemented-unverified** | defaults.js#ttl (11 artifact TTLs, functions allowed) | Ttl::default/new, Provider::new(ttl~), config key "ttl" (ttl.mbt, config.mbt, config_file.mbt) | All eleven artifacts use the upstream defaults (access and ID tokens 3600s, code 60s, device/CIBA/pre-authorized/client-credentials 600s, refresh/session/grant 14 days, interaction 3600s) and each can be overridden by value in the configuration file or programmatically. |
-| `config.routes` | stable | **missing** | defaults.js#routes | fixed paths (/authorize, /token, ...) (cmd/server/main.mbt) | Route paths are fixed in the host and cannot be remapped (upstream uses /auth, /me, /reg, /session/end by default). |
+| `config.routes` | stable | **implemented-unverified** | defaults.js#routes | Routes::default/new, Provider::new(routes~), config key "routes" (routes.mbt, config.mbt, config_file.mbt, cmd/server/main.mbt) | All fourteen routes default to the upstream paths (/auth, /token, /me, /reg, /session/end, /token/introspection, /token/revocation, /device/auth, /device, /backchannel, /request, /credential, /jwks, /challenge). Discovery metadata and host dispatch both read the same table, and a route must be an absolute path with no duplicate. |
 | `config.pkce` | stable | **implemented-unverified** | defaults.js#pkce.required (boolean or callback) | Provider::new(pkce_required~); default = public clients or FAPI (authorization.mbt, flow.mbt, config.mbt) | The default policy now matches upstream (public clients and FAPI must use PKCE, confidential clients may omit it) and a deployment can replace it with a `(Client) -> Bool` callback. Codes issued without a challenge are exchanged without a verifier. |
 | `config.acrValues` | stable | **missing** | defaults.js#acrValues |  |  |
 | `config.claims` | stable | **partial** | defaults.js#claims (per-scope claim mapping) | adapter-defined claims per scope (account.mbt) | The scope->claims mapping lives in the account adapter, not in configuration. |

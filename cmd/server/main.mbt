@@ -221,6 +221,9 @@ async fn main {
     (req, conn) => {
       try {
         let path = req.path.split("?").next().unwrap_or("")
+        // Endpoint paths come from the provider's route table, so a configured remap is
+        // honoured by dispatch and by the discovery document alike.
+        let routes = provider.routes()
         if req.meth == Get && path == "/health" {
           respond(conn, 200, {
             "milestone": "M2",
@@ -232,9 +235,9 @@ async fn main {
           respond_text(conn, metrics.prometheus())
         } else if req.meth == Get && path == "/.well-known/openid-configuration" {
           respond(conn, 200, metadata)
-        } else if req.meth == Get && path == "/jwks" {
+        } else if req.meth == Get && path == routes.jwks() {
           respond(conn, 200, jwks)
-        } else if req.meth == Get && path == "/authorize" {
+        } else if req.meth == Get && path == routes.authorization() {
           let query = req.path.split("?").collect()
           guard query.length() == 2 else {
             raise BadInput("Missing authorization parameters")
@@ -325,7 +328,8 @@ async fn main {
               conn.end_response()
             }
           }
-        } else if req.meth == Post && path == "/par" {
+        } else if req.meth == Post &&
+          path == routes.pushed_authorization_request() {
           guard req.headers
             .get("Content-Type")
             .unwrap_or("")
@@ -352,7 +356,7 @@ async fn main {
               assertion=client_assertion,
               assertion_type=client_assertion_type,
               tls_subject~,
-              audience=provider.issuer() + "/par",
+              audience=provider.issuer() + routes.pushed_authorization_request(),
               now=now(),
             ) {
             Ok(client) => {
@@ -446,7 +450,7 @@ async fn main {
               )
             }
           }
-        } else if req.meth == Get && path == "/end_session" {
+        } else if req.meth == Get && path == routes.end_session() {
           let query = req.path.split("?").collect()
           let params = if query.length() == 2 {
             parse_form(query[1].to_owned())
@@ -556,7 +560,7 @@ async fn main {
               conn.end_response()
             }
           }
-        } else if req.meth == Post && path == "/token" {
+        } else if req.meth == Post && path == routes.token() {
           guard req.headers
             .get("Content-Type")
             .unwrap_or("")
@@ -581,7 +585,7 @@ async fn main {
                 @oidc.verify_dpop_proof(
                   proof,
                   "POST",
-                  issuer + "/token",
+                  issuer + routes.token(),
                   None,
                   dpop_replays,
                   now(),
@@ -872,7 +876,7 @@ async fn main {
           } else {
             respond(conn, 400, { "error": "unsupported_grant_type" })
           }
-        } else if req.meth == Post && path == "/device_authorization" {
+        } else if req.meth == Post && path == routes.device_authorization() {
           guard req.headers
             .get("Content-Type")
             .unwrap_or("")
@@ -899,7 +903,7 @@ async fn main {
               assertion=client_assertion,
               assertion_type=client_assertion_type,
               tls_subject~,
-              audience=provider.issuer() + "/device_authorization",
+              audience=provider.issuer() + routes.device_authorization(),
               now=now(),
             ) {
             Ok(client) =>
@@ -924,7 +928,8 @@ async fn main {
                 basic=req.headers.get("Authorization") is Some(_),
               )
           }
-        } else if req.meth == Post && path == "/bc-authorize" {
+        } else if req.meth == Post &&
+          path == routes.backchannel_authentication() {
           guard req.headers
             .get("Content-Type")
             .unwrap_or("")
@@ -953,7 +958,7 @@ async fn main {
               assertion=client_assertion,
               assertion_type=client_assertion_type,
               tls_subject~,
-              audience=provider.issuer() + "/bc-authorize",
+              audience=provider.issuer() + routes.backchannel_authentication(),
               now=now(),
             ) {
             Ok(client) =>
@@ -984,7 +989,7 @@ async fn main {
                 basic=req.headers.get("Authorization") is Some(_),
               )
           }
-        } else if req.meth == Get && path == "/device" {
+        } else if req.meth == Get && path == routes.code_verification() {
           let query = req.path.split("?").collect()
           let params = if query.length() == 2 {
             parse_form(query[1].to_owned())
@@ -997,7 +1002,12 @@ async fn main {
             Some(info) =>
               send_html_page(
                 conn,
-                device_consent_page(info, session is Some(_), ""),
+                device_consent_page(
+                  info,
+                  session is Some(_),
+                  "",
+                  action=routes.code_verification(),
+                ),
               )
             None =>
               send_html_page(
@@ -1008,10 +1018,11 @@ async fn main {
                   } else {
                     "用户代码无效或已过期"
                   },
+                  action=routes.code_verification(),
                 ),
               )
           }
-        } else if req.meth == Post && path == "/device" {
+        } else if req.meth == Post && path == routes.code_verification() {
           if req.headers.get("Origin") is Some(origin) {
             guard origin == issuer else { raise BadInput("Origin mismatch") }
           }
@@ -1021,17 +1032,26 @@ async fn main {
           match engine.device_info(raw_code) {
             Some(info) =>
               complete_device_approval(
-                conn, engine, accounts, info, fields, session,
+                conn,
+                engine,
+                accounts,
+                info,
+                fields,
+                session,
+                device_path=routes.code_verification(),
               )
             None =>
               send_html_page(
                 conn,
-                device_code_page("用户代码无效或已过期"),
+                device_code_page(
+                  "用户代码无效或已过期",
+                  action=routes.code_verification(),
+                ),
               )
           }
-        } else if req.meth == Post && path == "/register" {
+        } else if req.meth == Post && path == routes.registration() {
           handle_register(conn, provider, req, now())
-        } else if path.has_prefix("/register/") &&
+        } else if path.has_prefix(routes.registration() + "/") &&
           (req.meth == Get || req.meth == Put || req.meth == Delete) {
           let client_id = path[10:].to_owned()
           if client_id.is_empty() {
@@ -1039,7 +1059,7 @@ async fn main {
           } else {
             handle_registration_manage(conn, provider, req, client_id, now())
           }
-        } else if req.meth == Get && path == "/userinfo" {
+        } else if req.meth == Get && path == routes.userinfo() {
           let query = req.path.split("?").collect()
           let params = if query.length() == 2 {
             parse_form(query[1].to_owned())
@@ -1066,7 +1086,7 @@ async fn main {
                 @oidc.verify_dpop_proof(
                   proof,
                   "GET",
-                  issuer + "/userinfo",
+                  issuer + routes.userinfo(),
                   Some(@oidc.dpop_ath(token)),
                   dpop_replays,
                   now(),
@@ -1125,7 +1145,7 @@ async fn main {
             Ok(offer) => respond(conn, 200, offer)
             Err(e) => respond_error(conn, e, basic=false)
           }
-        } else if req.meth == Post && path == "/credential" {
+        } else if req.meth == Post && path == routes.credential() {
           guard req.headers
             .get("Content-Type")
             .unwrap_or("")
@@ -1149,7 +1169,7 @@ async fn main {
                 @oidc.verify_dpop_proof(
                   proof,
                   "POST",
-                  issuer + "/credential",
+                  issuer + routes.credential(),
                   Some(@oidc.dpop_ath(credential_token)),
                   dpop_replays,
                   now(),
@@ -1209,7 +1229,7 @@ async fn main {
                   )
               }
           }
-        } else if req.meth == Post && path == "/revoke" {
+        } else if req.meth == Post && path == routes.revocation() {
           guard req.headers
             .get("Content-Type")
             .unwrap_or("")
@@ -1230,7 +1250,7 @@ async fn main {
               assertion~,
               assertion_type~,
               tls_subject~,
-              audience=provider.issuer() + "/revoke",
+              audience=provider.issuer() + routes.revocation(),
               now=now(),
             ) {
             Ok(_) => {
@@ -1250,7 +1270,7 @@ async fn main {
                 basic=req.headers.get("Authorization") is Some(_),
               )
           }
-        } else if req.meth == Post && path == "/introspect" {
+        } else if req.meth == Post && path == routes.introspection() {
           guard req.headers
             .get("Content-Type")
             .unwrap_or("")
@@ -1271,7 +1291,7 @@ async fn main {
               assertion~,
               assertion_type~,
               tls_subject~,
-              audience=provider.issuer() + "/introspect",
+              audience=provider.issuer() + routes.introspection(),
               now=now(),
             ) {
             Ok(client) =>
@@ -1461,7 +1481,7 @@ async fn send_html_page(
 }
 
 ///|
-fn device_code_page(message : String) -> String {
+fn device_code_page(message : String, action~ : String = "/device") -> String {
   let notice = if message.is_empty() {
     ""
   } else {
@@ -1470,7 +1490,9 @@ fn device_code_page(message : String) -> String {
   "<!doctype html><html lang='zh'><meta charset='utf-8'><title>设备授权</title>" +
   "<h1>设备授权</h1>" +
   notice +
-  "<form method='get' action='/device'>" +
+  "<form method='get' action='" +
+  action +
+  "'>" +
   "<label>用户代码 <input name='user_code' autocomplete='off' required></label>" +
   "<button type='submit'>继续</button></form></body></html>"
 }
@@ -1480,6 +1502,7 @@ fn device_consent_page(
   info : @oidc.DeviceAuthorization,
   signed_in : Bool,
   message : String,
+  action~ : String = "/device",
 ) -> String {
   let notice = if message.is_empty() {
     ""
@@ -1502,7 +1525,9 @@ fn device_consent_page(
   "</p><p>用户代码：<strong>" +
   html_escape(info.user_code) +
   "</strong></p>" +
-  "<form method='post' action='/device'>" +
+  "<form method='post' action='" +
+  action +
+  "'>" +
   "<input type=\"hidden\" name=\"user_code\" value=\"" +
   html_escape(info.user_code) +
   "\">" +
@@ -1539,6 +1564,7 @@ async fn complete_device_approval(
   info : @oidc.DeviceAuthorization,
   fields : Form,
   session : @oidc.Session?,
+  device_path~ : String = "/device",
 ) -> Unit {
   let decision = fields.get("consent") == Some("yes")
   let (subject, auth_time, opened_sid) = match session {
@@ -1554,7 +1580,12 @@ async fn complete_device_approval(
         None => {
           send_html_page(
             conn,
-            device_consent_page(info, false, "用户名或密码错误"),
+            device_consent_page(
+              info,
+              false,
+              "用户名或密码错误",
+              action=device_path,
+            ),
           )
           return
         }
@@ -1583,7 +1614,10 @@ async fn complete_device_approval(
       }
     }
     Err(error) =>
-      send_html_page(conn, device_code_page(error.error_description))
+      send_html_page(
+        conn,
+        device_code_page(error.error_description, action=device_path),
+      )
   }
 }
 

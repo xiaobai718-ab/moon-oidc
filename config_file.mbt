@@ -246,6 +246,105 @@ fn parse_ttl(fields : Map[String, Json]) -> Result[Ttl, ConfigError] {
 }
 
 ///|
+/// Parse the optional `routes` table (upstream `configuration.routes`): remap endpoints
+/// without touching anything that is not named.
+fn parse_routes(fields : Map[String, Json]) -> Result[Routes, ConfigError] {
+  let table = match fields.get("routes") {
+    None =>
+      match Routes::new() {
+        Ok(routes) => return Ok(routes)
+        Err(reason) => return Err(InvalidConfig(reason))
+      }
+    Some(Object(table)) => table
+    Some(_) => return Err(InvalidConfig("routes must be an object"))
+  }
+  let read = fn(name : String) -> Result[String?, ConfigError] {
+    match table.get(name) {
+      None => Ok(None)
+      Some(String(value)) => Ok(Some(value))
+      Some(_) => Err(InvalidConfig("routes.\{name} must be a string"))
+    }
+  }
+  let authorization = match read("authorization") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let backchannel_authentication = match read("backchannel_authentication") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let challenge = match read("challenge") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let code_verification = match read("code_verification") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let credential = match read("credential") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let device_authorization = match read("device_authorization") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let end_session = match read("end_session") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let introspection = match read("introspection") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let jwks = match read("jwks") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let pushed_authorization_request = match
+    read("pushed_authorization_request") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let registration = match read("registration") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let revocation = match read("revocation") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let token = match read("token") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let userinfo = match read("userinfo") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  match
+    Routes::new(
+      authorization~,
+      backchannel_authentication~,
+      challenge~,
+      code_verification~,
+      credential~,
+      device_authorization~,
+      end_session~,
+      introspection~,
+      jwks~,
+      pushed_authorization_request~,
+      registration~,
+      revocation~,
+      token~,
+      userinfo~,
+    ) {
+    Ok(routes) => Ok(routes)
+    Err(reason) => Err(InvalidConfig(reason))
+  }
+}
+
+///|
 fn parse_clients(
   fields : Map[String, Json],
 ) -> Result[Array[Client], ConfigError] {
@@ -528,6 +627,10 @@ pub fn load_config(
     Ok(ttl) => ttl
     Err(error) => return Err(error)
   }
+  let routes = match parse_routes(fields) {
+    Ok(routes) => routes
+    Err(error) => return Err(error)
+  }
   let provider = match
     Provider::new(
       issuer,
@@ -543,6 +646,7 @@ pub fn load_config(
       credentials~,
       resources~,
       ttl~,
+      routes~,
     ) {
     Ok(provider) => provider
     Err(error) => return Err(error)

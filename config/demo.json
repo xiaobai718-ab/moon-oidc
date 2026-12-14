@@ -1,5 +1,20 @@
 {
   "allow_loopback_http": true,
+  "routes": {
+    "authorization": "/authorize",
+    "backchannel_authentication": "/bc-authorize",
+    "code_verification": "/device",
+    "credential": "/credential",
+    "device_authorization": "/device_authorization",
+    "end_session": "/end_session",
+    "introspection": "/introspect",
+    "jwks": "/jwks",
+    "pushed_authorization_request": "/par",
+    "registration": "/register",
+    "revocation": "/revoke",
+    "token": "/token",
+    "userinfo": "/userinfo"
+  },
   "clients": [
     {
       "client_id": "demo-web",

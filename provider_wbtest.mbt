@@ -212,16 +212,15 @@ test "metadata reports configured issuer scopes and only supported grants" {
   let metadata = provider().metadata()
   guard metadata is Object(fields) else { fail("Expected metadata object") }
   assert_eq(fields["issuer"], "https://id.example.com")
-  assert_eq(
-    fields["authorization_endpoint"],
-    "https://id.example.com/authorize",
-  )
+  assert_eq(fields["authorization_endpoint"], "https://id.example.com/auth")
   assert_eq(fields["jwks_uri"], "https://id.example.com/jwks")
+  assert_eq(fields["token_endpoint"], "https://id.example.com/token")
+  assert_eq(fields["userinfo_endpoint"], "https://id.example.com/me")
   assert_eq(
     fields["pushed_authorization_request_endpoint"],
-    "https://id.example.com/par",
+    "https://id.example.com/request",
   )
-  assert_eq(fields["registration_endpoint"], "https://id.example.com/register")
+  assert_eq(fields["registration_endpoint"], "https://id.example.com/reg")
   assert_true(fields["request_parameter_supported"] is True)
   assert_true(fields["request_uri_parameter_supported"] is True)
   assert_eq(fields["request_object_signing_alg_values_supported"], [
@@ -247,21 +246,24 @@ test "metadata reports configured issuer scopes and only supported grants" {
   ])
   assert_eq(
     fields["backchannel_authentication_endpoint"],
-    "https://id.example.com/bc-authorize",
+    "https://id.example.com/backchannel",
   )
   assert_eq(fields["backchannel_token_delivery_modes_supported"], ["poll"])
   assert_eq(
     fields["device_authorization_endpoint"],
-    "https://id.example.com/device_authorization",
+    "https://id.example.com/device/auth",
   )
-  assert_eq(fields["revocation_endpoint"], "https://id.example.com/revoke")
+  assert_eq(
+    fields["revocation_endpoint"],
+    "https://id.example.com/token/revocation",
+  )
   assert_eq(
     fields["introspection_endpoint"],
-    "https://id.example.com/introspect",
+    "https://id.example.com/token/introspection",
   )
   assert_eq(
     fields["end_session_endpoint"],
-    "https://id.example.com/end_session",
+    "https://id.example.com/session/end",
   )
 }
 

@@ -80,6 +80,8 @@ pub struct Provider {
   priv pkce_required : ((Client) -> Bool)?
   /// Artifact lifetimes (upstream `configuration.ttl`), with upstream defaults.
   priv ttl : Ttl
+  /// Endpoint paths (upstream `configuration.routes`), with upstream defaults.
+  priv routes : Routes
   priv assertion_replays : Map[String, Int64]
 }
 
@@ -125,6 +127,7 @@ pub fn Provider::new(
   registration_rules~ : Array[RegistrationRule] = [],
   pkce_required~ : ((Client) -> Bool)? = None,
   ttl~ : Ttl = Ttl::default(),
+  routes~ : Routes = Routes::default(),
 ) -> Result[Provider, ConfigError] {
   guard valid_origin(issuer, allow_loopback_http~) else {
     return Err(InvalidIssuer)
@@ -247,8 +250,15 @@ pub fn Provider::new(
     registration_rules: registration_rules.copy(),
     pkce_required,
     ttl,
+    routes,
     assertion_replays: Map([]),
   })
+}
+
+///|
+/// The endpoint paths this deployment serves.
+pub fn Provider::routes(self : Provider) -> Routes {
+  self.routes
 }
 
 ///|
@@ -308,18 +318,20 @@ pub fn Provider::metadata(self : Provider) -> Json {
   }
   scopes.sort()
   let methods = self.client_auth_methods()
+  let routes = self.routes
   let fields : Map[String, Json] = {
     "issuer": self.issuer,
-    "authorization_endpoint": self.issuer + "/authorize",
-    "pushed_authorization_request_endpoint": self.issuer + "/par",
-    "registration_endpoint": self.issuer + "/register",
+    "authorization_endpoint": self.issuer + routes.authorization(),
+    "pushed_authorization_request_endpoint": self.issuer +
+    routes.pushed_authorization_request(),
+    "registration_endpoint": self.issuer + routes.registration(),
     "require_pushed_authorization_requests": false,
     "request_parameter_supported": true,
     "request_uri_parameter_supported": true,
     "request_object_signing_alg_values_supported": ["RS256", "HS256"],
-    "token_endpoint": self.issuer + "/token",
-    "userinfo_endpoint": self.issuer + "/userinfo",
-    "jwks_uri": self.issuer + "/jwks",
+    "token_endpoint": self.issuer + routes.token(),
+    "userinfo_endpoint": self.issuer + routes.userinfo(),
+    "jwks_uri": self.issuer + routes.jwks(),
     "response_types_supported": [
       "code", "code id_token", "code token", "code id_token token",
     ],
@@ -331,8 +343,9 @@ pub fn Provider::metadata(self : Provider) -> Json {
       "authorization_code", "refresh_token", "client_credentials", grant_type_device_code,
       grant_type_ciba, grant_type_token_exchange, grant_type_pre_authorized_code,
     ],
-    "device_authorization_endpoint": self.issuer + "/device_authorization",
-    "backchannel_authentication_endpoint": self.issuer + "/bc-authorize",
+    "device_authorization_endpoint": self.issuer + routes.device_authorization(),
+    "backchannel_authentication_endpoint": self.issuer +
+    routes.backchannel_authentication(),
     "backchannel_token_delivery_modes_supported": self.ciba_delivery_modes.copy(),
     "subject_types_supported": ["public"],
     "id_token_signing_alg_values_supported": ["RS256"],
@@ -341,14 +354,14 @@ pub fn Provider::metadata(self : Provider) -> Json {
     "dpop_signing_alg_values_supported": ["ES256", "RS256", "PS256"],
     "token_endpoint_auth_methods_supported": methods,
     "code_challenge_methods_supported": ["S256"],
-    "revocation_endpoint": self.issuer + "/revoke",
+    "revocation_endpoint": self.issuer + routes.revocation(),
     "revocation_endpoint_auth_methods_supported": methods,
-    "introspection_endpoint": self.issuer + "/introspect",
+    "introspection_endpoint": self.issuer + routes.introspection(),
     "introspection_endpoint_auth_methods_supported": methods,
     // RFC 7662 §2.1: the algorithms a client may name when it wants the answer
     // signed. Publishing them is what makes the registration choice checkable.
     "introspection_signing_alg_values_supported": introspection_signing_alg_values(),
-    "end_session_endpoint": self.issuer + "/end_session",
+    "end_session_endpoint": self.issuer + routes.end_session(),
     // OIDC Session Management 1.0: the RP embeds this in a hidden iframe.
     "check_session_iframe": self.issuer + "/session/check",
     "scopes_supported": scopes,

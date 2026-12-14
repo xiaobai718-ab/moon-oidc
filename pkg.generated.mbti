@@ -539,11 +539,12 @@ pub fn Provider::delete_dynamic_client(Self, String) -> Bool
 pub fn Provider::fapi(Self) -> Bool
 pub fn Provider::issuer(Self) -> String
 pub fn Provider::metadata(Self) -> @json.Json
-pub fn Provider::new(String, Array[Client], allow_loopback_http? : Bool, trust_proxy_client_cert? : Bool, certificate_bound_access_tokens? : Bool, require_dpop_nonce? : Bool, session_bound_tokens? : Bool, fapi? : Bool, request_object_encryption? : Bool, ciba_delivery_modes? : Array[String], credentials? : Array[CredentialConfiguration], resources? : Array[String], registration_rules? : Array[RegistrationRule], pkce_required? : ((Client) -> Bool)?, ttl? : Ttl) -> Result[Self, ConfigError]
+pub fn Provider::new(String, Array[Client], allow_loopback_http? : Bool, trust_proxy_client_cert? : Bool, certificate_bound_access_tokens? : Bool, require_dpop_nonce? : Bool, session_bound_tokens? : Bool, fapi? : Bool, request_object_encryption? : Bool, ciba_delivery_modes? : Array[String], credentials? : Array[CredentialConfiguration], resources? : Array[String], registration_rules? : Array[RegistrationRule], pkce_required? : ((Client) -> Bool)?, ttl? : Ttl, routes? : Routes) -> Result[Self, ConfigError]
 pub fn Provider::register_dynamic_client(Self, ClientRegistration, String) -> Result[Unit, ConfigError]
 pub fn Provider::registration_metadata(Self, String) -> @json.Json?
 pub fn Provider::require_dpop_nonce(Self) -> Bool
 pub fn Provider::requires_pkce(Self, Client) -> Bool
+pub fn Provider::routes(Self) -> Routes
 pub fn Provider::ttl(Self) -> Ttl
 pub fn Provider::update_dynamic_client(Self, String, ClientRegistration) -> Result[Unit, ConfigError]
 pub fn Provider::validate_authorization(Self, AuthorizationRequest) -> Result[ValidatedAuthorization, OAuthError]
@@ -576,6 +577,27 @@ pub(all) struct RequestedClaims {
   userinfo : Array[RequestedClaim]
 }
 pub fn RequestedClaims::is_empty(Self) -> Bool
+
+pub struct Routes {
+  // private fields
+}
+pub fn Routes::authorization(Self) -> String
+pub fn Routes::backchannel_authentication(Self) -> String
+pub fn Routes::challenge(Self) -> String
+pub fn Routes::code_verification(Self) -> String
+pub fn Routes::credential(Self) -> String
+pub fn Routes::default() -> Self
+pub fn Routes::device_authorization(Self) -> String
+pub fn Routes::end_session(Self) -> String
+pub fn Routes::introspection(Self) -> String
+pub fn Routes::jwks(Self) -> String
+pub fn Routes::new(authorization? : String?, backchannel_authentication? : String?, challenge? : String?, code_verification? : String?, credential? : String?, device_authorization? : String?, end_session? : String?, introspection? : String?, jwks? : String?, pushed_authorization_request? : String?, registration? : String?, revocation? : String?, token? : String?, userinfo? : String?) -> Result[Self, String]
+pub fn Routes::pushed_authorization_request(Self) -> String
+pub fn Routes::registration(Self) -> String
+pub fn Routes::revocation(Self) -> String
+pub fn Routes::to_json(Self) -> @json.Json
+pub fn Routes::token(Self) -> String
+pub fn Routes::userinfo(Self) -> String
 
 pub(all) struct Session {
   sid : String

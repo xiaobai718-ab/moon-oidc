@@ -72,8 +72,12 @@ async fn registration_body(conn : @http.ServerConnection) -> Json {
 }
 
 ///|
-fn registration_client_uri(issuer : String, client_id : String) -> String {
-  issuer + "/register/" + client_id
+fn registration_client_uri(
+  issuer : String,
+  client_id : String,
+  prefix~ : String = "/reg",
+) -> String {
+  issuer + prefix + "/" + client_id
 }
 
 ///|
@@ -109,6 +113,7 @@ fn registration_response(
   access_token : String?,
   issuer : String,
   client_id : String,
+  prefix~ : String = "/reg",
 ) -> Json {
   let fields = copy_registration_fields(metadata)
   if client_secret is Some(secret) {
@@ -118,7 +123,7 @@ fn registration_response(
     fields["registration_access_token"] = Json::string(token)
   }
   fields["registration_client_uri"] = Json::string(
-    registration_client_uri(issuer, client_id),
+    registration_client_uri(issuer, client_id, prefix~),
   )
   Json::object(fields)
 }
@@ -249,6 +254,7 @@ async fn handle_register(
           Some(access_token),
           provider.issuer(),
           client_id,
+          prefix=provider.routes().registration(),
         ),
       )
   }
@@ -271,6 +277,7 @@ async fn handle_registration_get(
           None,
           provider.issuer(),
           client_id,
+          prefix=provider.routes().registration(),
         ),
       )
     None => respond(conn, 404, { "error": "not_found" })
@@ -343,6 +350,7 @@ async fn handle_registration_put(
           None,
           provider.issuer(),
           client_id,
+          prefix=provider.routes().registration(),
         ),
       )
   }

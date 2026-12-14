@@ -799,9 +799,10 @@
       "dimension": "config",
       "classification": "stable",
       "upstream": { "ref": "defaults.js#routes" },
-      "moonoidc": { "source": ["cmd/server/main.mbt"], "entry": "fixed paths (/authorize, /token, ...)" },
-      "status": "missing",
-      "note": "Route paths are fixed in the host and cannot be remapped (upstream uses /auth, /me, /reg, /session/end by default)."
+      "moonoidc": { "source": ["routes.mbt", "config.mbt", "config_file.mbt", "cmd/server/main.mbt"], "entry": "Routes::default/new, Provider::new(routes~), config key \"routes\"" },
+      "status": "implemented-unverified",
+      "note": "All fourteen routes default to the upstream paths (/auth, /token, /me, /reg, /session/end, /token/introspection, /token/revocation, /device/auth, /device, /backchannel, /request, /credential, /jwks, /challenge). Discovery metadata and host dispatch both read the same table, and a route must be an absolute path with no duplicate.",
+      "remaining": ["the demo config deliberately pins the legacy paths so existing scripts and README examples stay valid; moving the demo and scripts to the upstream paths is the next step", "differential run against the reference server"]
     },
     {
       "id": "config.pkce",
