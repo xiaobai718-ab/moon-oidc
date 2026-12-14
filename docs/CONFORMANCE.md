@@ -81,7 +81,7 @@
 | 5.3.1 | UserInfo `scope` 参数收窄返回的 claims；请求未授权的 scope → `insufficient_scope`（403，描述里点名缺失项）；非法字符/空值 → `invalid_request`（400） | `userinfo narrows its claims to the requested scope`、`userinfo rejects a scope the token was not granted`、`userinfo rejects a malformed scope parameter`（`s14_wbtest.mbt`） | ✅ |
 | 5.3.2 | 无效/过期令牌 → `invalid_token` | `valid token grants access until expiry` | ✅ |
 | 5.4 | 按授权 scope 过滤 claims | `userinfo releases only authorized scope claims`、`profile claims follow the granted scopes of that user` | ✅ |
-| 5.5 | `claims` 请求参数：只返回 `userinfo` 成员里点名的 claim（`sub` 总是返回）；`essential` 且无法提供时 `invalid_request`；形状错误同样 `invalid_request` | `userinfo returns only the claims the caller asked for`（`s14_wbtest.mbt`） | ✅ |
+| 5.5 | `claims` 请求参数：只返回 `userinfo` 成员里点名的 claim（`sub` 总是返回）；空成员表示“没点名”，仍按 scope 返回；`essential` 且无法提供时 `invalid_request`；形状错误同样 `invalid_request`。与授权端点共用 `parse_claims_parameter`/`select_claims`，两个入口接受与拒绝的文档集合一致 | `userinfo returns only the claims the caller asked for`（`s14_wbtest.mbt`）、`both endpoints accept and refuse the same claims documents`、`an empty member asks for nothing, so the scoped claims still come back`（`s44_wbtest.mbt`） | ✅ |
 
 ### 2.4 Discovery / 元数据
 

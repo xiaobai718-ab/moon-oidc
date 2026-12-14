@@ -2240,42 +2240,22 @@ pub fn AuthorizationServer::userinfo(
       ),
     )
   }
-  // OIDC Core 5.5: the caller may name the claims it wants. Only the `userinfo`
-  // member applies here, and `sub` always comes back.
+  // OIDC Core 5.5: the caller may name the claims it wants. The parameter is parsed by the
+  // same code the authorization request uses, so both endpoints accept and refuse the same
+  // documents; only the `userinfo` member shapes this answer, and `sub` always comes back.
   let wanted = match claims {
     Some(raw) =>
-      match parse_userinfo_claims(raw) {
-        Ok(names) => Some(names)
+      match parse_claims_parameter(raw) {
+        Ok(parsed) => parsed.userinfo
         Err(error) => return Err(error)
       }
-    None => None
+    None => []
   }
   match self.accounts.claims(grant.subject, requested) {
     Some(available) =>
-      match wanted {
-        None => Ok(Json::object(available))
-        Some(names) => {
-          let filtered : Map[String, Json] = Map([])
-          match available.get("sub") {
-            Some(sub) => filtered["sub"] = sub
-            None => ()
-          }
-          for (name, essential) in names {
-            match available.get(name) {
-              Some(value) => filtered[name] = value
-              None =>
-                if essential {
-                  return Err(
-                    oauth_error(
-                      "invalid_request",
-                      "Essential claim is unavailable: " + name,
-                    ),
-                  )
-                }
-            }
-          }
-          Ok(Json::object(filtered))
-        }
+      match select_claims(available, wanted) {
+        Ok(selected) => Ok(Json::object(selected))
+        Err(error) => Err(error)
       }
     None =>
       Err(
@@ -2287,57 +2267,7 @@ pub fn AuthorizationServer::userinfo(
 }
 
 ///|
-/// Parse the `claims` request parameter (OIDC Core 5.5). Only the `userinfo`
-/// member is meaningful at this endpoint; each entry is a claim name and whether
-/// it is essential.
-fn parse_userinfo_claims(
-  raw : String,
-) -> Result[Array[(String, Bool)], OAuthError] {
-  let parsed = @json.parse(raw) catch {
-    _ => return Err(oauth_error("invalid_request", "claims is not valid JSON"))
-  }
-  let root = match parsed {
-    Object(fields) => fields
-    _ =>
-      return Err(oauth_error("invalid_request", "claims must be a JSON object"))
-  }
-  let userinfo = match root.get("userinfo") {
-    None => return Ok([])
-    Some(Object(fields)) => fields
-    Some(_) =>
-      return Err(
-        oauth_error("invalid_request", "claims.userinfo must be an object"),
-      )
-  }
-  let names : Array[(String, Bool)] = []
-  for name, specification in userinfo {
-    let essential = match specification {
-      Null => false
-      Object(fields) =>
-        match fields.get("essential") {
-          Some(True) => true
-          Some(False) => false
-          Some(_) =>
-            return Err(
-              oauth_error(
-                "invalid_request", "claims essential must be a boolean",
-              ),
-            )
-          None => false
-        }
-      _ =>
-        return Err(
-          oauth_error(
-            "invalid_request", "claims entries must be null or an object",
-          ),
-        )
-    }
-    names.push((name, essential))
-  }
-  Ok(names)
-}
-
-///|
+///
 fn AuthorizationServer::cleanup(self : AuthorizationServer) -> Unit {
   let now = (self.clock)()
   for (id, item) in self.pending.to_array() {

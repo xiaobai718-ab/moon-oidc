@@ -403,6 +403,13 @@
 - 顺带修掉一个新用例抓出来的真实缺口：注册客户端的存储序列化（`client_entry`）之前不写 `id_token_encrypted_response_alg`/`_enc`，所以动态注册的“加密 ID Token”在 `/token` 按 id 取客户端时就丢了一件配置；现在三个响应形状字段都随记录往返（`s5_wbtest.mbt` 增加了存储往返断言）；
 - 已完成（2026-12-09）：本轮新增 2 条断言（`s43_wbtest.mbt` 一条新增、一条原本“退回明文”的用例改写为“拒绝不支持的算法”，另在 `config_file_wbtest.mbt` 新增 1 条配置加载用例），合计 251 项测试。已知限制：不支持加密的 introspection 响应（只做签名侧）；签名算法集固定为 `RS256`（与 ID Token 同源）。
 
+### S47 `/userinfo` 与授权端点共用同一个 `claims` 解析器
+
+- `/userinfo` 原来自己维护一份解析（`parse_userinfo_claims`），与 `claims.mbt` 的 `parse_claims_parameter` 有两处真实分歧：`id_token` 成员里的畸形内容在这里被忽略、在授权端点却是 `invalid_request`；`{"userinfo": null}` 在这里被拒绝、在授权端点被当成“没点名”；
+- 现在两个入口都走 `parse_claims_parameter`，`/userinfo` 只取 `userinfo` 成员，过滤交给 `select_claims`（与 ID Token 同一条“点名就给、必需的缺了就报错”的规则），重复实现整个删除；
+- 语义随之对齐：`{}` / `{"userinfo": {}}` / `{"userinfo": null}` 都是“没点名”，答案仍是令牌 scope 决定的那一套（以前空成员会退化成只剩 `sub`）；点名才收窄，`sub` 永远返回；`id_token` 成员只影响 ID Token，不再顺手改变 `/userinfo`；
+- 已完成（2026-12-09）：2 条新断言（`s44_wbtest.mbt`），合计 253 项测试。已知限制：仍未支持 5.5.1 的 `value`/`values`；`acr` 等“等价声明”不做特殊处理；刷新路径仍不重发 ID Token。
+
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。
