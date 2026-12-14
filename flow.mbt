@@ -1654,11 +1654,19 @@ pub fn AuthorizationServer::redeem(
     Ok(_) => ()
     Err(error) => return Err(error)
   }
+  // RFC 7636 §4.6: a code issued without a challenge carries no verifier requirement
+  // (the deployment's PKCE policy allowed it); a code issued with one must present the
+  // matching verifier.
+  let pkce_ok = if ticket.code_challenge.is_blank() {
+    true
+  } else {
+    valid_verifier(verifier) &&
+    pkce_challenge(verifier) == ticket.code_challenge
+  }
   guard ticket.expires > (self.clock)() &&
     ticket.client_id == client_id &&
     ticket.redirect_uri == redirect_uri &&
-    valid_verifier(verifier) &&
-    pkce_challenge(verifier) == ticket.code_challenge else {
+    pkce_ok else {
     return Err(
       oauth_error(
         "invalid_grant", "Invalid, expired or already used authorization code",

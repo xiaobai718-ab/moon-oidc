@@ -623,7 +623,8 @@ async fn main {
             // nothing.
             persist_state(engine, state_path)
             let redirect_uri = required(fields, "redirect_uri")
-            let verifier = required(fields, "code_verifier")
+            // PKCE is policy-driven: a code issued without a challenge has no verifier.
+            let verifier = fields.get("code_verifier").unwrap_or("")
             match ticket {
               None =>
                 respond(conn, 400, {

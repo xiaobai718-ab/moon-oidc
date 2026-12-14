@@ -180,13 +180,22 @@ fn Provider::validate_authorization_params(
   guard !request.scope.is_blank() else {
     return Err(oauth_error("invalid_request", "scope is required"))
   }
-  guard !request.code_challenge.is_blank() else {
-    return Err(oauth_error("invalid_request", "code_challenge is required"))
+  // RFC 7636 + RFC 9700 §2.1.1: a public client must send a challenge; a confidential
+  // client may omit PKCE entirely unless the deployment's policy says otherwise. A
+  // challenge that *is* present is always validated below, required or not.
+  let pkce_required = self.requires_pkce(client)
+  if pkce_required {
+    guard !request.code_challenge.is_blank() else {
+      return Err(oauth_error("invalid_request", "code_challenge is required"))
+    }
   }
-  guard !request.code_challenge_method.is_blank() else {
-    return Err(
-      oauth_error("invalid_request", "code_challenge_method is required"),
-    )
+  let has_challenge = !request.code_challenge.is_blank()
+  if has_challenge {
+    guard !request.code_challenge_method.is_blank() else {
+      return Err(
+        oauth_error("invalid_request", "code_challenge_method is required"),
+      )
+    }
   }
   let response_type = match parse_response_type(request.response_type) {
     Some(response_type) => response_type
@@ -241,20 +250,30 @@ fn Provider::validate_authorization_params(
       return Err(oauth_error("invalid_request", "max_age must not be negative"))
     None => None
   }
-  guard request.code_challenge_method == "S256" &&
-    request.code_challenge.length() == 43 &&
-    request.code_challenge
-    .iter()
-    .all(c => {
-      (c >= 'a' && c <= 'z') ||
-      (c >= 'A' && c <= 'Z') ||
-      (c >= '0' && c <= '9') ||
-      c == '-' ||
-      c == '_'
-    }) else {
-    return Err(
-      oauth_error("invalid_request", "A valid S256 challenge is required"),
-    )
+  if has_challenge {
+    guard request.code_challenge_method == "S256" &&
+      request.code_challenge.length() == 43 &&
+      request.code_challenge
+      .iter()
+      .all(c => {
+        (c >= 'a' && c <= 'z') ||
+        (c >= 'A' && c <= 'Z') ||
+        (c >= '0' && c <= '9') ||
+        c == '-' ||
+        c == '_'
+      }) else {
+      return Err(
+        oauth_error("invalid_request", "A valid S256 challenge is required"),
+      )
+    }
+  } else {
+    guard request.code_challenge_method.is_blank() else {
+      return Err(
+        oauth_error(
+          "invalid_request", "code_challenge_method without a challenge",
+        ),
+      )
+    }
   }
   // RFC 8707: every audience is only ever a resource this deployment registered.
   let resources = match normalize_resources(self, request.resources) {

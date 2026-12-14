@@ -75,6 +75,9 @@ pub struct Provider {
   priv resources : Array[String]
   /// Rules a dynamic registration has to pass before the client is stored.
   priv registration_rules : Array[RegistrationRule]
+  /// RFC 7636 / RFC 9700 2.1.1: when a deployment wants a different PKCE policy it
+  /// supplies one; the default requires PKCE for public clients and for FAPI.
+  priv pkce_required : ((Client) -> Bool)?
   priv assertion_replays : Map[String, Int64]
 }
 
@@ -118,6 +121,7 @@ pub fn Provider::new(
   credentials~ : Array[CredentialConfiguration] = [],
   resources~ : Array[String] = [],
   registration_rules~ : Array[RegistrationRule] = [],
+  pkce_required~ : ((Client) -> Bool)? = None,
 ) -> Result[Provider, ConfigError] {
   guard valid_origin(issuer, allow_loopback_http~) else {
     return Err(InvalidIssuer)
@@ -238,8 +242,20 @@ pub fn Provider::new(
     credentials: credentials.copy(),
     resources: resources.copy(),
     registration_rules: registration_rules.copy(),
+    pkce_required,
     assertion_replays: Map([]),
   })
+}
+
+///|
+/// RFC 7636 with RFC 9700 §2.1.1: PKCE protects public clients in particular, so the
+/// default policy requires it for them and for FAPI deployments, while a confidential
+/// client may skip it. A deployment can replace the whole policy.
+pub fn Provider::requires_pkce(self : Provider, client : Client) -> Bool {
+  match self.pkce_required {
+    Some(policy) => policy(client)
+    None => client.auth_method == client_auth_none || self.fapi
+  }
 }
 
 ///|
