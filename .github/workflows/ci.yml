@@ -42,15 +42,19 @@ jobs:
         if: runner.os != 'Windows'
         env:
           MOONBIT_INSTALL_VERSION: ${{ env.MOONBIT_VERSION }}
+          # A directory this runner does not already own: the images ship a ~/.moon,
+          # and replacing it is what failed on Windows.
+          MOON_HOME: ${{ runner.temp }}/.moon
         run: |
           curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
-          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+          echo "$MOON_HOME/bin" >> "$GITHUB_PATH"
 
       - name: Set up MoonBit
         if: runner.os == 'Windows'
         shell: pwsh
         env:
           MOONBIT_INSTALL_VERSION: ${{ env.MOONBIT_VERSION }}
+          MOON_HOME: ${{ runner.temp }}\.moon
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'moon-setup.log'
           New-Item -ItemType File -Path $log -Force | Out-Null
@@ -61,7 +65,7 @@ jobs:
           } catch {
             ($_ | Out-String) | Tee-Object -FilePath $log -Append
           }
-          $bin = Join-Path $env:USERPROFILE '.moon\bin'
+          $bin = Join-Path $env:MOON_HOME 'bin'
           $moon = Join-Path $bin 'moon.exe'
           if (-not (Test-Path $moon)) {
             Get-Content $log -Tail 8 |
