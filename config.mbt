@@ -70,6 +70,8 @@ pub struct Provider {
   priv ciba_delivery_modes : Array[String]
   priv credentials : Array[CredentialConfiguration]
   priv resources : Array[String]
+  /// Rules a dynamic registration has to pass before the client is stored.
+  priv registration_rules : Array[RegistrationRule]
   priv assertion_replays : Map[String, Int64]
 }
 
@@ -112,6 +114,7 @@ pub fn Provider::new(
   ciba_delivery_modes~ : Array[String] = ["poll"],
   credentials~ : Array[CredentialConfiguration] = [],
   resources~ : Array[String] = [],
+  registration_rules~ : Array[RegistrationRule] = [],
 ) -> Result[Provider, ConfigError] {
   guard valid_origin(issuer, allow_loopback_http~) else {
     return Err(InvalidIssuer)
@@ -225,6 +228,7 @@ pub fn Provider::new(
     ciba_delivery_modes: ciba_delivery_modes.copy(),
     credentials: credentials.copy(),
     resources: resources.copy(),
+    registration_rules: registration_rules.copy(),
     assertion_replays: Map([]),
   })
 }

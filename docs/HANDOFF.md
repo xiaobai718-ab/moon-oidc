@@ -8,7 +8,7 @@
 > - 授权类型从 1 种扩到 4 种（新增 `refresh_token`、`client_credentials`、`device_code`）；响应类型新增三种 hybrid 与 `form_post`。
 > - 动态注册（RFC 7591/7592）、PAR（RFC 9126）、JAR（RFC 9101）、back-channel logout 均已实现；§5 中“没有私钥 JWT 客户端认证、动态注册或对外管理 API”“没有 RP-Initiated Logout / 前后通道退出协议”已不成立。
 > - S0 抽出 `Store` 端口，引擎不再直接持有状态 Map；codes/access/used/refresh/family/session/consent 走 Store + snapshot v3，pending/device/PAR 是短期内存状态。
-> - 单元测试从 22 项增长到 245 项；规范条款与测试的映射、未覆盖项见 `docs/CONFORMANCE.md`。
+> - 单元测试从 22 项增长到 247 项；规范条款与测试的映射、未覆盖项见 `docs/CONFORMANCE.md`。
 > - 此后又补齐了 CIBA、token exchange、FAPI 风格 profile、动态注册的 `jwks_uri`/`sector_identifier_uri`、OID4VCI（pre-authorized code 与 authorization_code 两种变体、deferred issuance、JWT-VC/SD-JWT/mdoc，含 `cnf.jwk`、`kb-jwt`、MSO 摘要与 `credential_offer_uri`）、JAR 加密 request object（`RSA-OAEP-256` 与 `ECDH-ES`）与 JWE 的 CBC-HS `enc` 族；因此下面“仍未实现”一段已不再成立。
 > - 仍未实现：mdoc 的 `DeviceAuth`/`x5c` 证书链与状态列表、token exchange 接受外部 JWT subject token、分布式 tracing 与多实例共享后端；其余未覆盖项见 `docs/CONFORMANCE.md` §4。未取得任何一致性认证。
 

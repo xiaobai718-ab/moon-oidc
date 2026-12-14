@@ -239,6 +239,17 @@ pub fn Provider::register_dynamic_client(
   guard valid_dynamic_client(client, self.trust_proxy_client_cert) else {
     return Err(InvalidClient(client.client_id))
   }
+  // The deployment's own rules run last, on the metadata as the client sent it, so a
+  // refusal reads as a policy decision rather than a malformed request.
+  match
+    evaluate_registration(self.registration_rules, {
+      client_id: client.client_id,
+      metadata: registration.metadata,
+      updating: false,
+    }) {
+    Ok(_) => ()
+    Err(reason) => return Err(InvalidConfig(reason))
+  }
   (self.dynamic_clients.put)(
     store_key("client", client.client_id),
     client_entry(client),
@@ -267,6 +278,15 @@ pub fn Provider::update_dynamic_client(
   guard registration.client.client_id == client_id &&
     valid_dynamic_client(registration.client, self.trust_proxy_client_cert) else {
     return Err(InvalidClient(client_id))
+  }
+  match
+    evaluate_registration(self.registration_rules, {
+      client_id,
+      metadata: registration.metadata,
+      updating: true,
+    }) {
+    Ok(_) => ()
+    Err(reason) => return Err(InvalidConfig(reason))
   }
   (self.dynamic_clients.put)(
     store_key("client", client_id),

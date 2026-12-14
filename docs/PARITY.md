@@ -386,6 +386,12 @@
 - `check_session_state(state, client, origin, opbs)`：用当前状态重算，答 `Unchanged`/`Changed`/`Error`；未登录、换了会话、或别的 client 拿同一个值来问，都是 `Changed`；形状不对是 `Error` 而不是猜；
 - 授权响应在带 `sid` 时多一个 `session_state`（每个响应一个新盐）；发现文档发布 `check_session_iframe: <issuer>/session/check`；
 - 已完成（2026-12-09）：3 条新断言（`s41_wbtest.mbt`），合计 245 项测试。已知限制：**iframe 页面与 cookie 属宿主**（引擎只算值、只答检查，与 CIBA 投递同一处理方式）；参考宿主尚未提供该页面。
+
+### S45 注册策略
+
+- 新文件 `registration_policy.mbt`：`RegistrationRule`（名字 + `decide`，返回 `Accept` 或 `Reject(reason)`）、`RegistrationContext`（client_id、客户端送的元数据、是否更新）与 `evaluate_registration`（**第一条拒绝生效**，理由是 `名字: 原因`）；
+- `Provider::new` 新增 `registration_rules~`（默认空 = 无意见）；`register_dynamic_client` 与 `update_dynamic_client` 在协议校验**之后**、写入之前跑规则，拒绝报为 `InvalidConfig`，与上游 `features.registration` policies 的位置一致；
+- 已完成（2026-12-09）：2 条新断言（`s42_wbtest.mbt`），合计 247 项测试。已知限制：策略只能接受/拒绝，**不能改写**元数据（上游可以）；策略只看元数据，不接宿主回调。
 ## 5. 风险与约束
 
 - **算法依赖**：JWE、ECDSA、JWK 解析已由 mooncrypt 与 mooncred 覆盖，不再是阶段阻塞项；需要关注的是新增依赖面（JWE 库）带来的供应链与行为差异风险，因此所有新依赖都记录来源与许可证。
