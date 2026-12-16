@@ -76,7 +76,9 @@
 | 3.1.3.6 | `c_hash` 绑定授权码 | `hybrid responses carry the requested front-channel artifacts` | ✅ |
 | 3.1.3.6 | 单 audience 时不发 `azp` | 上条 s8 测试 | ◐（本 profile 的 ID Token 恒只有 `client_id` 一个 audience——资源 audience 只出现在 access token，因此永远走“不发 `azp`”这条分支，没有多 audience 场景可测） |
 | 3.2.2.9 | `at_hash` 绑定前通道 access token | `hybrid responses carry the requested front-channel artifacts` | ✅ |
-| 3.1.2.1 | 不在 profile 内的 `response_type` 拒绝 | `implicit response type is outside this code flow profile` | ✅ |
+| 3.1.2.1 | `response_type` 必须在部署配置的 `response_types` 里，否则 `unsupported_response_type` | `response_types drive discovery, the grant list and the authorize check`（`s50_wbtest.mbt`）；`authorization.response_type_not_configured`（`tests/differential/run.mbtx`） | ✅ |
+| 3.1.2.1 | `response_type` 不能超出客户端登记的 `response_types`，否则 `invalid_request` | `a client may only request response types it and the deployment allow`（`s50_wbtest.mbt`） | ✅ |
+| 3.1.2.1 | 默认配置与上游 `responseTypes` 一致：`code id_token`、`code`、`id_token`、`none`；implicit-token 响应类型需显式配置（RFC 9700） | `response_types default to the upstream set and are validated`（`s50_wbtest.mbt`）；`response type validation and metadata match the new set`、`an implicit-token response type works once the deployment configures it`（`tests/differential/differential_test.mbt`） | ✅ |
 | 3.1.2.1 | hybrid 响应类型无序集合 | `hybrid response types are order independent and modes are checked` | ✅ |
 | 5.3.1 | UserInfo 只接受带 `openid` scope 的令牌 | `userinfo requires a token issued with the openid scope`（`s8_wbtest.mbt`）、`userinfo maps scope failures to 403 and malformed requests to 400`（`cmd/server`） | ✅ |
 | 5.3.1 | UserInfo `scope` 参数收窄返回的 claims；请求未授权的 scope → `insufficient_scope`（403，描述里点名缺失项）；非法字符/空值 → `invalid_request`（400） | `userinfo narrows its claims to the requested scope`、`userinfo rejects a scope the token was not granted`、`userinfo rejects a malformed scope parameter`（`s14_wbtest.mbt`） | ✅ |
@@ -90,6 +92,7 @@
 | 条款 | 要求 | 证据 | 状态 |
 | --- | --- | --- | --- |
 | OIDC Discovery §3 | 只发布实际启用的 grant/response_type/scope | `metadata reports configured issuer scopes and only supported grants` | ✅ |
+| OIDC Discovery §3 | `response_types_supported` 来自配置的 `response_types`，`grant_types_supported` 的 `implicit`/`authorization_code` 由它派生 | `response_types drive discovery, the grant list and the authorize check`（`s50_wbtest.mbt`）；`discovery.response_types_default`（`tests/differential/run.mbtx`） | ✅ |
 | OIDC Discovery §3 | `token_endpoint_auth_methods_supported` 反映实际配置 | `metadata advertises only the client authentication methods in use` | ✅ |
 | RFC 8705 §3.3 | 只在启用时发布 `tls_client_certificate_bound_access_tokens` | `metadata publishes certificate-bound tokens only when enforced`（`s11_wbtest.mbt`） | ✅ |
 | JARM §5 | `response_modes_supported` 含 `.jwt` 模式，`authorization_signing_alg_values_supported` 发布 | `metadata reports configured issuer scopes and only supported grants`（含该断言） | ✅ |
@@ -330,6 +333,8 @@
 | 未登记 `client_id` | `invalid_request`，不建交互 | `unknown clients fail before an interaction can be created` |
 | 未登记/通配/带路径回环回调 | 拒绝注册与授权 | `callback matching is exact rather than prefix host or wildcard matching` |
 | `response_type=token` 单独使用 | `unsupported_response_type` | `implicit response type is outside this code flow profile` |
+| `response_type` 未在部署 `response_types` 里配置（如默认下的 `code token`） | `unsupported_response_type`，经可信 `redirect_uri` 返回 | `response_types drive discovery, the grant list and the authorize check`、`authorization.response_type_not_configured` |
+| 请求的 `response_type` 不在客户端登记的 `response_types` 里 | `invalid_request` | `a client may only request response types it and the deployment allow` |
 | 请求未登记 scope 或越权 scope | `invalid_scope` | `OIDC scope is required and privilege escalation is refused` |
 | 缺 `code_challenge` / 用 `plain` / 非法 challenge 语法 | `invalid_request` | `S256 challenge syntax is mandatory` |
 | verifier 不匹配 | `invalid_grant`，且码被烧掉 | `incorrect verifier burns authorization code` |

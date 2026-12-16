@@ -85,6 +85,18 @@ fn query_of(location : String) -> String {
   }
 }
 
+///| The parameter string of a redirect, on the query or on the fragment.
+fn response_params_of(location : String) -> String {
+  let query = query_of(location)
+  if !query.is_empty() {
+    return query
+  }
+  match location.split_once("#") {
+    Some((_, rest)) => rest.to_owned()
+    None => ""
+  }
+}
+
 fn interaction_from(html : String) -> String? {
   let marker = "name='interaction' value='"
   match html.find(marker) {
@@ -484,6 +496,62 @@ fn main {
         },
         "response_types_supported advertises id_token and none",
         "lib/helpers/defaults.js#responseTypes",
+      )
+      let discovery_response_types = match metadata {
+        Object(fields) =>
+          match fields.get("response_types_supported") {
+            Some(Array(items)) =>
+              items
+              .map(item => {
+                match item {
+                  String(value) => value
+                  _ => "?"
+                }
+              })
+              .join("|")
+            _ => ""
+          }
+        _ => ""
+      }
+      push(
+        checks,
+        "discovery.response_types_default",
+        discovery_response_types == "code id_token|code|id_token|none",
+        "response_types_supported is upstream's default set, observed \{discovery_response_types}",
+        "lib/helpers/defaults.js#responseTypes; lib/actions/discovery.js",
+      )
+      // Upstream checkResponseType: a response type the deployment did not
+      // configure is unsupported_response_type, delivered to the trusted client.
+      let unconfigured_url = issuer +
+        "/auth?" +
+        form_encode([
+          ("client_id", "diff-web"),
+          ("redirect_uri", redirect_uri),
+          ("response_type", "code token"),
+          ("scope", "openid profile"),
+          ("state", "diff-state"),
+          ("nonce", "diff-nonce"),
+          ("code_challenge", challenge),
+          ("code_challenge_method", "S256"),
+        ])
+      let (unconfigured_status, unconfigured_headers, _, _) = fetch_with_headers(
+        client,
+        @http.RequestMethod::Get,
+        unconfigured_url,
+        "",
+        Map([]),
+      )
+      let unconfigured_location = header(unconfigured_headers, "Location")
+      let unconfigured_params = response_params_of(unconfigured_location)
+      push(
+        checks,
+        "authorization.response_type_not_configured",
+        unconfigured_status == 302 &&
+        unconfigured_location.has_prefix(redirect_uri + "#") &&
+        form_value(unconfigured_params, "error") == Some("unsupported_response_type") &&
+        form_value(unconfigured_params, "state") == Some("diff-state"),
+        "code token is outside the default configured set: unsupported_response_type redirected to the client in the fragment (status \{unconfigured_status}, location \{unconfigured_location})",
+        "lib/actions/authorization/response_parameters.js#checkResponseType; lib/helpers/errors.js#UnsupportedResponseType",
       )
       // ---- enableHttpPostMethods: POST on /auth and /session/end ----
       let post_auth_fields = query_of(

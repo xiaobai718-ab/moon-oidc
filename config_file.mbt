@@ -486,6 +486,13 @@ fn parse_clients(
           Ok(value) => value
           Err(error) => return Err(error)
         }
+        // Upstream client metadata response_types: a client may restrict itself
+        // to a subset of the deployment's configured response types.
+        let client_response_types = match
+          optional_string_array(entry, "response_types") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
         let auth_method = match
           optional_string(entry, "token_endpoint_auth_method") {
           Ok(Some(auth_method_value)) => auth_method_value
@@ -570,6 +577,7 @@ fn parse_clients(
           client_id,
           redirect_uris,
           scopes,
+          response_types: client_response_types,
           auth_method,
           secret_hash,
           jwt_secret,
@@ -732,6 +740,15 @@ pub fn load_config(
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  // Upstream responseTypes: absent keeps the upstream default set.
+  let response_types = match fields.get("response_types") {
+    None => default_response_types()
+    Some(_) =>
+      match require_string_array(fields, "response_types") {
+        Ok(value) => value
+        Err(error) => return Err(error)
+      }
+  }
   let cookies = match parse_cookie_config(fields) {
     Ok(value) => value
     Err(error) => return Err(error)
@@ -840,6 +857,7 @@ pub fn load_config(
       routes~,
       features~,
       acr_values~,
+      response_types~,
       discovery~,
       allow_omitting_single_registered_redirect_uri~,
       accept_query_param_access_tokens~,

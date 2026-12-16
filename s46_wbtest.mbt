@@ -424,7 +424,7 @@ test "discovery and acrValues extend metadata without overriding derived members
 
 ///|
 test "web_message response mode renders the plain and JARM shapes" {
-  let engine = test_engine(Ref(1000L))
+  let engine = hybrid_engine(Ref(1000L))
   // Auth response mode: no redirect; the response carries iss because there is
   // no ID Token (OIDC Core / upstream respond.js). `expires_in` stays a string
   // in the engine's parameter list and becomes a number in the rendered page.

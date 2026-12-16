@@ -4,6 +4,7 @@ fn demo_client() -> Client {
     client_id: "demo-web",
     redirect_uris: ["http://127.0.0.1:8080/callback"],
     scopes: ["openid", "profile", "email"],
+    response_types: [],
     auth_method: client_auth_none,
     secret_hash: None,
     jwt_secret: None,
@@ -26,6 +27,16 @@ fn demo_client() -> Client {
 ///|
 fn provider() -> Provider {
   Provider::new("https://id.example.com", [demo_client()]).unwrap()
+}
+
+///|
+/// The same deployment with every response type this profile renders, including
+/// the implicit-token ones that upstream leaves off by default (`responseTypes`).
+fn hybrid_provider() -> Provider {
+  Provider::new("https://id.example.com", [demo_client()], response_types=[
+    "code", "code id_token", "code token", "code id_token token", "id_token", "id_token token",
+    "none",
+  ]).unwrap()
 }
 
 ///|
@@ -236,7 +247,7 @@ test "metadata reports configured issuer scopes and only supported grants" {
   ])
   assert_eq(fields["code_challenge_methods_supported"], ["S256"])
   assert_eq(fields["response_types_supported"], [
-    "code", "code id_token", "code token", "code id_token token", "id_token", "none",
+    "code id_token", "code", "id_token", "none",
   ])
   assert_eq(fields["response_modes_supported"], [
     "query", "fragment", "form_post", "web_message", "jwt", "query.jwt", "fragment.jwt",
@@ -283,12 +294,12 @@ test "client registry exposes registered clients only" {
 
 ///|
 test "hybrid response types are order independent and modes are checked" {
-  let code = provider()
+  let code = hybrid_provider()
     .validate_authorization({ ..valid_request(), response_type: "code", })
     .unwrap()
   assert_eq(code.response_type, "code")
   assert_eq(code.response_mode, response_mode_query)
-  let canonical = provider()
+  let canonical = hybrid_provider()
     .validate_authorization({
       ..valid_request(),
       response_type: "id_token code",
@@ -300,12 +311,12 @@ test "hybrid response types are order independent and modes are checked" {
     response_type in [
       "code token", "code id_token token", "token code id_token",
     ] {
-    let validated = provider()
+    let validated = hybrid_provider()
       .validate_authorization({ ..valid_request(), response_type, })
       .unwrap()
     assert_eq(validated.response_mode, response_mode_fragment)
   }
-  let post = provider()
+  let post = hybrid_provider()
     .validate_authorization({
       ..valid_request(),
       response_type: "code token",
@@ -316,7 +327,7 @@ test "hybrid response types are order independent and modes are checked" {
   // Query would put a front-channel token in the URL.
   for response_type in ["code id_token", "code token", "code id_token token"] {
     assert_true(
-      provider().validate_authorization({
+      hybrid_provider().validate_authorization({
         ..valid_request(),
         response_type,
         response_mode: Some(response_mode_query),
@@ -325,7 +336,7 @@ test "hybrid response types are order independent and modes are checked" {
     )
   }
   assert_true(
-    provider().validate_authorization({
+    hybrid_provider().validate_authorization({
       ..valid_request(),
       response_mode: Some("bogus"),
     })
@@ -337,14 +348,17 @@ test "hybrid response types are order independent and modes are checked" {
       "token", "code foo", "code id_token id_token", "code none", "none code",
     ] {
     assert_true(
-      provider().validate_authorization({ ..valid_request(), response_type, })
+      hybrid_provider().validate_authorization({
+        ..valid_request(),
+        response_type,
+      })
       is Err({ error: "unsupported_response_type", .. }),
     )
   }
   // Hybrid responses need a nonce.
   for response_type in ["code id_token", "code token", "code id_token token"] {
     assert_true(
-      provider().validate_authorization({
+      hybrid_provider().validate_authorization({
         ..valid_request(),
         response_type,
         nonce: None,

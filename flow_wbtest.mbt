@@ -41,6 +41,23 @@ fn test_engine(now : Ref[Int64]) -> AuthorizationServer {
 }
 
 ///|
+/// The same engine over a deployment that also allows the implicit-token
+/// response types (`code token`, `code id_token token`).
+fn hybrid_engine(now : Ref[Int64]) -> AuthorizationServer {
+  let count = Ref(0)
+  AuthorizationServer::new(
+    hybrid_provider(),
+    accounts=test_accounts(),
+    clock=() => now.val,
+    random=() => {
+      count.val += 1
+      "test-only-id-" + count.val.to_string()
+    },
+    sign=claims => claims.stringify(),
+  )
+}
+
+///|
 fn issue_code(engine : AuthorizationServer) -> String {
   let id = engine.begin(valid_request(), "browser").unwrap()
   let response = engine

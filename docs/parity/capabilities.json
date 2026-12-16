@@ -936,10 +936,20 @@
       "id": "config.responseTypes",
       "dimension": "config",
       "classification": "stable",
-      "upstream": { "ref": "defaults.js#responseTypes" },
-      "moonoidc": { "source": ["authorization.mbt"], "entry": "code + hybrid variants only" },
-      "status": "partial",
-      "note": "The supported set is fixed in code and excludes id_token/none."
+      "upstream": { "ref": "defaults.js#responseTypes; configuration.js#checkResponseTypes; lib/actions/authorization/response_parameters.js#checkResponseType" },
+      "moonoidc": { "source": ["config.mbt", "config_file.mbt", "authorization.mbt", "registration.mbt"], "entry": "Provider::new(response_types~), response_types configuration key, per-client response_types metadata" },
+      "status": "implemented-unverified",
+      "evidence": [
+        "s50_wbtest.mbt: response_types default to the upstream set and are validated",
+        "s50_wbtest.mbt: response_types drive discovery, the grant list and the authorize check",
+        "s50_wbtest.mbt: a client may only request response types it and the deployment allow",
+        "s50_wbtest.mbt: registration normalizes response_types against the supported set",
+        "s50_wbtest.mbt: the configuration file reads response_types and per-client subsets",
+        "tests/differential/differential_test.mbt: response type validation and metadata match the new set",
+        "tests/differential/run.mbtx: discovery.response_types_default, authorization.response_type_not_configured"
+      ],
+      "note": "Defaults to upstream's four (code id_token, code, id_token, none); values are canonicalized like checkResponseTypes; implicit-token response types are opt-in, add the implicit grant to discovery and are accepted by authorize only when configured. Client metadata response_types is a subset of the configured set and is enforced at authorize and registration.",
+      "remaining": ["compare the default discovery document member-by-member with a recorded upstream run"]
     },
     {
       "id": "config.clientAuthMethods",

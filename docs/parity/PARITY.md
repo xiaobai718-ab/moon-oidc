@@ -12,8 +12,8 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | status | count |
 | --- | --- |
 | verified | 0 |
-| implemented-unverified | 69 |
-| partial | 40 |
+| implemented-unverified | 70 |
+| partial | 39 |
 | missing | 11 |
 | blocked | 0 |
 | **total** | **120** |
@@ -29,7 +29,7 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | response_type | 4 | 0 | 4 | 0 | 0 | 0 |
 | model | 17 | 0 | 11 | 6 | 0 | 0 |
 | adapter | 2 | 0 | 0 | 2 | 0 | 0 |
-| config | 27 | 0 | 11 | 11 | 5 | 0 |
+| config | 27 | 0 | 12 | 10 | 5 | 0 |
 | api | 10 | 0 | 2 | 5 | 3 | 0 |
 | event | 3 | 0 | 2 | 1 | 0 | 0 |
 
@@ -168,7 +168,7 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | `config.jwks` | stable | **partial** | defaults.js#jwks (inline keys or {keys:...} path) | data/keys.json, data/enc.json, data/enc-ec.json (keystore.mbt, cmd/server/main.mbt) | Keys are loaded from host-managed files with rotation; upstream takes jwks in configuration. |
 | `config.scopes` | stable | **partial** | defaults.js#scopes (global scope registry) | union of client scopes (config.mbt) | Scopes are derived from clients; there is no global registry or per-scope claim mapping in configuration. |
 | `config.subjectTypes` | stable | **missing** | defaults.js#subjectTypes (public, pairwise) | subject_types_supported: [public] (config.mbt) | Only public subjects are supported; pairwise identifiers and sector_identifier_uri derivation are absent. |
-| `config.responseTypes` | stable | **partial** | defaults.js#responseTypes | code + hybrid variants only (authorization.mbt) | The supported set is fixed in code and excludes id_token/none. |
+| `config.responseTypes` | stable | **implemented-unverified** | defaults.js#responseTypes; configuration.js#checkResponseTypes; lib/actions/authorization/response_parameters.js#checkResponseType | Provider::new(response_types~), response_types configuration key, per-client response_types metadata (config.mbt, config_file.mbt, authorization.mbt, registration.mbt) | Defaults to upstream's four (code id_token, code, id_token, none); values are canonicalized like checkResponseTypes; implicit-token response types are opt-in, add the implicit grant to discovery and are accepted by authorize only when configured. Client metadata response_types is a subset of the configured set and is enforced at authorize and registration. |
 | `config.clientAuthMethods` | stable | **partial** | defaults.js#clientAuthMethods | 6 methods incl. tls_client_auth (client_auth.mbt) | tls_client_auth is proxy-header only; the set is not configurable. |
 | `config.extraClientMetadata` | stable | **missing** | defaults.js#extraClientMetadata (properties + validator) |  |  |
 | `config.interactions` | stable | **partial** | defaults.js#interactions (policy, url, cookies) | interaction_checks~ array (interaction.mbt) | Checks are injectable programmatically, but there is no per-prompt policy object, no interaction URL and no cookie policy. |

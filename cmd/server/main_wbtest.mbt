@@ -112,6 +112,7 @@ test "request_uri parameters cannot be tampered with at authorize" {
     client_id: "demo-web",
     redirect_uris: ["http://127.0.0.1:8080/callback"],
     scopes: ["openid", "profile"],
+    response_types: [],
     auth_method: @oidc.client_auth_none,
     secret_hash: None,
     jwt_secret: None,
@@ -629,12 +630,35 @@ test "parse_form accepts repeated resource parameters only" {
 }
 
 ///|
+test "parse_form applies the upstream 56 KiB body cap" {
+  // upstream shared/selective_body.js LIMIT is 56 KiB: a form larger than the
+  // old 8 KiB cap is accepted, and a body past the upstream cap is refused.
+  let accepted = StringBuilder()
+  accepted.write_string("client_id=demo-web&pad=")
+  for _ in 0..<12000 {
+    accepted.write_string("x")
+  }
+  assert_eq(parse_form(accepted.to_string()).get("client_id"), Some("demo-web"))
+  let refused_input = StringBuilder()
+  refused_input.write_string("pad=")
+  for _ in 0..<60000 {
+    refused_input.write_string("x")
+  }
+  let refused = Ref(false)
+  (parse_form(refused_input.to_string()) |> ignore) catch {
+    _ => refused.val = true
+  }
+  assert_true(refused.val)
+}
+
+///|
 /// A client that registered one post-logout redirect, for the logout tests.
 fn logout_client() -> @oidc.Client {
   {
     client_id: "demo-web",
     redirect_uris: ["http://127.0.0.1:8080/callback"],
     scopes: ["openid", "profile"],
+    response_types: [],
     auth_method: @oidc.client_auth_none,
     secret_hash: None,
     jwt_secret: None,

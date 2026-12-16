@@ -373,12 +373,27 @@ test "response type validation and metadata match the new set" {
     config.provider().validate_authorization(without_nonce)
     is Err({ error: "invalid_request", .. }),
   )
-  // Both new response types are advertised, next to the code family.
+  // Upstream defaults.js#responseTypes: the code family plus id_token and none.
   let metadata = config.provider().metadata()
   guard metadata is Object(fields) else { fail("expected metadata") }
   assert_eq(fields["response_types_supported"], [
-    "code", "code id_token", "code token", "code id_token token", "id_token", "none",
+    "code id_token", "code", "id_token", "none",
   ])
+  // An implicit-token response type is not configured by default (RFC 9700):
+  // upstream checkResponseType answers unsupported_response_type.
+  assert_true(
+    config
+    .provider()
+    .validate_authorization({
+      ..diff_request(
+        "diff-web",
+        "http://127.0.0.1:8099/callback",
+        Some(diff_challenge),
+      ),
+      response_type: "code token",
+    })
+    is Err({ error: "unsupported_response_type", .. }),
+  )
 }
 
 ///|
@@ -424,4 +439,48 @@ test "disabled features leave the discovery document and the grant list" {
   assert_true(grants.contains("authorization_code"))
   // Registration management cannot be on without registration.
   assert_true(@oidc.Features::new(registration=Some(false)) is Err(_))
+}
+
+///|
+/// The same logical configuration with the implicit-token response types
+/// enabled (upstream configuration.responseTypes).
+fn differential_hybrid_config() -> @oidc.AppConfig raise {
+  let json = "{\"allow_loopback_http\": true, \"response_types\": [\"code\", \"code token\", \"code id_token token\"], \"clients\": [{\"client_id\": \"diff-web\", \"redirect_uris\": [\"http://127.0.0.1:8099/callback\"], \"scopes\": [\"openid\", \"profile\", \"email\"]}], \"users\": [{\"sub\": \"diff-user\", \"username\": \"alice\", \"password_hash\": \"pbkdf2-sha256$210000$VvsmiNFfFNET1MybwhGVfQ$oz4W3KXATMUMs9NUScuynDkGBkpwleLyB_f_r0-_PT8\", \"name\": \"Alice (diff)\", \"email\": \"alice@example.test\", \"email_verified\": true}]}"
+  match @oidc.load_config(json, Some("https://id.example.com")) {
+    Ok(config) => config
+    Err(error) => fail("configuration refused: " + error.message())
+  }
+}
+
+///|
+/// Upstream configuration.js#collectGrantTypes: `implicit` is advertised once
+/// a configured response type asks for a front-channel access token.
+test "an implicit-token response type works once the deployment configures it" {
+  let provider = differential_hybrid_config().provider()
+  let validated = provider
+    .validate_authorization({
+      ..diff_request(
+        "diff-web",
+        "http://127.0.0.1:8099/callback",
+        Some(diff_challenge),
+      ),
+      response_type: "token code",
+    })
+    .unwrap()
+  assert_eq(validated.response_type, "code token")
+  guard provider.metadata() is Object(fields) else { fail("expected metadata") }
+  assert_eq(fields["response_types_supported"], [
+    "code", "code token", "code id_token token",
+  ])
+  guard fields.get("grant_types_supported") is Some(Array(grants)) else {
+    fail("expected grant_types_supported")
+  }
+  assert_true(
+    grants.any(item => {
+      match item {
+        String(name) => name == "implicit"
+        _ => false
+      }
+    }),
+  )
 }

@@ -19,6 +19,11 @@ pub(all) struct Client {
   client_id : String
   redirect_uris : Array[String]
   scopes : Array[String]
+  /// OIDC Core 3.1.2.1: the `response_type` values this client may request,
+  /// as a subset of the deployment's configured set (upstream client metadata
+  /// `response_types`). Empty means the configured set itself, which is
+  /// upstream's default for a client that does not name its own.
+  response_types : Array[String]
   auth_method : String
   secret_hash : String?
   jwt_secret : String?
@@ -92,6 +97,11 @@ pub struct Provider {
   priv features : Features
   /// Supported authentication context class references (upstream `acrValues`).
   priv acr_values : Array[String]
+  /// Supported `response_type` values (upstream `configuration.responseTypes`),
+  /// in canonical form. The default is upstream's four: `code id_token`,
+  /// `code`, `id_token` and `none` — response types that issue an access token
+  /// from the authorization endpoint are opt-in, as RFC 9700 recommends.
+  priv response_types : Array[String]
   /// Extra discovery members supplied by the deployment (upstream `discovery`).
   priv discovery : Map[String, Json]
   /// Upstream default true: a client with one registered redirect URI may omit
@@ -158,6 +168,9 @@ pub fn Provider::new(
   routes~ : Routes = Routes::default(),
   features~ : Features = Features::default(),
   acr_values~ : Array[String] = [],
+  response_types~ : Array[String] = [
+    "code id_token", "code", "id_token", "none",
+  ],
   discovery~ : Map[String, Json] = Map([]),
   allow_omitting_single_registered_redirect_uri~ : Bool = true,
   accept_query_param_access_tokens~ : Bool = false,
@@ -177,6 +190,14 @@ pub fn Provider::new(
   }
   guard acr_values.all(value => !value.is_empty()) else {
     return Err(InvalidConfig("acr_values must contain non-empty strings"))
+  }
+  // Upstream configuration.js#checkResponseTypes: every configured value must be
+  // a response type this profile can serve, and is stored in canonical form so
+  // the same set compares equal however the request ordered its parts.
+  let configured_response_types = match
+    canonical_response_types(response_types) {
+    Ok(values) => values
+    Err(reason) => return Err(InvalidConfig(reason))
   }
   guard cookies.is_valid() else {
     return Err(
@@ -277,10 +298,17 @@ pub fn Provider::new(
       }) else {
       return Err(InvalidClient(client.client_id))
     }
+    // A client may only request response types the deployment configured.
+    let client_response_types = match
+      restrict_client_response_types(client, configured_response_types) {
+      Ok(values) => values
+      Err(_) => return Err(InvalidClient(client.client_id))
+    }
     registry[client.client_id] = {
       client_id: client.client_id,
       redirect_uris: client.redirect_uris.copy(),
       scopes: client.scopes.copy(),
+      response_types: client_response_types,
       auth_method: client.auth_method,
       secret_hash: client.secret_hash,
       jwt_secret: client.jwt_secret,
@@ -318,6 +346,7 @@ pub fn Provider::new(
     routes,
     features,
     acr_values: acr_values.copy(),
+    response_types: configured_response_types,
     discovery,
     allow_omitting_single_registered_redirect_uri,
     accept_query_param_access_tokens,
@@ -504,9 +533,9 @@ pub fn Provider::metadata(self : Provider) -> Json {
     "request_object_signing_alg_values_supported": ["RS256", "HS256"],
     "token_endpoint": self.issuer + routes.token(),
     "jwks_uri": self.issuer + routes.jwks(),
-    "response_types_supported": [
-      "code", "code id_token", "code token", "code id_token token", "id_token", "none",
-    ],
+    "response_types_supported": Json::array(
+      self.response_types.map(Json::string),
+    ),
     "response_modes_supported": response_modes,
     "authorization_signing_alg_values_supported": ["RS256"],
     "subject_types_supported": ["public"],
@@ -531,9 +560,19 @@ pub fn Provider::metadata(self : Provider) -> Json {
   // Discovery only describes capabilities this deployment actually serves: a disabled
   // feature takes its endpoint (and the grant types that depend on it) out of the
   // document, exactly as if it were not mounted.
-  let grants : Array[String] = [
-    "authorization_code", "refresh_token", "client_credentials",
-  ]
+  // Upstream configuration.js#collectGrantTypes derives the advertised grants
+  // from the configured response types: `implicit` exists only when one of them
+  // asks for a front-channel access token, `authorization_code` only when one
+  // asks for a code.
+  let grants : Array[String] = []
+  if self.response_types.any(rt => response_type_requests(rt, "token")) {
+    grants.push("implicit")
+  }
+  if self.response_types.any(rt => response_type_requests(rt, "code")) {
+    grants.push("authorization_code")
+  }
+  grants.push("refresh_token")
+  grants.push("client_credentials")
   if features.device_flow() {
     grants.push(grant_type_device_code)
     fields["device_authorization_endpoint"] = Json::string(
@@ -1252,4 +1291,126 @@ pub fn Provider::enable_http_post_methods(self : Provider) -> Bool {
 /// (upstream `provider.cookieName`), or None for an unknown kind.
 pub fn Provider::cookie_name(self : Provider, kind : String) -> String? {
   self.cookies.name(kind)
+}
+
+///|
+/// One `response_type` value in the canonical form upstream `checkResponseTypes`
+/// stores: parts deduplicated and ordered `code`, `id_token`, `token`, with `none`
+/// alone. None when the value is not a response type this profile serves: an
+/// unknown part, `none` combined with anything, or a bare `token`.
+fn canonical_response_type(value : String) -> String? {
+  let mut has_code = false
+  let mut has_id_token = false
+  let mut has_token = false
+  let mut has_none = false
+  let mut parts = 0
+  for part in value.split(" ") {
+    match part.to_owned() {
+      "code" =>
+        if !has_code {
+          has_code = true
+          parts += 1
+        }
+      "id_token" =>
+        if !has_id_token {
+          has_id_token = true
+          parts += 1
+        }
+      "token" =>
+        if !has_token {
+          has_token = true
+          parts += 1
+        }
+      "none" =>
+        if !has_none {
+          has_none = true
+          parts += 1
+        }
+      _ => return None
+    }
+  }
+  guard parts > 0 else { return None }
+  guard !has_none || parts == 1 else { return None }
+  guard !has_token || parts > 1 else { return None }
+  let ordered : Array[String] = []
+  if has_code {
+    ordered.push("code")
+  }
+  if has_id_token {
+    ordered.push("id_token")
+  }
+  if has_token {
+    ordered.push("token")
+  }
+  if has_none {
+    ordered.push("none")
+  }
+  Some(ordered.join(" "))
+}
+
+///|
+/// Validate and canonicalize a list of response types (upstream
+/// `configuration.responseTypes` and client metadata `response_types`).
+fn canonical_response_types(
+  values : Array[String],
+) -> Result[Array[String], String] {
+  let accepted : Array[String] = []
+  for value in values {
+    match canonical_response_type(value) {
+      Some(canonical) =>
+        if !accepted.contains(canonical) {
+          accepted.push(canonical)
+        }
+      None => return Err("unsupported response type: " + value)
+    }
+  }
+  Ok(accepted)
+}
+
+///|
+/// The response types one client may request: its own registered subset, or the
+/// deployment's configured set when the client does not name any.
+fn restrict_client_response_types(
+  client : Client,
+  supported : Array[String],
+) -> Result[Array[String], String] {
+  if client.response_types.is_empty() {
+    return Ok(supported.copy())
+  }
+  let accepted : Array[String] = []
+  for value in client.response_types {
+    match canonical_response_type(value) {
+      Some(canonical) =>
+        if supported.contains(canonical) {
+          if !accepted.contains(canonical) {
+            accepted.push(canonical)
+          }
+        } else {
+          return Err("client response type is not configured: " + value)
+        }
+      None => return Err("unsupported client response type: " + value)
+    }
+  }
+  Ok(accepted)
+}
+
+///|
+/// Whether a canonical response type carries one component.
+fn response_type_requests(response_type : String, component : String) -> Bool {
+  response_type.split(" ").collect().any(part => part.to_owned() == component)
+}
+
+///|
+/// The upstream default `responseTypes`: the code flow, the hybrid code
+/// + id_token flow, the implicit id_token flow and `none`. Implicit access
+/// tokens are not supported by default (RFC 9700).
+pub fn default_response_types() -> Array[String] {
+  ["code id_token", "code", "id_token", "none"]
+}
+
+///|
+/// Supported `response_type` values in canonical form (upstream
+/// `configuration.responseTypes`).
+pub fn Provider::response_types(self : Provider) -> Array[String] {
+  self.response_types.copy()
 }

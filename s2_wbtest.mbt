@@ -2,7 +2,7 @@
 fn s2_engine(now : Ref[Int64], captured : Ref[Json]) -> AuthorizationServer {
   let count = Ref(0)
   AuthorizationServer::new(
-    provider(),
+    hybrid_provider(),
     accounts=test_accounts(),
     clock=() => now.val,
     random=() => {

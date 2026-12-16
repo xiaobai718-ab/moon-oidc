@@ -23,6 +23,7 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 | D-010 | cookie names/attributes | fixed | medium |
 | D-011 | dynamic TTL / per-client policy hooks | in-progress | high |
 | D-013 | HTTP POST methods (`enableHttpPostMethods`) | fixed | medium |
+| D-014 | `responseTypes` default and configuration | fixed | high |
 
 ---
 
@@ -290,8 +291,51 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
   `authorization.http_post_body`, `authorization.http_post_ignores_query`,
   `authorization.http_post_content_type`, `end_session.http_post_renders_confirm`,
   `end_session.http_post_confirm_redirects` (`tests/differential/run.mbtx`).
-- **Still diverging**: the host caps request bodies at 8 KiB while upstream's
-  `selective_body` cap is 56 KiB.
+- **Also done**: the host body cap now follows upstream `selective_body.js` `LIMIT`
+  (56 KiB; it was 8 KiB), covered by `parse_form applies the upstream 56 KiB body cap`
+  (`cmd/server/main_wbtest.mbt`).
+
+## D-014 — Supported response types were fixed in code and included the implicit-token hybrids
+
+- **Upstream** (`defaults.js#responseTypes`, `configuration.js#checkResponseTypes`,
+  `lib/actions/discovery.js`, `lib/actions/authorization/response_parameters.js#checkResponseType`,
+  `configuration.js#collectGrantTypes`): `responseTypes` defaults to
+  `['code id_token', 'code', 'id_token', 'none']` — RFC 9700 keeps response types that
+  hand an access token out of the authorization endpoint off unless configured. Each value
+  is canonicalized (parts deduplicated and ordered `code`, `id_token`, `token`) and
+  validated: an unknown component, `none` combined with anything, or a bare `token` fails
+  configuration. The configured set is published as `response_types_supported`, drives
+  the advertised grants (`implicit` only when a configured response type contains
+  `token`, `authorization_code` only when one contains `code`), and an authorization
+  request outside it is `unsupported_response_type`. Client metadata `response_types` is
+  a subset of the configured set, and a request outside the client's own list is
+  `invalid_request` (`requested response_type is not allowed for this client`).
+- **MoonOIDC before the fix**: `response_types_supported` was hardcoded to all six
+  values including `code token` and `code id_token token`; there was no configuration, so
+  a deployment could not switch the implicit-token hybrids off; client metadata
+  `response_types` was validated at registration but dropped on restore and never
+  enforced at authorize.
+- **Fixed** in the D-014 slice: `Provider::new(response_types~)` (default
+  `default_response_types()`), the `response_types` configuration key, per-client
+  `response_types` in the configuration file and client metadata;
+  `Provider::response_types()`; `canonical_response_types` implements
+  `checkResponseTypes`; `metadata()` publishes the configured set and derives `implicit`
+  and `authorization_code` from it; `validate_authorization_params` refuses an
+  unconfigured response type with `unsupported_response_type` and a client-scoped one
+  with `invalid_request`; `parse_client_registration` canonicalizes and validates against
+  the deployment's set, and store/restore keep the client's list.
+- **Evidence**: `response_types default to the upstream set and are validated`,
+  `response_types drive discovery, the grant list and the authorize check`,
+  `a client may only request response types it and the deployment allow`,
+  `registration normalizes response_types against the supported set`,
+  `the configuration file reads response_types and per-client subsets`
+  (`s50_wbtest.mbt`); `response type validation and metadata match the new set`,
+  `an implicit-token response type works once the deployment configures it`
+  (`tests/differential/differential_test.mbt`); `discovery.response_types_default`,
+  `authorization.response_type_not_configured` (`tests/differential/run.mbtx`).
+- **Still diverging**: dynamic registration still lists only the code, refresh,
+  client-credentials and device grants in `grant_types`, so a dynamic client cannot
+  register the `implicit` grant that a configured token response type implies.
 
 ---
 

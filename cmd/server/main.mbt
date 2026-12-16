@@ -2539,8 +2539,8 @@ async fn read_body(conn : @http.ServerConnection) -> String {
   @async.with_timeout(5000, () => {
     let bytes : Array[Byte] = []
     while conn.read() is Some(chunk) {
-      guard bytes.length() + chunk.length() <= 8192 else {
-        raise BadInput("Body exceeds 8 KiB")
+      guard bytes.length() + chunk.length() <= 56 * 1024 else {
+        raise BadInput("Body exceeds 56 KiB")
       }
       for byte in chunk {
         bytes.push(byte)
@@ -2598,7 +2598,9 @@ fn empty_form() -> Form {
 
 ///|
 fn parse_form(raw : String) -> Form raise {
-  guard raw.length() <= 8192 else { raise BadInput("Parameters exceed 8 KiB") }
+  guard raw.length() <= 56 * 1024 else {
+    raise BadInput("Parameters exceed 56 KiB")
+  }
   // An empty POST body is an empty parameter set (upstream querystring.parse).
   if raw.is_empty() {
     return empty_form()

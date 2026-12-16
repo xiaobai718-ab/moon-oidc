@@ -40,6 +40,7 @@ fn client_entry(client : Client) -> Json {
     "client_id": Json::string(client.client_id),
     "redirect_uris": Json::array(client.redirect_uris.map(Json::string)),
     "scopes": Json::array(client.scopes.map(Json::string)),
+    "response_types": Json::array(client.response_types.map(Json::string)),
     "auth_method": Json::string(client.auth_method),
     "jwks": Json::array(client.jwks.map(jwk_entry)),
     "post_logout_redirect_uris": Json::array(
@@ -139,6 +140,18 @@ fn client_restore(json : Json) -> Client? {
     Some(values) => values
     None => return None
   }
+  let response_types = match json {
+    Object(fields) =>
+      match fields.get("response_types") {
+        Some(Array(items)) =>
+          match string_array(items) {
+            Some(values) => values
+            None => return None
+          }
+        _ => []
+      }
+    _ => []
+  }
   let jwks : Array[Jwk] = []
   for item in jwk_items {
     guard jwk_restore(item) is Some(jwk) else { return None }
@@ -148,6 +161,7 @@ fn client_restore(json : Json) -> Client? {
     client_id,
     redirect_uris,
     scopes,
+    response_types,
     auth_method,
     secret_hash: optional_string_field(json, "secret_hash"),
     jwt_secret: optional_string_field(json, "jwt_secret"),
@@ -283,6 +297,9 @@ pub fn Provider::register_dynamic_client(
   guard !self.clients.contains(client.client_id) &&
     !self.dynamic_clients.has(store_key("client", client.client_id)) else {
     return Err(DuplicateClient(client.client_id))
+  }
+  guard client.response_types.all(item => self.response_types.contains(item)) else {
+    return Err(InvalidClient(client.client_id))
   }
   guard valid_dynamic_client(client, self.trust_proxy_client_cert) else {
     return Err(InvalidClient(client.client_id))
@@ -564,6 +581,10 @@ pub fn parse_client_registration(
   secret_hash : String?,
   jwt_secret : String?,
   documents~ : Map[String, String] = Map([]),
+  supported_response_types~ : Array[String] = [
+    "code", "code id_token", "code token", "code id_token token", "id_token", "id_token token",
+    "none",
+  ],
 ) -> Result[ClientRegistration, String] {
   let fields = match json {
     Object(fields) => fields
@@ -689,7 +710,7 @@ pub fn parse_client_registration(
     return Err("unsupported userinfo_signed_response_alg")
   }
   let has_code_grant = grant_types.contains("authorization_code")
-  let response_types = match fields.get("response_types") {
+  let declared_response_types = match fields.get("response_types") {
     Some(Array(items)) =>
       match string_array(items) {
         Some(values) => values
@@ -698,11 +719,14 @@ pub fn parse_client_registration(
     Some(_) => return Err("response_types must be an array")
     None => if has_code_grant { ["code"] } else { [] }
   }
+  // RFC 7591 §2 + upstream client_schema.js: response_types are stored in
+  // canonical form and must be response types this deployment supports.
+  let response_types = match canonical_response_types(declared_response_types) {
+    Ok(values) => values
+    Err(reason) => return Err(reason)
+  }
   let supported_grants = [
     "authorization_code", "refresh_token", "client_credentials", grant_type_device_code,
-  ]
-  let supported_responses = [
-    "code", "code id_token", "code token", "code id_token token",
   ]
   guard !grant_types.is_empty() &&
     grant_types.all(item => supported_grants.contains(item)) else {
@@ -718,7 +742,7 @@ pub fn parse_client_registration(
   } else {
     response_types.is_empty()
   }
-  guard response_types.all(item => supported_responses.contains(item)) &&
+  guard response_types.all(item => supported_response_types.contains(item)) &&
     response_shape_ok else {
     return Err("response_types are inconsistent with grant_types")
   }
@@ -753,6 +777,7 @@ pub fn parse_client_registration(
     client_id,
     redirect_uris: redirect_uris.copy(),
     scopes: scopes.copy(),
+    response_types: response_types.copy(),
     auth_method,
     secret_hash,
     jwt_secret,

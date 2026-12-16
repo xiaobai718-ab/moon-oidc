@@ -209,9 +209,26 @@ fn Provider::validate_authorization_params(
     None =>
       return Err(
         oauth_error(
-          "unsupported_response_type", "Only code, id_token and none response types (and their hybrid combinations) are in this profile",
+          "unsupported_response_type", "unsupported response_type requested",
         ),
       )
+  }
+  // Upstream response_parameters.js#checkResponseType: the response type must be
+  // one this deployment configured, and one this client registered.
+  guard self.response_types.contains(response_type.value()) else {
+    return Err(
+      oauth_error(
+        "unsupported_response_type", "unsupported response_type requested",
+      ),
+    )
+  }
+  guard client.response_types.is_empty() ||
+    client.response_types.contains(response_type.value()) else {
+    return Err(
+      oauth_error(
+        "invalid_request", "requested response_type is not allowed for this client",
+      ),
+    )
   }
   // RFC 7636 + RFC 9700 §2.1.1: PKCE protects the code exchange. It applies when a code
   // is requested; a public client must send a challenge, a confidential client may omit
