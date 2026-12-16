@@ -12,9 +12,9 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | status | count |
 | --- | --- |
 | verified | 0 |
-| implemented-unverified | 68 |
+| implemented-unverified | 69 |
 | partial | 40 |
-| missing | 12 |
+| missing | 11 |
 | blocked | 0 |
 | **total** | **120** |
 
@@ -29,7 +29,7 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | response_type | 4 | 0 | 4 | 0 | 0 | 0 |
 | model | 17 | 0 | 11 | 6 | 0 | 0 |
 | adapter | 2 | 0 | 0 | 2 | 0 | 0 |
-| config | 27 | 0 | 10 | 11 | 6 | 0 |
+| config | 27 | 0 | 11 | 11 | 5 | 0 |
 | api | 10 | 0 | 2 | 5 | 3 | 0 |
 | event | 3 | 0 | 2 | 1 | 0 | 0 |
 
@@ -58,7 +58,7 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | `feature.resourceIndicators` | stable | **implemented-unverified** | lib/helpers/features.js#resourceIndicators; lib/actions/authorization/scopes.js | resource parameter, audience handling (flow.mbt, config.mbt) |  |
 | `feature.richAuthorizationRequests` | stable | **partial** | lib/helpers/features.js#richAuthorizationRequests | authorization_details (authorization.mbt, flow.mbt) | Only the OID4VCI openid_credential type is accepted; upstream keeps the details opaque and echoes them. |
 | `feature.revocation` | stable | **implemented-unverified** | lib/helpers/features.js#revocation; lib/actions/revocation.js | AuthorizationServer::revoke, POST /revoke (flow.mbt) |  |
-| `feature.rpInitiatedLogout` | stable | **partial** | lib/helpers/features.js#rpInitiatedLogout; lib/actions/end_session.js | GET /session/end confirmation, POST /session/end/confirm, GET /session/end/success (flow.mbt, cmd/server/main.mbt, cmd/server/logout.mbt, cmd/server/session_hint.mbt) | GET end_session validates id_token_hint/client_id/post_logout_redirect_uri, stores the logout details behind an XSRF secret and renders the confirmation page (or a self-submitting form when no browser session exists). POST confirm checks the XSRF, ends the session(s) with logout=yes, sends back-channel logout tokens, clears the cookie and redirects 303 to the registered post_logout_redirect_uri (forwarding state) or the success route. GET success renders the post-logout page and names the client. |
+| `feature.rpInitiatedLogout` | stable | **partial** | lib/helpers/features.js#rpInitiatedLogout; lib/actions/end_session.js | GET/POST /session/end confirmation, POST /session/end/confirm, GET /session/end/success (flow.mbt, cmd/server/main.mbt, cmd/server/logout.mbt, cmd/server/session_hint.mbt) | GET end_session validates id_token_hint/client_id/post_logout_redirect_uri, stores the logout details behind an XSRF secret and renders the confirmation page (or a self-submitting form when no browser session exists); with enableHttpPostMethods POST /session/end reads the same parameters from the form body. POST confirm checks the XSRF, ends the session(s) with logout=yes, sends back-channel logout tokens, clears the cookie and redirects 303 to the registered post_logout_redirect_uri (forwarding state) or the success route. GET success renders the post-logout page and names the client. |
 | `feature.rpMetadataChoices` | stable | **partial** | lib/helpers/features.js#rpMetadataChoices | subset of response-shape metadata (registration.mbt) | Registration accepts id_token_encrypted_response_*, introspection_signed_response_alg and sector_identifier_uri only. |
 | `feature.userinfo` | stable | **partial** | lib/helpers/features.js#userinfo; lib/actions/userinfo.js | AuthorizationServer::userinfo, GET/POST/OPTIONS /userinfo with client-based CORS (flow.mbt, claims.mbt, cmd/server/main.mbt) | GET, POST, OPTIONS preflight and client-based CORS exist alongside scope narrowing, claims and DPoP/mTLS binding; signed/encrypted responses do not. |
 | `feature.openid4vci` | experimental | **partial** | lib/helpers/features.js#openid4vci (experimental-01); lib/actions/credential.js; lib/actions/openid_credential_issuer.js | /.well-known/openid-credential-issuer, /credential, pre_authorized_code (vci.mbt, cmd/server/main.mbt) | Pre-authorized code, authorization_code variant, deferred issuance and offer URI exist; format is driven by our own credential configuration rather than the fixed upstream experiment surface. |
@@ -177,7 +177,7 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | `config.conformIdTokenClaims` | stable | **implemented-unverified** | defaults.js#conformIdTokenClaims (true) | Provider::conform_id_token_claims (default true); scope claims included in ID Token per upstream rules (config.mbt, config_file.mbt, flow.mbt, device.mbt) | With true, claims requested through scope stay in UserInfo unless the response_type is id_token, the token targets a resource, or UserInfo is disabled; with false every ID Token includes the scope claims. Applies to code exchange, refresh, device and front-channel ID Tokens. Claim-parameter (OIDC Core 5.5) filtering remains our own simplified implementation. |
 | `config.allowOmittingSingleRegisteredRedirectUri` | stable | **implemented-unverified** | defaults.js#allowOmittingSingleRegisteredRedirectUri (true) | Provider::allow_omitting_single_registered_redirect_uri (default true); inferred at authorization, optional at token endpoint after PKCE (authorization.mbt, flow.mbt, config.mbt, config_file.mbt) |  |
 | `config.acceptQueryParamAccessTokens` | stable | **implemented-unverified** | defaults.js#acceptQueryParamAccessTokens (false) | Provider::accept_query_param_access_tokens (default false); UserInfo query token honoured when enabled (config.mbt, config_file.mbt, cmd/server/main.mbt) | The option is threaded into the host's UserInfo query parser; default false keeps ignoring query access tokens. |
-| `config.enableHttpPostMethods` | stable | **missing** | defaults.js#enableHttpPostMethods (false) |  |  |
+| `config.enableHttpPostMethods` | stable | **implemented-unverified** | defaults.js#enableHttpPostMethods (false); configuration.js#checkPostMethods | Provider::enable_http_post_methods (default false); config key enable_http_post_methods; POST /auth and POST /session/end when on (config.mbt, config_file.mbt, cmd/server/main.mbt) |  |
 | `config.fetch` | stable | **partial** | defaults.js#fetch, fetchResponseBodyLimits | host-side jwks_uri/sector fetch with size limit (registration.mbt) | Fetching exists only for registration documents and is host-injected; there is no configurable fetch or generic limits. |
 
 ## api

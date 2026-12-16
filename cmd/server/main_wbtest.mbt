@@ -617,6 +617,10 @@ test "parse_form accepts repeated resource parameters only" {
   assert_eq(parsed.resources, [
     "https://api.example.com", "https://b.example.com",
   ])
+  // An empty POST body carries no parameters instead of failing to parse.
+  let empty = parse_form("")
+  assert_eq(empty.get("client_id"), None)
+  assert_true(empty.resources.is_empty())
   let duplicate = Ref(false)
   (parse_form("a=1&a=2") |> ignore) catch {
     _ => duplicate.val = true

@@ -14,9 +14,9 @@
     "language": "MoonBit",
     "preferred_target": "native",
     "test_command": "moon test --target native --deny-warn",
-    "test_count": 303,
-    "test_breakdown": "292 package tests + 11 differential scenarios (tests/differential)",
-    "reproduced_at": "2026-12-14: moon fmt --check, moon check --target native --deny-warn, moon test --target native --deny-warn (303 passed), moon build --target native --deny-warn all exit 0",
+    "test_count": 304,
+    "test_breakdown": "293 package tests + 11 differential scenarios (tests/differential)",
+    "reproduced_at": "2026-12-14: moon fmt --check, moon check --target native --deny-warn, moon test --target native --deny-warn (304 passed), moon build --target native --deny-warn all exit 0",
     "last_green_ci": {
       "run": 49224385064,
       "url": "https://github.com/xiaobai718-ab/moon-oidc/actions/runs/49224385064",

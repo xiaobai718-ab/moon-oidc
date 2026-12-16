@@ -242,11 +242,11 @@
       "dimension": "feature",
       "classification": "stable",
       "upstream": { "ref": "lib/helpers/features.js#rpInitiatedLogout; lib/actions/end_session.js" },
-      "moonoidc": { "source": ["flow.mbt", "cmd/server/main.mbt", "cmd/server/logout.mbt", "cmd/server/session_hint.mbt"], "entry": "GET /session/end confirmation, POST /session/end/confirm, GET /session/end/success" },
+      "moonoidc": { "source": ["flow.mbt", "cmd/server/main.mbt", "cmd/server/logout.mbt", "cmd/server/session_hint.mbt"], "entry": "GET/POST /session/end confirmation, POST /session/end/confirm, GET /session/end/success" },
       "status": "partial",
-      "evidence": ["cmd/server/logout_wbtest.mbt: confirm/auto-submit/success pages and completion targets", "tests/differential/run.mbtx: confirm flow, xsrf rejection, session end, success route, partial logout", "cmd/server/main_wbtest.mbt: id_token_hint and post_logout_redirect_uri registration"],
-      "note": "GET end_session validates id_token_hint/client_id/post_logout_redirect_uri, stores the logout details behind an XSRF secret and renders the confirmation page (or a self-submitting form when no browser session exists). POST confirm checks the XSRF, ends the session(s) with logout=yes, sends back-channel logout tokens, clears the cookie and redirects 303 to the registered post_logout_redirect_uri (forwarding state) or the success route. GET success renders the post-logout page and names the client.",
-      "remaining": ["POST end_session when enableHttpPostMethods is on", "per-session client authorizations so confirm without logout can revoke that client's grant", "custom logoutSource/postLogoutSuccessSource hooks", "logout_hint and ui_locales propagation"]
+      "evidence": ["cmd/server/logout_wbtest.mbt: confirm/auto-submit/success pages and completion targets", "tests/differential/run.mbtx: confirm flow, xsrf rejection, session end, success route, POST end_session init/confirm, partial logout", "cmd/server/main_wbtest.mbt: id_token_hint and post_logout_redirect_uri registration"],
+      "note": "GET end_session validates id_token_hint/client_id/post_logout_redirect_uri, stores the logout details behind an XSRF secret and renders the confirmation page (or a self-submitting form when no browser session exists); with enableHttpPostMethods POST /session/end reads the same parameters from the form body. POST confirm checks the XSRF, ends the session(s) with logout=yes, sends back-channel logout tokens, clears the cookie and redirects 303 to the registered post_logout_redirect_uri (forwarding state) or the success route. GET success renders the post-logout page and names the client.",
+      "remaining": ["per-session client authorizations so confirm without logout can revoke that client's grant", "custom logoutSource/postLogoutSuccessSource hooks", "logout_hint and ui_locales propagation"]
     },
     {
       "id": "feature.rpMetadataChoices",
@@ -1021,9 +1021,11 @@
       "id": "config.enableHttpPostMethods",
       "dimension": "config",
       "classification": "stable",
-      "upstream": { "ref": "defaults.js#enableHttpPostMethods (false)" },
-      "moonoidc": { "source": [], "entry": null },
-      "status": "missing"
+      "upstream": { "ref": "defaults.js#enableHttpPostMethods (false); configuration.js#checkPostMethods" },
+      "moonoidc": { "source": ["config.mbt", "config_file.mbt", "cmd/server/main.mbt"], "entry": "Provider::enable_http_post_methods (default false); config key enable_http_post_methods; POST /auth and POST /session/end when on" },
+      "status": "implemented-unverified",
+      "evidence": ["s49_wbtest.mbt: default off, SameSite=None requirement, wrong types refused", "tests/differential/run.mbtx: POST authorization body/query/content-type and POST end_session init/confirm"],
+      "remaining": ["differential run against the reference server"]
     },
     {
       "id": "config.fetch",

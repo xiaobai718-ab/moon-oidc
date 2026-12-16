@@ -361,6 +361,8 @@ fn main {
   let challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
   let config : Json = {
     "allow_loopback_http": true,
+    "enable_http_post_methods": true,
+    "cookies": { "long": { "sameSite": "None" } },
     "clients": [
       {
         "client_id": "diff-web",
@@ -482,6 +484,59 @@ fn main {
         },
         "response_types_supported advertises id_token and none",
         "lib/helpers/defaults.js#responseTypes",
+      )
+      // ---- enableHttpPostMethods: POST on /auth and /session/end ----
+      let post_auth_fields = query_of(
+        authorize_url(issuer, redirect_uri, challenge, [("prompt", "login")]),
+      )
+      let (post_auth_status, _, _, post_auth_html) = fetch_with_headers(
+        client,
+        @http.RequestMethod::Post,
+        issuer + "/auth",
+        post_auth_fields,
+        form_headers(),
+      )
+      let post_auth_interaction = interaction_from(post_auth_html).unwrap_or("")
+      push(
+        checks,
+        "authorization.http_post_body",
+        post_auth_status == 200 && !post_auth_interaction.is_empty(),
+        "POST /auth reads the authorization parameters from the form body (status \{post_auth_status})",
+        "lib/actions/authorization/index.js; lib/helpers/initialize_app.js:161-163",
+      )
+      let (post_auth_query_status, _, post_auth_query_body) = fetch(
+        client,
+        @http.RequestMethod::Post,
+        issuer + "/auth?" + post_auth_fields,
+        "",
+        form_headers(),
+      )
+      let post_auth_query_error = parse_json(post_auth_query_body)
+      push(
+        checks,
+        "authorization.http_post_ignores_query",
+        post_auth_query_status == 400 &&
+        text(post_auth_query_error, "error") == Some("invalid_request"),
+        "POST /auth ignores query parameters and reads only the body (status \{post_auth_query_status})",
+        "lib/shared/assemble_params.js",
+      )
+      let wrong_type_headers : Map[@http.CaseInsensitiveString, String] = Map([])
+      wrong_type_headers["Content-Type"] = "application/json"
+      let (post_auth_type_status, _, post_auth_type_body) = fetch(
+        client,
+        @http.RequestMethod::Post,
+        issuer + "/auth",
+        "{}",
+        wrong_type_headers,
+      )
+      let post_auth_type_error = parse_json(post_auth_type_body)
+      push(
+        checks,
+        "authorization.http_post_content_type",
+        post_auth_type_status == 400 &&
+        text(post_auth_type_error, "error") == Some("invalid_request"),
+        "POST /auth refuses a non-form content type (status \{post_auth_type_status})",
+        "lib/shared/selective_body.js",
       )
       // ---- code + PKCE happy path ----
       let (code, flow_note) = match
@@ -1011,6 +1066,61 @@ fn main {
         text(unknown_client, "error") == Some("invalid_client"),
         "GET end_session_success with an unknown client is invalid_client (status \{unknown_client_status})",
         "lib/actions/end_session.js#success",
+      )
+      // ---- enableHttpPostMethods: POST end_session init and confirm ----
+      let post_flow_cookie = match
+        login_for_cookie(client, issuer, redirect_uri, challenge) {
+        Ok(value) => value
+        Err(error) => {
+          notes.write_string("POST logout setup: \{error}\n")
+          ""
+        }
+      }
+      let post_logout_headers = form_headers()
+      if !post_flow_cookie.is_empty() {
+        post_logout_headers["Cookie"] = post_flow_cookie
+      }
+      let (post_logout_status, _, _, post_logout_html) = fetch_with_headers(
+        client,
+        @http.RequestMethod::Post,
+        issuer + "/session/end",
+        form_encode([
+          ("client_id", "diff-web"),
+          ("post_logout_redirect_uri", logout_uri),
+          ("state", "post-logout-state"),
+        ]),
+        post_logout_headers,
+      )
+      let post_logout_xsrf = form_input_value(post_logout_html, "xsrf").unwrap_or("")
+      push(
+        checks,
+        "end_session.http_post_renders_confirm",
+        post_logout_status == 200 &&
+        !post_logout_xsrf.is_empty() &&
+        post_logout_html.contains("/session/end/confirm"),
+        "POST /session/end reads the logout parameters from the form body and renders the confirmation form (status \{post_logout_status})",
+        "lib/helpers/initialize_app.js:226-230; lib/actions/end_session.js#init",
+      )
+      let post_logout_confirm_headers = form_headers()
+      if !post_flow_cookie.is_empty() {
+        post_logout_confirm_headers["Cookie"] = post_flow_cookie
+      }
+      let (post_logout_confirm_status, _, post_logout_confirm_location, _) = fetch_with_headers(
+        client,
+        @http.RequestMethod::Post,
+        issuer + "/session/end/confirm",
+        form_encode([("xsrf", post_logout_xsrf), ("logout", "yes")]),
+        post_logout_confirm_headers,
+      )
+      push(
+        checks,
+        "end_session.http_post_confirm_redirects",
+        post_logout_confirm_status == 303 &&
+        post_logout_confirm_location.has_prefix(
+          logout_uri + "?state=post-logout-state",
+        ),
+        "POST end_session confirmed with logout=yes redirects 303 with the stored state (status \{post_logout_confirm_status}, location \{post_logout_confirm_location})",
+        "lib/actions/end_session.js#confirm",
       )
       // A confirm without logout=yes keeps the browser session and forwards
       // the client id to the success route.

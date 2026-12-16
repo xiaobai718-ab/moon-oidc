@@ -736,6 +736,13 @@ pub fn load_config(
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  // Upstream enableHttpPostMethods: mount POST on /auth and /session/end. The
+  // provider validator refuses it unless cookies.long.sameSite is none.
+  let enable_http_post_methods = match
+    require_bool(fields, "enable_http_post_methods", default=false) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
   let discovery : Map[String, Json] = match fields.get("discovery") {
     None => Map([])
     Some(Object(table)) => table
@@ -838,6 +845,7 @@ pub fn load_config(
       accept_query_param_access_tokens~,
       conform_id_token_claims~,
       cookies~,
+      enable_http_post_methods~,
     ) {
     Ok(provider) => provider
     Err(error) => return Err(error)

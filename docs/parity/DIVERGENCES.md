@@ -22,6 +22,7 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 | D-009 | JWT introspection response profile | fixed | medium |
 | D-010 | cookie names/attributes | fixed | medium |
 | D-011 | dynamic TTL / per-client policy hooks | in-progress | high |
+| D-013 | HTTP POST methods (`enableHttpPostMethods`) | fixed | medium |
 
 ---
 
@@ -160,12 +161,12 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
   `end_session.confirm_page`, `end_session.confirm_requires_xsrf`,
   `end_session.confirm_redirects_with_state`, `end_session.confirm_ends_session`,
   `end_session.logged_out_autosubmits`, `end_session.success_route`,
-  `end_session.success_page`, `end_session.partial_logout_keeps_session`
+  `end_session.success_page`, `end_session.http_post_renders_confirm`,
+  `end_session.http_post_confirm_redirects`, `end_session.partial_logout_keeps_session`
   (`tests/differential/run.mbtx`); `scripts/rp_flow_check.py` drives the confirmation form.
-- **Still diverging**: `POST /session/end` when `enableHttpPostMethods` is on is not
-  wired up; per-session client authorizations are not tracked, so a confirmation without
-  `logout=yes` keeps the session and notifies that client's back channel but does not
-  revoke that client's grant; `proxy`/custom `logoutSource` and
+- **Still diverging**: per-session client authorizations are not tracked, so a confirmation
+  without `logout=yes` keeps the session and notifies that client's back channel but does
+  not revoke that client's grant; `proxy`/custom `logoutSource` and
   `postLogoutSuccessSource` hooks are not modelled.
 
 ## D-008 — Capabilities cannot be switched off
@@ -265,6 +266,32 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
   configuration members with upstream defaults and config-file keys.
 - **Decision**: introduce the remaining callback ports so the engine stops hardcoding
   decisions that upstream leaves to the deployment.
+
+## D-013 — `enableHttpPostMethods` was missing, so `/auth` and `/session/end` had no POST
+
+- **Upstream** (`defaults.js#enableHttpPostMethods` default `false`,
+  `initialize_app.js:161-163,226-230`, `configuration.js#checkPostMethods`): when the flag
+  is on, POST is mounted on `routes.authorization` and `routes.end_session`. Those
+  handlers read parameters from an `application/x-www-form-urlencoded` body only (the
+  query string is not merged; any other present content type is `invalid_request`);
+  without a content type the body yields no parameters. Enabling the flag without
+  `cookies.long.sameSite === 'none'` is refused at configuration time.
+- **MoonOIDC before the fix**: `/auth` and `/session/end` answered GET only and there was
+  no configuration switch.
+- **Fixed** in the D-013 slice: `Provider::enable_http_post_methods` (default false) and
+  the `enable_http_post_methods` configuration key; `Provider::new` refuses the flag unless
+  the long cookie is `SameSite=None`; the host connects POST on both endpoints when the
+  flag is on and parses bodies through `post_form_parameters`, matching upstream's
+  `selective_body` (present content type must be form-urlencoded, absent content type
+  means an empty parameter set, empty body parses as an empty form).
+- **Evidence**: `enableHttpPostMethods stays off by default and requires SameSite none`
+  (`s49_wbtest.mbt`); `parse_form accepts repeated resource parameters only`
+  (`cmd/server/main_wbtest.mbt`, includes an empty body);
+  `authorization.http_post_body`, `authorization.http_post_ignores_query`,
+  `authorization.http_post_content_type`, `end_session.http_post_renders_confirm`,
+  `end_session.http_post_confirm_redirects` (`tests/differential/run.mbtx`).
+- **Still diverging**: the host caps request bodies at 8 KiB while upstream's
+  `selective_body` cap is 56 KiB.
 
 ---
 

@@ -107,6 +107,10 @@ pub struct Provider {
   priv listeners : Map[String, Array[EventListener]]
   /// Cookie names and attributes (upstream `configuration.cookies`).
   priv cookies : Cookies
+  /// Upstream `configuration.enableHttpPostMethods`: mount POST on the
+  /// authorization and end-session endpoints. Off by default, and only valid
+  /// when the long cookie is SameSite=None.
+  priv enable_http_post_methods : Bool
 }
 
 ///|
@@ -159,6 +163,7 @@ pub fn Provider::new(
   accept_query_param_access_tokens~ : Bool = false,
   conform_id_token_claims~ : Bool = true,
   cookies~ : Cookies = Cookies::default(),
+  enable_http_post_methods~ : Bool = false,
 ) -> Result[Provider, ConfigError] {
   guard valid_origin(issuer, allow_loopback_http~) else {
     return Err(InvalidIssuer)
@@ -177,6 +182,15 @@ pub fn Provider::new(
     return Err(
       InvalidConfig(
         "cookies names must be tokens and sameSite must be lax, strict or none",
+      ),
+    )
+  }
+  // Upstream configuration.js#checkPostMethods: a cross-site POST cookie only
+  // travels when the browser is told SameSite=None.
+  guard !enable_http_post_methods || cookies.long().same_site() == "none" else {
+    return Err(
+      InvalidConfig(
+        "HTTP POST Method support requires that cookies.long.sameSite is set to none",
       ),
     )
   }
@@ -311,6 +325,7 @@ pub fn Provider::new(
     assertion_replays: Map([]),
     listeners: Map([]),
     cookies,
+    enable_http_post_methods,
   })
 }
 
@@ -1223,6 +1238,13 @@ pub fn Provider::off(self : Provider, event : String) -> Unit {
 /// The cookie configuration this deployment uses (upstream `configuration.cookies`).
 pub fn Provider::cookies(self : Provider) -> Cookies {
   self.cookies
+}
+
+///|
+/// Whether POST is mounted on the authorization and end-session endpoints
+/// (upstream `configuration.enableHttpPostMethods`).
+pub fn Provider::enable_http_post_methods(self : Provider) -> Bool {
+  self.enable_http_post_methods
 }
 
 ///|

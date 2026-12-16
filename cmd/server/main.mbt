@@ -273,12 +273,26 @@ async fn main {
           respond(conn, 200, metadata)
         } else if req.meth == Get && path == routes.jwks() {
           respond(conn, 200, jwks)
-        } else if req.meth == Get && path == routes.authorization() {
-          let query = req.path.split("?").collect()
-          guard query.length() == 2 else {
-            raise BadInput("Missing authorization parameters")
+        } else if (
+            req.meth == Get ||
+            (req.meth == Post && provider.enable_http_post_methods())
+          ) &&
+          path == routes.authorization() {
+          // Upstream enableHttpPostMethods mounts POST on /auth; parameters then
+          // come from the form body (the query string is not merged).
+          let fields = if req.meth == Post {
+            post_form_parameters(
+              conn,
+              req.headers.get("Content-Type"),
+              routes.authorization(),
+            )
+          } else {
+            let query = req.path.split("?").collect()
+            guard query.length() == 2 else {
+              raise BadInput("Missing authorization parameters")
+            }
+            parse_form(query[1].to_owned())
           }
-          let fields = parse_form(query[1].to_owned())
           // Web Message Response Mode relay mode is not supported (the upstream
           // feature rejects `web_message_uri` with an invalid_request).
           if fields.get("web_message_uri") is Some(_) &&
@@ -597,13 +611,25 @@ async fn main {
               )
             }
           }
-        } else if req.meth == Get &&
+        } else if (
+            req.meth == Get ||
+            (req.meth == Post && provider.enable_http_post_methods())
+          ) &&
           path == routes.end_session() &&
           features.rp_initiated_logout() {
           // Upstream endpoint: validate the request, store the logout details
           // behind an XSRF secret and render a confirmation page. The session is
-          // not ended until POST end_session/confirm succeeds.
-          let params = query_parameters(req.path)
+          // not ended until POST end_session/confirm succeeds. With
+          // enableHttpPostMethods POST carries the parameters in the form body.
+          let params = if req.meth == Post {
+            post_form_parameters(
+              conn,
+              req.headers.get("Content-Type"),
+              routes.end_session(),
+            )
+          } else {
+            query_parameters(req.path)
+          }
           let session = request_session(req, engine, name=session_cookie_name)
           let hint = match params.get("id_token_hint") {
             Some(token) =>
@@ -2486,6 +2512,29 @@ fn parse_basic_credentials(
 }
 
 ///|
+/// Parse a form-encoded POST body the way upstream's selective_body does: a
+/// present Content-Type must be application/x-www-form-urlencoded, and without
+/// one the parameter set is empty.
+async fn post_form_parameters(
+  conn : @http.ServerConnection,
+  content_type : String?,
+  path : String,
+) -> Form {
+  match content_type {
+    Some(value) =>
+      if value.to_lower().has_prefix("application/x-www-form-urlencoded") {
+        parse_form(read_body(conn))
+      } else {
+        raise BadInput(
+          "only application/x-www-form-urlencoded content-type bodies are supported on POST " +
+          path,
+        )
+      }
+    None => empty_form()
+  }
+}
+
+///|
 async fn read_body(conn : @http.ServerConnection) -> String {
   @async.with_timeout(5000, () => {
     let bytes : Array[Byte] = []
@@ -2550,6 +2599,10 @@ fn empty_form() -> Form {
 ///|
 fn parse_form(raw : String) -> Form raise {
   guard raw.length() <= 8192 else { raise BadInput("Parameters exceed 8 KiB") }
+  // An empty POST body is an empty parameter set (upstream querystring.parse).
+  if raw.is_empty() {
+    return empty_form()
+  }
   let values : Map[String, String] = Map([])
   let resources : Array[String] = []
   for part in raw.split("&") {
