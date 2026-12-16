@@ -221,6 +221,8 @@ async fn handle_register(
       secret_hash,
       None,
       documents~,
+      extra_client_metadata=provider.extra_client_metadata(),
+      source=@oidc.ClientMetadataSource::Registration,
     ) {
     Ok(parsed) => parsed
     Err(message) => {
@@ -318,7 +320,14 @@ async fn handle_registration_put(
     (None, None)
   }
   let parsed = match
-    @oidc.parse_client_registration(json, client_id, secret_hash, None) {
+    @oidc.parse_client_registration(
+      json,
+      client_id,
+      secret_hash,
+      None,
+      extra_client_metadata=provider.extra_client_metadata(),
+      source=@oidc.ClientMetadataSource::Update,
+    ) {
     Ok(parsed) => parsed
     Err(message) => {
       registration_bad_metadata(conn, message)

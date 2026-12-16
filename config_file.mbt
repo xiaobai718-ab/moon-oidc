@@ -463,8 +463,50 @@ fn parse_routes(fields : Map[String, Json]) -> Result[Routes, ConfigError] {
 }
 
 ///|
+/// Upstream extraClientMetadata: the configuration file names the extra client
+/// metadata properties (`properties`); the validator is code, so a deployment
+/// supplies it through `Provider::new(extra_client_metadata~)`.
+fn parse_extra_client_metadata(
+  fields : Map[String, Json],
+) -> Result[ExtraClientMetadata, ConfigError] {
+  match fields.get("extra_client_metadata") {
+    None => Ok(ExtraClientMetadata::default())
+    Some(Object(table)) => {
+      for key, _ in table {
+        if key != "properties" {
+          return Err(InvalidConfig("unknown extra_client_metadata key: " + key))
+        }
+      }
+      let properties = match table.get("properties") {
+        None => []
+        Some(Array(items)) =>
+          match string_array(items) {
+            Some(values) => values
+            None =>
+              return Err(
+                InvalidConfig(
+                  "extra_client_metadata.properties must contain only strings",
+                ),
+              )
+          }
+        Some(_) =>
+          return Err(
+            InvalidConfig("extra_client_metadata.properties must be an array"),
+          )
+      }
+      match ExtraClientMetadata::new(properties~) {
+        Ok(value) => Ok(value)
+        Err(reason) => Err(InvalidConfig(reason))
+      }
+    }
+    Some(_) => Err(InvalidConfig("extra_client_metadata must be an object"))
+  }
+}
+
+///|
 fn parse_clients(
   fields : Map[String, Json],
+  extra_properties~ : Array[String] = [],
 ) -> Result[Array[Client], ConfigError] {
   let clients : Array[Client] = []
   match fields.get("clients") {
@@ -573,6 +615,14 @@ fn parse_clients(
           Ok(value) => value
           Err(error) => return Err(error)
         }
+        // Upstream extraClientMetadata: a listed extra property on a configured
+        // client is kept verbatim; anything unlisted is ignored.
+        let extra_metadata : Map[String, Json] = Map([])
+        for property in extra_properties {
+          if entry.get(property) is Some(value) {
+            extra_metadata[property] = value
+          }
+        }
         clients.push({
           client_id,
           redirect_uris,
@@ -594,6 +644,7 @@ fn parse_clients(
           userinfo_encrypted_response_enc,
           introspection_encrypted_response_alg,
           introspection_encrypted_response_enc,
+          extra_metadata,
         })
       }
     Some(_) => return Err(InvalidConfig("clients must be an array"))
@@ -829,7 +880,12 @@ pub fn load_config(
     Some(_) => return Err(InvalidConfig("credentials must be an array"))
     None => []
   }
-  let clients = match parse_clients(fields) {
+  let extra_client_metadata = match parse_extra_client_metadata(fields) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let clients = match
+    parse_clients(fields, extra_properties=extra_client_metadata.properties) {
     Ok(clients) => clients
     Err(error) => return Err(error)
   }
@@ -875,6 +931,7 @@ pub fn load_config(
       conform_id_token_claims~,
       cookies~,
       enable_http_post_methods~,
+      extra_client_metadata~,
     ) {
     Ok(provider) => provider
     Err(error) => return Err(error)

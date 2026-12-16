@@ -89,6 +89,11 @@ fn client_entry(client : Client) -> Json {
   if client.introspection_encrypted_response_enc is Some(enc) {
     fields["introspection_encrypted_response_enc"] = Json::string(enc)
   }
+  // Deployment-defined metadata (upstream extraClientMetadata) survives the
+  // store round trip like any other client field.
+  if !client.extra_metadata.is_empty() {
+    fields["extra_metadata"] = Json::object(client.extra_metadata)
+  }
   Json::object(fields)
 }
 
@@ -111,6 +116,18 @@ fn optional_string_field(json : Json, name : String) -> String? {
         _ => None
       }
     _ => None
+  }
+}
+
+///|
+fn optional_object_field(json : Json, name : String) -> Map[String, Json] {
+  match json {
+    Object(fields) =>
+      match fields.get(name) {
+        Some(Object(value)) => value
+        _ => Map([])
+      }
+    _ => Map([])
   }
 }
 
@@ -198,6 +215,7 @@ fn client_restore(json : Json) -> Client? {
     introspection_encrypted_response_enc: optional_string_field(
       json, "introspection_encrypted_response_enc",
     ),
+    extra_metadata: optional_object_field(json, "extra_metadata"),
   })
 }
 
@@ -585,10 +603,20 @@ pub fn parse_client_registration(
     "code", "code id_token", "code token", "code id_token token", "id_token", "id_token token",
     "none",
   ],
+  extra_client_metadata~ : ExtraClientMetadata = ExtraClientMetadata::default(),
+  source~ : ClientMetadataSource = ClientMetadataSource::Registration,
 ) -> Result[ClientRegistration, String] {
-  let fields = match json {
+  let raw_fields = match json {
     Object(fields) => fields
     _ => return Err("registration body must be a JSON object")
+  }
+  // Upstream extraClientMetadata: recognised metadata and the deployment's listed
+  // properties are kept, the validator runs once per listed property, and the
+  // metadata it leaves behind is what the parser and the response read.
+  let (fields, extra_metadata) = match
+    resolve_extra_client_metadata(extra_client_metadata, source, raw_fields) {
+    Ok(resolved) => resolved
+    Err(reason) => return Err(reason)
   }
   let redirect_uris = match
     registration_optional_array(fields, "redirect_uris") {
@@ -794,6 +822,7 @@ pub fn parse_client_registration(
     userinfo_encrypted_response_enc,
     introspection_encrypted_response_alg,
     introspection_encrypted_response_enc,
+    extra_metadata,
   }
   guard valid_id_token_encryption(client) else {
     return Err("unsupported id_token encrypted response configuration")
@@ -858,6 +887,13 @@ pub fn parse_client_registration(
   }
   if introspection_encrypted_response_enc is Some(enc) {
     metadata["introspection_encrypted_response_enc"] = Json::string(enc)
+  }
+  // The listed extraClientMetadata properties are echoed back to the client as
+  // they ended up after the deployment's validator ran.
+  for key, value in extra_metadata {
+    if !metadata.contains(key) {
+      metadata[key] = value
+    }
   }
   Ok({ client, metadata: Json::object(metadata), })
 }

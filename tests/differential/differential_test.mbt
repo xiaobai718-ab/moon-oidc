@@ -530,6 +530,7 @@ fn diff_confidential_client() -> @oidc.Client {
     userinfo_encrypted_response_enc: None,
     introspection_encrypted_response_alg: None,
     introspection_encrypted_response_enc: None,
+    extra_metadata: Map([]),
   }
 }
 
@@ -646,4 +647,69 @@ test "public refresh rotation keeps the chain expiry upstream's ttl preserves" {
   assert_true(
     engine.refresh(last, "diff-web") is Err({ error: "invalid_grant", .. }),
   )
+}
+
+///|
+/// Upstream defaults.js#extraClientMetadata and client_schema.js#processCustomMetadata:
+/// a metadata property the deployment lists is kept and echoed, and any other
+/// custom property is stripped — for configured and registered clients alike.
+test "extraClientMetadata keeps listed properties from configuration and registration" {
+  let json =
+    #|{
+    #|  "issuer": "https://id.example.com",
+    #|  "extra_client_metadata": { "properties": ["urn:example:client:tier"] },
+    #|  "clients": [
+    #|    {
+    #|      "client_id": "diff-extra",
+    #|      "redirect_uris": ["http://127.0.0.1:8099/extra"],
+    #|      "scopes": ["openid", "profile"],
+    #|      "urn:example:client:tier": "corporate",
+    #|      "urn:example:client:other": "ignored"
+    #|    }
+    #|  ],
+    #|  "users": []
+    #|}
+  let config = match @oidc.load_config(json, Some("https://id.example.com")) {
+    Ok(config) => config
+    Err(error) => fail("configuration refused: " + error.message())
+  }
+  let provider = config.provider()
+  guard provider.client("diff-extra") is Some(client) else {
+    fail("expected the configured client")
+  }
+  assert_eq(
+    client.extra_metadata.get("urn:example:client:tier"),
+    Some(Json::string("corporate")),
+  )
+  assert_eq(client.extra_metadata.get("urn:example:client:other"), None)
+  let registration : Json = {
+    "redirect_uris": ["http://127.0.0.1:8099/registered"],
+    "token_endpoint_auth_method": "none",
+    "scope": "openid profile",
+    "urn:example:client:tier": "corporate",
+    "urn:example:client:other": "dropped",
+  }
+  let parsed = match
+    @oidc.parse_client_registration(
+      registration,
+      "diff-registered",
+      None,
+      None,
+      extra_client_metadata=provider.extra_client_metadata(),
+    ) {
+    Ok(parsed) => parsed
+    Err(error) => fail("registration refused: " + error)
+  }
+  assert_eq(
+    parsed.client.extra_metadata.get("urn:example:client:tier"),
+    Some(Json::string("corporate")),
+  )
+  guard parsed.metadata is Object(fields) else {
+    fail("expected registration metadata to be an object")
+  }
+  assert_eq(
+    fields.get("urn:example:client:tier"),
+    Some(Json::string("corporate")),
+  )
+  assert_eq(fields.get("urn:example:client:other"), None)
 }

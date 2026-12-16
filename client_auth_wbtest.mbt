@@ -25,6 +25,7 @@ fn confidential_client() -> Client {
     userinfo_encrypted_response_enc: None,
     introspection_encrypted_response_alg: None,
     introspection_encrypted_response_enc: None,
+    extra_metadata: Map([]),
     id_token_encrypted_response_enc: None,
   }
 }
@@ -248,6 +249,7 @@ fn client_secret_jwt_client() -> Client {
     userinfo_encrypted_response_enc: None,
     introspection_encrypted_response_alg: None,
     introspection_encrypted_response_enc: None,
+    extra_metadata: Map([]),
     id_token_encrypted_response_enc: None,
   }
 }
@@ -274,6 +276,7 @@ fn private_key_jwt_client(jwk : Jwk) -> Client {
     userinfo_encrypted_response_enc: None,
     introspection_encrypted_response_alg: None,
     introspection_encrypted_response_enc: None,
+    extra_metadata: Map([]),
     id_token_encrypted_response_enc: None,
   }
 }
@@ -300,6 +303,7 @@ fn tls_client_auth_client() -> Client {
     userinfo_encrypted_response_enc: None,
     introspection_encrypted_response_alg: None,
     introspection_encrypted_response_enc: None,
+    extra_metadata: Map([]),
     id_token_encrypted_response_enc: None,
   }
 }

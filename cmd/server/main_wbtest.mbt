@@ -128,6 +128,7 @@ test "request_uri parameters cannot be tampered with at authorize" {
     userinfo_encrypted_response_enc: None,
     introspection_encrypted_response_alg: None,
     introspection_encrypted_response_enc: None,
+    extra_metadata: Map([]),
     id_token_encrypted_response_enc: None,
   }
   let provider = @oidc.Provider::new("https://id.example.com", [client]).unwrap()
@@ -674,6 +675,7 @@ fn logout_client() -> @oidc.Client {
     userinfo_encrypted_response_enc: None,
     introspection_encrypted_response_alg: None,
     introspection_encrypted_response_enc: None,
+    extra_metadata: Map([]),
     id_token_encrypted_response_enc: None,
   }
 }

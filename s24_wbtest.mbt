@@ -38,6 +38,7 @@ fn fapi_client(client_id : String, auth_method : String) -> Client {
     userinfo_encrypted_response_enc: None,
     introspection_encrypted_response_alg: None,
     introspection_encrypted_response_enc: None,
+    extra_metadata: Map([]),
     id_token_encrypted_response_enc: None,
   }
 }

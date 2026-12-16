@@ -45,6 +45,9 @@ pub(all) struct Client {
   userinfo_encrypted_response_enc : String?
   introspection_encrypted_response_alg : String?
   introspection_encrypted_response_enc : String?
+  /// Deployment-defined client metadata listed in `ExtraClientMetadata.properties`,
+  /// kept verbatim (upstream `extraClientMetadata`).
+  extra_metadata : Map[String, Json]
 }
 
 ///|
@@ -124,6 +127,9 @@ pub struct Provider {
   /// authorization and end-session endpoints. Off by default, and only valid
   /// when the long cookie is SameSite=None.
   priv enable_http_post_methods : Bool
+  /// Deployment-defined client metadata properties and their validator (upstream
+  /// `configuration.extraClientMetadata`).
+  priv extra_client_metadata : ExtraClientMetadata
 }
 
 ///|
@@ -135,6 +141,8 @@ pub(all) enum ConfigError {
   DuplicateClient(String)
   InvalidAccount(String)
   InvalidConfig(String)
+  /// The deployment's extraClientMetadata validator refused a client.
+  InvalidClientMetadata(String)
 }
 
 ///|
@@ -146,6 +154,7 @@ pub fn ConfigError::message(self : ConfigError) -> String {
     DuplicateClient(id) => "Duplicate client_id: " + id
     InvalidAccount(reason) => "Invalid account configuration: " + reason
     InvalidConfig(reason) => "Invalid configuration: " + reason
+    InvalidClientMetadata(reason) => "Invalid client metadata: " + reason
   }
 }
 
@@ -181,6 +190,7 @@ pub fn Provider::new(
   conform_id_token_claims~ : Bool = true,
   cookies~ : Cookies = Cookies::default(),
   enable_http_post_methods~ : Bool = false,
+  extra_client_metadata~ : ExtraClientMetadata = ExtraClientMetadata::default(),
 ) -> Result[Provider, ConfigError] {
   guard valid_origin(issuer, allow_loopback_http~) else {
     return Err(InvalidIssuer)
@@ -194,6 +204,11 @@ pub fn Provider::new(
   }
   guard acr_values.all(value => !value.is_empty()) else {
     return Err(InvalidConfig("acr_values must contain non-empty strings"))
+  }
+  guard extra_client_metadata.properties.all(property => !property.is_empty()) else {
+    return Err(
+      InvalidConfig("extraClientMetadata.properties must be non-empty strings"),
+    )
   }
   // Upstream configuration.js#checkResponseTypes: every configured value must be
   // a response type this profile can serve, and is stored in canonical form so
@@ -263,6 +278,19 @@ pub fn Provider::new(
     guard !registry.contains(client.client_id) else {
       return Err(DuplicateClient(client.client_id))
     }
+    // Upstream extraClientMetadata: a configured client's custom properties go
+    // through the deployment's validator as well, and any property the
+    // deployment did not list is dropped.
+    let extra_metadata = match
+      resolve_extra_client_metadata(
+        extra_client_metadata,
+        ClientMetadataSource::Configured,
+        client_metadata_fields(client),
+      ) {
+      Ok((_, extras)) => extras
+      Err(reason) =>
+        return Err(InvalidClientMetadata(client.client_id + ": " + reason))
+    }
     guard valid_client_auth(client) else {
       return Err(InvalidClient(client.client_id))
     }
@@ -329,6 +357,7 @@ pub fn Provider::new(
       userinfo_encrypted_response_enc: client.userinfo_encrypted_response_enc,
       introspection_encrypted_response_alg: client.introspection_encrypted_response_alg,
       introspection_encrypted_response_enc: client.introspection_encrypted_response_enc,
+      extra_metadata,
     }
   }
   Ok({
@@ -360,6 +389,10 @@ pub fn Provider::new(
     listeners: Map([]),
     cookies,
     enable_http_post_methods,
+    extra_client_metadata: {
+      properties: extra_client_metadata.properties.copy(),
+      validator: extra_client_metadata.validator,
+    },
   })
 }
 
@@ -1464,4 +1497,11 @@ pub fn default_response_types() -> Array[String] {
 /// `configuration.responseTypes`).
 pub fn Provider::response_types(self : Provider) -> Array[String] {
   self.response_types.copy()
+}
+
+///|
+/// Deployment-defined client metadata properties and validator (upstream
+/// `configuration.extraClientMetadata`).
+pub fn Provider::extra_client_metadata(self : Provider) -> ExtraClientMetadata {
+  self.extra_client_metadata
 }

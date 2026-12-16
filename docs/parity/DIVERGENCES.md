@@ -27,6 +27,7 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 | D-015 | discovery metadata members | fixed | medium |
 | D-016 | CORS on client endpoints, discovery and jwks | fixed | medium |
 | D-017 | refresh token rotation policy and chain expiry | fixed | high |
+| D-018 | extra client metadata properties and validator | fixed | medium |
 
 ---
 
@@ -263,12 +264,14 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
   overrides (config file `ttl`); `pkce_required` is an injectable `(Client) -> Bool`
   policy; `interaction_checks` and `registration_rules` are injectable arrays. The
   remaining callback ports still missing are per-artifact dynamic TTL callbacks (TTL as a
-  function of the request/context), `extraClientMetadata.validator` and a structured
-  `interactions.policy` object.
+  function of the request/context) and a structured `interactions.policy` object.
 - **Progress in this slice**: `conformIdTokenClaims`,
   `allowOmittingSingleRegisteredRedirectUri` and `acceptQueryParamAccessTokens` are now
   configuration members with upstream defaults and config-file keys; `rotateRefreshToken`
   is now an injectable policy with the upstream default (D-017).
+- **Progress in D-018**: `extraClientMetadata` properties and validator are now a
+  configuration surface (`ExtraClientMetadata`) applied to configured, registered and
+  updated clients; see D-018.
 - **Decision**: introduce the remaining callback ports so the engine stops hardcoding
   decisions that upstream leaves to the deployment.
 
@@ -477,6 +480,57 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
   `lib/actions/grants/refresh_token.js`).
 - **Still diverging**: `application_type` (web/native) is not modelled, so every public
   client is treated as `web` for the expiry-preservation rule; the reference server has
+  not been executed in this environment, so these checks remain source-derived.
+
+---
+
+## D-018 — Extra client metadata properties and the deployment validator were missing
+
+- **Upstream** (`defaults.js#extraClientMetadata` at 3307-3344,
+  `client_schema.js#processCustomMetadata` at 704-712, `#assign` at 250-267 and
+  `#ensureStripUnrecognized` at 727-734): `extraClientMetadata.properties` lists
+  deployment-defined client metadata names that registration and configuration may carry
+  verbatim; `extraClientMetadata.validator(ctx, key, value, metadata)` runs once per
+  listed property (whether or not the client sent it, with `ctx` only for registration
+  and update requests), may assign defaults or mutate the metadata, and refuses the
+  client by throwing (`InvalidClientMetadata`); any metadata name that is neither
+  recognised nor listed is stripped.
+- **MoonOIDC before the fix**: client metadata was a fixed set of typed fields; a custom
+  property on a registration or a configured client was silently dropped and there was
+  no validator hook.
+- **Reproduction**: a registration carrying `"urn:example:client:tier": "corporate"` got a
+  201 response without that member, and no configuration could make it accepted.
+- **Fixed** in the D-018 slice: `extra_client_metadata.mbt` defines
+  `ExtraClientMetadata` (`properties` + `validator`), `ExtraClientMetadata::new`,
+  `ClientMetadataSource` (`Configured`/`Registration`/`Update`) and
+  `ClientMetadataValidator`; `Client::extra_metadata` carries the listed properties;
+  `Provider::new(extra_client_metadata~)` validates the property names, runs the
+  validator over every configured client with source `Configured`, strips unlisted
+  properties and returns `ConfigError::InvalidClientMetadata` on refusal;
+  `parse_client_registration(extra_client_metadata~, source~)` keeps the recognised
+  metadata and listed properties, runs the validator once per listed property (a
+  refusal is the registration error), lets its mutations of the metadata map feed the
+  parser and the registration response, and echoes the properties in the response;
+  `client_entry`/`client_restore` keep them across the dynamic client store round trip;
+  the configuration file accepts `"extra_client_metadata": {"properties": [...]}` and
+  per-client listed properties; the host passes `provider.extra_client_metadata()` to
+  both `/reg` POST and PUT with the matching source.
+- **Evidence**: `extra client metadata keeps listed properties and drops the rest`,
+  `extra client metadata validator assigns defaults and can refuse a client`,
+  `extra client metadata visits every listed property once per request`,
+  `the validator sees modelled metadata and listed properties only`,
+  `configured clients go through the extra metadata validator`,
+  `registered clients keep extra metadata through the store round trip`,
+  `the configuration file reads extra_client_metadata and keeps listed client properties`
+  (`s53_wbtest.mbt`); `extraClientMetadata keeps listed properties from configuration
+  and registration` (`tests/differential/differential_test.mbt`);
+  `registration.extra_client_metadata` (`tests/differential/run.mbtx`).
+- **Still diverging**: the configuration file can name properties only — the validator
+  is code (like `pkce_required`), since JSON has no functions; the metadata map the
+  validator sees contains the RFC 7591 names this implementation models plus the listed
+  properties rather than every upstream `RECOGNIZED_METADATA` member; for a configured
+  client a validator mutation of recognised metadata is not re-applied to the already
+  built `Client` (only the listed properties are taken back). The reference server has
   not been executed in this environment, so these checks remain source-derived.
 
 ---

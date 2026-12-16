@@ -626,9 +626,9 @@
       "dimension": "model",
       "classification": "stable",
       "upstream": { "ref": "lib/models/client.js" },
-      "moonoidc": { "source": ["config.mbt", "registration.mbt"], "entry": "Client struct + Provider registry" },
+      "moonoidc": { "source": ["config.mbt", "registration.mbt", "extra_client_metadata.mbt"], "entry": "Client struct + Provider registry + Client::extra_metadata" },
       "status": "partial",
-      "note": "A typed Client covers the metadata this implementation uses; the full upstream metadata surface (subject_type, sector_identifier_uri, request_object_signing_alg, userinfo_*, tls_*, etc.) is not modelled.",
+      "note": "A typed Client covers the metadata this implementation uses; deployment-listed extra properties live in Client::extra_metadata (extraClientMetadata, D-018). The full upstream metadata surface (subject_type, sector_identifier_uri, request_object_signing_alg, userinfo_*, tls_*, etc.) is not modelled.",
       "remaining": ["complete client metadata model", "client static methods (find/validate)"]
     },
     {
@@ -999,9 +999,12 @@
       "id": "config.extraClientMetadata",
       "dimension": "config",
       "classification": "stable",
-      "upstream": { "ref": "defaults.js#extraClientMetadata (properties + validator)" },
-      "moonoidc": { "source": [], "entry": null },
-      "status": "missing"
+      "upstream": { "ref": "defaults.js#extraClientMetadata (properties + validator); lib/helpers/client_schema.js#processCustomMetadata, ensureStripUnrecognized" },
+      "moonoidc": { "source": ["extra_client_metadata.mbt", "config.mbt", "config_file.mbt", "registration.mbt", "cmd/server/registration.mbt"], "entry": "ExtraClientMetadata, ClientMetadataSource, ClientMetadataValidator, Provider::new(extra_client_metadata~), config key \"extra_client_metadata\", Client::extra_metadata" },
+      "status": "implemented-unverified",
+      "note": "Listed properties are kept verbatim on the client and echoed by registration responses; the validator runs once per listed property for configured, registered and updated clients; unlisted properties are stripped.",
+      "evidence": ["s53_wbtest.mbt: listed properties kept, validator defaults/refusal/call counts, configured clients, store round trip, config key", "tests/differential/differential_test.mbt: extraClientMetadata keeps listed properties from configuration and registration", "tests/differential/run.mbtx: registration.extra_client_metadata"],
+      "remaining": ["the configuration file carries properties only (the validator is programmatic)", "record against a running reference server"]
     },
     {
       "id": "config.interactions",
