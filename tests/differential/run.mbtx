@@ -99,6 +99,21 @@ fn interaction_from(html : String) -> String? {
   }
 }
 
+///| Read a single-quoted hidden input value rendered by the host's forms.
+fn form_input_value(html : String, name : String) -> String? {
+  let marker = "name='" + name + "' value='"
+  match html.find(marker) {
+    Some(at) => {
+      let start = at + marker.length()
+      match html[start:].find("'") {
+        Some(length) => Some(html[start:start + length].to_owned())
+        None => None
+      }
+    }
+    None => None
+  }
+}
+
 fn is_jwt(value : String) -> Bool {
   value.split(".").collect().length() == 3 && value.length() > 40
 }
@@ -172,6 +187,37 @@ async fn fetch(
   (response_header.code, location, response_text)
 }
 
+///| One HTTP exchange that also keeps the response headers, for CORS checks.
+async fn fetch_with_headers(
+  client : @http.Client,
+  method : @http.RequestMethod,
+  url : String,
+  body : String,
+  headers : Map[@http.CaseInsensitiveString, String],
+) -> (Int32, Map[@http.CaseInsensitiveString, String], String, String) {
+  let (response_header, response_body) = client.request_text(
+    method,
+    url,
+    body,
+    extra_headers=headers,
+  ) catch {
+    _ => return (-1, Map([]), "", "")
+  }
+  let location = header(response_header.headers, "Location")
+  let response_text = response_body.text() catch { _ => "" }
+  // The HTTP client parses Set-Cookie into `cookies` and drops it from `headers`;
+  // put the name=value pairs back so callers can forward them in a Cookie header.
+  let response_headers = response_header.headers
+  if !response_header.cookies.is_empty() {
+    let pairs : Array[String] = []
+    for cookie in response_header.cookies {
+      pairs.push(cookie.name + "=" + cookie.value)
+    }
+    response_headers["Set-Cookie"] = pairs.join("; ")
+  }
+  (response_header.code, response_headers, location, response_text)
+}
+
 fn form_headers() -> Map[@http.CaseInsensitiveString, String] {
   let headers : Map[@http.CaseInsensitiveString, String] = Map([])
   headers["Content-Type"] = "application/x-www-form-urlencoded"
@@ -208,7 +254,7 @@ async fn login_for_code(
   challenge : String,
   extra : Array[(String, String)],
 ) -> Result[String, String] {
-  let (page_status, _, html) = fetch(
+  let (page_status, page_headers, _, html) = fetch_with_headers(
     client,
     @http.RequestMethod::Get,
     authorize_url(issuer, redirect_uri, challenge, extra),
@@ -219,7 +265,17 @@ async fn login_for_code(
     Some(value) => value
     None => return Err("no interaction form (status \{page_status})")
   }
-  let (login_status, location, _) = fetch(
+  // The login interaction is bound to the browser cookie the authorization page
+  // sets; HTTP clients do not keep a cookie jar, so pass the first pair on.
+  let cookie = match header(page_headers, "Set-Cookie").split(";").next() {
+    Some(value) => value.to_owned()
+    None => ""
+  }
+  let login_headers = form_headers()
+  if !cookie.is_empty() {
+    login_headers["Cookie"] = cookie
+  }
+  let (login_status, _, location, login_body) = fetch_with_headers(
     client,
     @http.RequestMethod::Post,
     issuer + "/login",
@@ -229,11 +285,67 @@ async fn login_for_code(
       ("password", "demo-password"),
       ("consent", "yes"),
     ]),
-    form_headers(),
+    login_headers,
   )
   match form_value(query_of(location), "code") {
     Some(code) => Ok(code)
-    None => Err("no code in the login response (status \{login_status})")
+    None =>
+      Err(
+        "no code in the login response (status \{login_status}): \{login_body[:200]}",
+      )
+  }
+}
+
+///| Resolve a fresh login and keep the browser session cookie for logout.
+async fn login_for_cookie(
+  client : @http.Client,
+  issuer : String,
+  redirect_uri : String,
+  challenge : String,
+) -> Result[String, String] {
+  let (page_status, page_headers, _, html) = fetch_with_headers(
+    client,
+    @http.RequestMethod::Get,
+    authorize_url(issuer, redirect_uri, challenge, [("prompt", "login")]),
+    "",
+    Map([]),
+  )
+  let interaction = match interaction_from(html) {
+    Some(value) => value
+    None => return Err("no interaction form (status \{page_status})")
+  }
+  let cookie = match header(page_headers, "Set-Cookie").split(";").next() {
+    Some(value) => value.to_owned()
+    None => ""
+  }
+  let login_headers = form_headers()
+  if !cookie.is_empty() {
+    login_headers["Cookie"] = cookie
+  }
+  let (login_status, login_response_headers, _, login_body) = fetch_with_headers(
+    client,
+    @http.RequestMethod::Post,
+    issuer + "/login",
+    form_encode([
+      ("interaction", interaction),
+      ("username", "alice"),
+      ("password", "demo-password"),
+      ("consent", "yes"),
+    ]),
+    login_headers,
+  )
+  if login_status != 302 {
+    return Err("login failed (status \{login_status}): \{login_body[:200]}")
+  }
+  let session_cookie = match
+    header(login_response_headers, "Set-Cookie").split(";").next() {
+    Some(value) => value.to_owned()
+    None => ""
+  }
+  if session_cookie.is_empty() {
+    Err("login response carried no session cookie")
+  } else {
+    Ok(session_cookie)
   }
 }
 
@@ -243,6 +355,7 @@ fn main {
   let port = 43181
   let issuer = "http://127.0.0.1:\{port}"
   let redirect_uri = "http://127.0.0.1:8099/callback"
+  let logout_uri = "http://127.0.0.1:8099/after-logout"
   // RFC 7636 appendix B verifier/challenge pair.
   let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
   let challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
@@ -253,6 +366,7 @@ fn main {
         "client_id": "diff-web",
         "redirect_uris": [redirect_uri],
         "scopes": ["openid", "profile", "email"],
+        "post_logout_redirect_uris": [logout_uri],
       },
     ],
     "users": [
@@ -276,7 +390,7 @@ fn main {
   let checks : Array[Check] = []
   let notes = StringBuilder()
   @async.with_task_group(group => {
-    let _proc = @process.spawn(
+    let proc = @process.spawn(
       group,
       exe,
       [],
@@ -290,6 +404,9 @@ fn main {
       stdout=Collect,
       stderr=Collect,
     )
+    // The host runs forever; cancel it on every exit path or the task group
+    // waits for the child after the checks and the report is never written.
+    defer proc.cancel()
     let client = @http.Client::Client()
     let mut ready = false
     for _ in 0..<80 {
@@ -443,28 +560,6 @@ fn main {
         "ID Token window is upstream's 3600s and it carries iss/aud/sub/auth_time",
         "lib/helpers/defaults.js#ttl.IdToken",
       )
-      // ---- code reuse ----
-      let (reuse_status, _, reuse_body) = fetch(
-        client,
-        @http.RequestMethod::Post,
-        issuer + "/token",
-        form_encode([
-          ("grant_type", "authorization_code"),
-          ("code", code),
-          ("redirect_uri", redirect_uri),
-          ("client_id", "diff-web"),
-          ("code_verifier", verifier),
-        ]),
-        form_headers(),
-      )
-      let reuse = parse_json(reuse_body)
-      push(
-        checks,
-        "code.reuse_rejected",
-        reuse_status == 400 && text(reuse, "error") == Some("invalid_grant"),
-        "a consumed code cannot be exchanged twice",
-        "RFC 6749 4.1.2",
-      )
       // ---- wrong verifier on a forced fresh login ----
       let (second_code, second_note) = match
         login_for_code(client, issuer, redirect_uri, challenge, [
@@ -532,6 +627,161 @@ fn main {
         "upstream mounts GET and POST on the userinfo endpoint (observed \{post_status})",
         "lib/helpers/initialize_app.js:168-172",
       )
+      // OIDC Core 5.3.1: a POST may carry the access token as a form parameter.
+      let (post_body_status, _, _, post_body_text) = fetch_with_headers(
+        client,
+        @http.RequestMethod::Post,
+        issuer + "/me",
+        form_encode([("access_token", access)]),
+        form_headers(),
+      )
+      let post_body_json = parse_json(post_body_text)
+      push(
+        checks,
+        "userinfo.post_body_token",
+        post_body_status == 200 &&
+        text(post_body_json, "sub") == Some("diff-user"),
+        "a POST body access_token reaches UserInfo (status \{post_body_status})",
+        "lib/actions/userinfo.js; lib/helpers/oidc_context.js#getAccessToken",
+      )
+      // Upstream rejects two access-token mechanisms in one request.
+      let both_headers : Map[@http.CaseInsensitiveString, String] = Map([])
+      both_headers["Content-Type"] = "application/x-www-form-urlencoded"
+      both_headers["Authorization"] = "Bearer " + access
+      let (both_status, _, _, both_text) = fetch_with_headers(
+        client,
+        @http.RequestMethod::Post,
+        issuer + "/me",
+        form_encode([("access_token", access)]),
+        both_headers,
+      )
+      let both_json = parse_json(both_text)
+      push(
+        checks,
+        "userinfo.post_two_mechanisms_rejected",
+        both_status == 400 && text(both_json, "error") == Some("invalid_request"),
+        "a header and a body access_token together are invalid_request (status \{both_status})",
+        "test/userinfo/bearer.test.js",
+      )
+      // CORS: upstream mounts an OPTIONS preflight and applies clientBasedCORS by
+      // default, where the Origin must match one of the token client's redirect origins.
+      let allowed_origin = "http://127.0.0.1:8099"
+      let preflight : Map[@http.CaseInsensitiveString, String] = Map([])
+      preflight["Origin"] = allowed_origin
+      preflight["Access-Control-Request-Method"] = "GET"
+      preflight["Access-Control-Request-Headers"] = "authorization,dpop"
+      let (options_status, options_headers, _, _) = fetch_with_headers(
+        client,
+        @http.RequestMethod::Options,
+        issuer + "/me",
+        "",
+        preflight,
+      )
+      push(
+        checks,
+        "userinfo.cors_preflight",
+        options_status == 204 &&
+        header(options_headers, "Access-Control-Allow-Origin") == allowed_origin &&
+        header(options_headers, "Access-Control-Max-Age") == "3600" &&
+        header(options_headers, "Access-Control-Allow-Methods") == "GET,POST" &&
+        header(options_headers, "Access-Control-Allow-Headers") == "authorization,dpop" &&
+        header(options_headers, "Vary") == "Origin",
+        "the userinfo route answers OPTIONS preflight (status \{options_status})",
+        "lib/helpers/initialize_app.js:168-172; lib/shared/cors.js",
+      )
+      let cors_allowed : Map[@http.CaseInsensitiveString, String] = Map([])
+      cors_allowed["Authorization"] = "Bearer " + access
+      cors_allowed["Origin"] = allowed_origin
+      let (cors_ok_status, cors_ok_headers, _, _) = fetch_with_headers(
+        client,
+        @http.RequestMethod::Get,
+        issuer + "/me",
+        "",
+        cors_allowed,
+      )
+      push(
+        checks,
+        "userinfo.cors_allowed_origin",
+        cors_ok_status == 200 &&
+        header(cors_ok_headers, "Access-Control-Allow-Origin") == allowed_origin &&
+        header(cors_ok_headers, "Access-Control-Expose-Headers").contains(
+          "WWW-Authenticate",
+        ) &&
+        header(cors_ok_headers, "Vary") == "Origin",
+        "a client redirect origin receives CORS headers with WWW-Authenticate exposed",
+        "lib/helpers/defaults.js#clientBasedCORS; lib/helpers/initialize_app.js#CORS.userinfo",
+      )
+      let cors_denied : Map[@http.CaseInsensitiveString, String] = Map([])
+      cors_denied["Authorization"] = "Bearer " + access
+      cors_denied["Origin"] = "https://evil.example"
+      let (cors_denied_status, cors_denied_headers, _, cors_denied_text) = fetch_with_headers(
+        client,
+        @http.RequestMethod::Get,
+        issuer + "/me",
+        "",
+        cors_denied,
+      )
+      let cors_denied_json = parse_json(cors_denied_text)
+      let origin_denied_description = match
+        text(cors_denied_json, "error_description") {
+        Some(value) => value.contains("not allowed for client: diff-web")
+        None => false
+      }
+      push(
+        checks,
+        "userinfo.cors_disallowed_origin",
+        cors_denied_status == 400 &&
+        text(cors_denied_json, "error") == Some("invalid_request") &&
+        origin_denied_description &&
+        header(cors_denied_headers, "Access-Control-Allow-Origin") == "" &&
+        header(cors_denied_headers, "Access-Control-Expose-Headers").contains(
+          "WWW-Authenticate",
+        ),
+        "an origin outside the client's redirect origins is refused without ACAO (status \{cors_denied_status})",
+        "lib/helpers/defaults.js#clientBasedCORS; lib/shared/cors.js#checkClientCORS",
+      )
+      let cors_null : Map[@http.CaseInsensitiveString, String] = Map([])
+      cors_null["Authorization"] = "Bearer " + access
+      cors_null["Origin"] = "null"
+      let (cors_null_status, cors_null_headers, _, _) = fetch_with_headers(
+        client,
+        @http.RequestMethod::Get,
+        issuer + "/me",
+        "",
+        cors_null,
+      )
+      push(
+        checks,
+        "userinfo.cors_null_origin_rejected",
+        cors_null_status == 400 &&
+        header(cors_null_headers, "Access-Control-Allow-Origin") == "",
+        "the opaque null origin is never allowed (status \{cors_null_status})",
+        "lib/helpers/defaults.js#clientBasedCORS",
+      )
+      // ---- code reuse ----
+      // Replaying a consumed code revokes the access token issued for it, so this
+      // check runs after the access-token checks above.
+      let (reuse_status, _, reuse_body) = fetch(
+        client,
+        @http.RequestMethod::Post,
+        issuer + "/token",
+        form_encode([
+          ("grant_type", "authorization_code"),
+          ("code", code),
+          ("redirect_uri", redirect_uri),
+          ("client_id", "diff-web"),
+          ("code_verifier", verifier),
+        ]),
+        form_headers(),
+      )
+      let reuse = parse_json(reuse_body)
+      push(
+        checks,
+        "code.reuse_rejected",
+        reuse_status == 400 && text(reuse, "error") == Some("invalid_grant"),
+        "a consumed code cannot be exchanged twice",
+        "RFC 6749 4.1.2",
+      )
       // ---- refresh ----
       let refresh = text(tokens, "refresh_token").unwrap_or("")
       let (refresh_status, _, refresh_body) = fetch(
@@ -541,10 +791,16 @@ fn main {
         form_encode([
           ("grant_type", "refresh_token"),
           ("refresh_token", refresh),
+          ("client_id", "diff-web"),
         ]),
         form_headers(),
       )
       let refreshed = parse_json(refresh_body)
+      if refresh_status != 200 {
+        notes.write_string(
+          "refresh: status \{refresh_status} body \{refresh_body[:200]}\n",
+        )
+      }
       push(
         checks,
         "refresh.rotates",
@@ -562,25 +818,9 @@ fn main {
         number(refreshed, "expires_in").unwrap_or(-1.0).to_string(),
         "lib/helpers/defaults.js#ttl.AccessToken",
       )
-      let (replay_status, _, replay_body) = fetch(
-        client,
-        @http.RequestMethod::Post,
-        issuer + "/token",
-        form_encode([
-          ("grant_type", "refresh_token"),
-          ("refresh_token", refresh),
-        ]),
-        form_headers(),
-      )
-      let replay = parse_json(replay_body)
-      push(
-        checks,
-        "refresh.replay_rejected",
-        replay_status == 400 && text(replay, "error") == Some("invalid_grant"),
-        "reusing a rotated refresh token is invalid_grant",
-        "lib/actions/grants/refresh_token.js",
-      )
       let rotated = text(refreshed, "refresh_token").unwrap_or("")
+      // Ask for a wider scope before replaying the old token, because a replay
+      // revokes the whole family (including `rotated`).
       let (escalation_status, _, escalation_body) = fetch(
         client,
         @http.RequestMethod::Post,
@@ -588,6 +828,7 @@ fn main {
         form_encode([
           ("grant_type", "refresh_token"),
           ("refresh_token", rotated),
+          ("client_id", "diff-web"),
           ("scope", "openid profile email"),
         ]),
         form_headers(),
@@ -599,6 +840,226 @@ fn main {
         escalation_status == 400 && text(escalated, "error") == Some("invalid_scope"),
         "refresh cannot widen the granted scope",
         "lib/actions/grants/refresh_token.js",
+      )
+      let (replay_status, _, replay_body) = fetch(
+        client,
+        @http.RequestMethod::Post,
+        issuer + "/token",
+        form_encode([
+          ("grant_type", "refresh_token"),
+          ("refresh_token", refresh),
+          ("client_id", "diff-web"),
+        ]),
+        form_headers(),
+      )
+      let replay = parse_json(replay_body)
+      push(
+        checks,
+        "refresh.replay_rejected",
+        replay_status == 400 && text(replay, "error") == Some("invalid_grant"),
+        "reusing a rotated refresh token is invalid_grant",
+        "lib/actions/grants/refresh_token.js",
+      )
+      // ---- RP-initiated logout confirmation flow ----
+      let session_cookie = match
+        login_for_cookie(client, issuer, redirect_uri, challenge) {
+        Ok(value) => value
+        Err(error) => {
+          notes.write_string("logout setup: \{error}\n")
+          ""
+        }
+      }
+      let session_headers : Map[@http.CaseInsensitiveString, String] = Map([])
+      if !session_cookie.is_empty() {
+        session_headers["Cookie"] = session_cookie
+      }
+      let (logout_status, _, _, logout_html) = fetch_with_headers(
+        client,
+        @http.RequestMethod::Get,
+        issuer +
+        "/session/end?" +
+        form_encode([
+          ("client_id", "diff-web"),
+          ("post_logout_redirect_uri", logout_uri),
+          ("state", "logout-state"),
+        ]),
+        "",
+        session_headers,
+      )
+      let xsrf = form_input_value(logout_html, "xsrf").unwrap_or("")
+      push(
+        checks,
+        "end_session.confirm_page",
+        logout_status == 200 &&
+        !xsrf.is_empty() &&
+        logout_html.contains("/session/end/confirm") &&
+        logout_html.contains("name='logout' value='yes'"),
+        "a logged-in GET end_session renders the confirmation form with xsrf and logout choice (status \{logout_status})",
+        "lib/actions/end_session.js#renderLogout",
+      )
+      let confirm_headers = form_headers()
+      if !session_cookie.is_empty() {
+        confirm_headers["Cookie"] = session_cookie
+      }
+      let (wrong_xsrf_status, _, wrong_xsrf_body) = fetch(
+        client,
+        @http.RequestMethod::Post,
+        issuer + "/session/end/confirm",
+        form_encode([("xsrf", "wrong-xsrf"), ("logout", "yes")]),
+        confirm_headers,
+      )
+      let wrong_xsrf = parse_json(wrong_xsrf_body)
+      push(
+        checks,
+        "end_session.confirm_requires_xsrf",
+        wrong_xsrf_status == 400 &&
+        text(wrong_xsrf, "error") == Some("invalid_request"),
+        "POST end_session/confirm without the stored xsrf is invalid_request (status \{wrong_xsrf_status})",
+        "lib/actions/end_session.js#checkXsrf",
+      )
+      let (confirm_status, _, confirm_location, _) = fetch_with_headers(
+        client,
+        @http.RequestMethod::Post,
+        issuer + "/session/end/confirm",
+        form_encode([("xsrf", xsrf), ("logout", "yes")]),
+        confirm_headers,
+      )
+      push(
+        checks,
+        "end_session.confirm_redirects_with_state",
+        confirm_status == 303 &&
+        confirm_location.has_prefix(logout_uri + "?state=logout-state"),
+        "confirm with logout=yes redirects 303 to the registered post_logout_redirect_uri with state (status \{confirm_status}, location \{confirm_location})",
+        "lib/actions/end_session.js#confirm",
+      )
+      let (after_logout_status, _, _, after_logout_html) = fetch_with_headers(
+        client,
+        @http.RequestMethod::Get,
+        authorize_url(issuer, redirect_uri, challenge, []),
+        "",
+        session_headers,
+      )
+      push(
+        checks,
+        "end_session.confirm_ends_session",
+        after_logout_status == 200 &&
+        after_logout_html.contains("name='password'"),
+        "after confirm the browser session is gone and /auth asks for a password again (status \{after_logout_status})",
+        "lib/actions/end_session.js#confirm",
+      )
+      let (logged_out_status, _, _, logged_out_html) = fetch_with_headers(
+        client,
+        @http.RequestMethod::Get,
+        issuer + "/session/end?client_id=diff-web",
+        "",
+        Map([]),
+      )
+      let auto_xsrf = form_input_value(logged_out_html, "xsrf").unwrap_or("")
+      push(
+        checks,
+        "end_session.logged_out_autosubmits",
+        logged_out_status == 200 &&
+        !auto_xsrf.is_empty() &&
+        logged_out_html.contains("document.forms[0].submit()") &&
+        logged_out_html.contains("name='logout' value='yes'"),
+        "a logged-out GET end_session renders the self-submitting confirm form (status \{logged_out_status})",
+        "lib/actions/end_session.js#renderLogout",
+      )
+      let (auto_confirm_status, _, auto_confirm_location, _) = fetch_with_headers(
+        client,
+        @http.RequestMethod::Post,
+        issuer + "/session/end/confirm",
+        form_encode([("xsrf", auto_xsrf), ("logout", "yes")]),
+        form_headers(),
+      )
+      push(
+        checks,
+        "end_session.success_route",
+        auto_confirm_status == 303 &&
+        auto_confirm_location == "/session/end/success",
+        "confirming a logged-out logout redirects to end_session_success (status \{auto_confirm_status}, location \{auto_confirm_location})",
+        "lib/actions/end_session.js#confirm",
+      )
+      let (success_status, _, success_body) = fetch(
+        client,
+        @http.RequestMethod::Get,
+        issuer + "/session/end/success?client_id=diff-web",
+        "",
+        Map([]),
+      )
+      push(
+        checks,
+        "end_session.success_page",
+        success_status == 200 &&
+        success_body.contains("Sign-out Success") &&
+        success_body.contains("with diff-web"),
+        "GET end_session_success with a client renders the post-logout success page (status \{success_status})",
+        "lib/actions/end_session.js#success",
+      )
+      let (unknown_client_status, _, unknown_client_body) = fetch(
+        client,
+        @http.RequestMethod::Get,
+        issuer + "/session/end/success?client_id=unknown",
+        "",
+        Map([]),
+      )
+      let unknown_client = parse_json(unknown_client_body)
+      push(
+        checks,
+        "end_session.success_unknown_client",
+        unknown_client_status == 400 &&
+        text(unknown_client, "error") == Some("invalid_client"),
+        "GET end_session_success with an unknown client is invalid_client (status \{unknown_client_status})",
+        "lib/actions/end_session.js#success",
+      )
+      // A confirm without logout=yes keeps the browser session and forwards
+      // the client id to the success route.
+      let partial_cookie = match
+        login_for_cookie(client, issuer, redirect_uri, challenge) {
+        Ok(value) => value
+        Err(error) => {
+          notes.write_string("partial logout setup: \{error}\n")
+          ""
+        }
+      }
+      let partial_headers : Map[@http.CaseInsensitiveString, String] = Map([])
+      if !partial_cookie.is_empty() {
+        partial_headers["Cookie"] = partial_cookie
+      }
+      let (_, _, _, partial_html) = fetch_with_headers(
+        client,
+        @http.RequestMethod::Get,
+        issuer + "/session/end?client_id=diff-web",
+        "",
+        partial_headers,
+      )
+      let partial_xsrf = form_input_value(partial_html, "xsrf").unwrap_or("")
+      let partial_confirm_headers = form_headers()
+      if !partial_cookie.is_empty() {
+        partial_confirm_headers["Cookie"] = partial_cookie
+      }
+      let (partial_status, _, partial_location, _) = fetch_with_headers(
+        client,
+        @http.RequestMethod::Post,
+        issuer + "/session/end/confirm",
+        form_encode([("xsrf", partial_xsrf)]),
+        partial_confirm_headers,
+      )
+      let (partial_session_status, _, _, _) = fetch_with_headers(
+        client,
+        @http.RequestMethod::Get,
+        authorize_url(issuer, redirect_uri, challenge, []),
+        "",
+        partial_headers,
+      )
+      push(
+        checks,
+        "end_session.partial_logout_keeps_session",
+        partial_status == 303 &&
+        partial_location == "/session/end/success?client_id=diff-web" &&
+        partial_session_status == 302,
+        "confirm without logout=yes forwards client_id to success and keeps the browser session (status \{partial_status}, location \{partial_location}, session \{partial_session_status})",
+        "lib/actions/end_session.js#confirm",
       )
     }
     client.close()

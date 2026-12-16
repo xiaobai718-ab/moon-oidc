@@ -8,6 +8,9 @@ pub struct AuthorizationServer {
   random : () -> String
   sign : JwtSigner
   priv mut sign_response : JwtSigner
+  /// Signs an introspection JWT with its own JOSE type
+  /// (`token-introspection+jwt`), which a signer that only sees the claims cannot do.
+  priv mut sign_introspection : JwtSigner
   /// Opens an encrypted request object (a JWE compact value) into the signed JWT
   /// it wraps. Absent when the deployment publishes no encryption key.
   priv request_decrypt : ((String) -> Result[String, String])?
@@ -96,7 +99,15 @@ fn AuthorizationServer::ttl(self : AuthorizationServer) -> Ttl {
 fn AuthorizationServer::tell(
   self : AuthorizationServer,
   event : String,
+  data~ : Map[String, Json] = Map([]),
 ) -> Unit {
+  // `Provider::on` listeners receive the payload as a JSON object; the
+  // `observe` port keeps its historical one-string signature.
+  let payload : Map[String, Json] = { "event": Json::string(event) }
+  for (key, value) in data {
+    payload[key] = value
+  }
+  self.provider.emit(event, Json::object(payload))
   match self.observe {
     Some(observe) => observe(event)
     None => ()
@@ -127,6 +138,7 @@ pub fn AuthorizationServer::new(
     random,
     sign,
     sign_response: sign,
+    sign_introspection: sign,
     request_decrypt,
     observe,
     mdoc_sign,
@@ -148,6 +160,17 @@ pub fn AuthorizationServer::set_response_signer(
 }
 
 ///|
+/// Introspection responses announce their own JOSE type (`token-introspection+jwt`).
+/// A deployment that needs that header supplies a dedicated signer here; the
+/// default keeps using `sign`.
+pub fn AuthorizationServer::set_introspection_signer(
+  self : AuthorizationServer,
+  sign : JwtSigner,
+) -> Unit {
+  self.sign_introspection = sign
+}
+
+///|
 /// A browser login session: the user signed in once and can approve further
 /// authorization requests without retyping a password.
 pub(all) struct Session {
@@ -165,6 +188,9 @@ pub(all) struct AuthorizationResponse {
   redirect_uri : String
   parameters : Array[(String, String)]
   mode : String
+  /// HTTP status for rendered response modes (`web_message`): 400 for a client
+  /// error, 500 for `server_error`, 200 otherwise.
+  status : Int32
 }
 
 ///|
@@ -332,6 +358,73 @@ pub fn AuthorizationServer::interaction_reasons(
 }
 
 ///|
+/// What a host needs to render one pending interaction (`/interaction/:uid`):
+/// whether the next step is login or consent, which client is asking, and the
+/// authorization request's scope/state. The browser binding still applies.
+pub(all) struct InteractionDetails {
+  id : String
+  /// `login` when the user must authenticate, `consent` when a stored session
+  /// only needs the consent decision.
+  prompt : String
+  client_id : String
+  scopes : Array[String]
+  state : String?
+  redirect_uri : String
+  reasons : Array[String]
+}
+
+///|
+/// Inspect one pending interaction for the browser that started it. Unknown,
+/// expired and wrong-browser interactions all fail the same way.
+pub fn AuthorizationServer::interaction_details(
+  self : AuthorizationServer,
+  id : String,
+  browser : String,
+) -> Result[InteractionDetails, OAuthError] {
+  let interaction = match self.pending.get(id) {
+    Some(interaction) if interaction.expires > (self.clock)() &&
+      interaction.browser == browser => interaction
+    _ =>
+      return Err(
+        oauth_error("invalid_request", "Invalid or expired interaction"),
+      )
+  }
+  let prompt = if interaction.session is Some(_) { "consent" } else { "login" }
+  Ok({
+    id,
+    prompt,
+    client_id: interaction.request.client_id,
+    scopes: interaction.request.scopes.copy(),
+    state: interaction.request.state,
+    redirect_uri: interaction.request.redirect_uri,
+    reasons: interaction.reasons.copy(),
+  })
+}
+
+///|
+/// Abort a pending interaction: the client receives `access_denied` through its
+/// registered redirect_uri and the interaction is consumed.
+pub fn AuthorizationServer::abort_interaction(
+  self : AuthorizationServer,
+  id : String,
+  browser : String,
+) -> Result[AuthorizationResponse, OAuthError] {
+  let interaction = match self.pending.get(id) {
+    Some(interaction) if interaction.expires > (self.clock)() &&
+      interaction.browser == browser => interaction
+    _ =>
+      return Err(
+        oauth_error("invalid_request", "Invalid or expired interaction"),
+      )
+  }
+  self.pending.remove(id)
+  self.tell("interaction.ended", data={
+    "client_id": Json::string(interaction.request.client_id),
+  })
+  Ok(self.authorization_error(interaction.request, "access_denied"))
+}
+
+///|
 /// The decision for an already validated request.
 fn AuthorizationServer::decide(
   self : AuthorizationServer,
@@ -424,6 +517,9 @@ fn AuthorizationServer::decide(
     session: keep,
     reasons: names,
   }
+  self.tell("interaction.started", data={
+    "client_id": Json::string(request.client_id),
+  })
   if reasons_need_login(reasons) || keep is None {
     Ok(NeedsLogin(id))
   } else {
@@ -454,6 +550,10 @@ fn AuthorizationServer::insert_code(
   }
   // The store is the single source of truth for issued codes.
   (self.store.put)(store_key("codes", code), grant_entry(grant, "code", code))
+  self.tell("authorization_code.saved", data={
+    "client_id": Json::string(request.client_id),
+    "subject": Json::string(subject),
+  })
   code
 }
 
@@ -517,6 +617,10 @@ fn AuthorizationServer::issue_access_token(
     store_key("access", token),
     grant_entry(grant, "token", token),
   )
+  self.tell("access_token.issued", data={
+    "client_id": Json::string(request.client_id),
+    "subject": Json::string(subject),
+  })
   token
 }
 
@@ -619,8 +723,26 @@ fn AuthorizationServer::seal_response(
   mode : String,
   parameters : Array[(String, String)],
 ) -> AuthorizationResponse {
+  let mut error_code : String? = None
+  for item in parameters {
+    if item.0 == "error" {
+      error_code = Some(item.1)
+    }
+  }
+  let status = match error_code {
+    Some("server_error") => 500
+    Some(_) => 400
+    None => 200
+  }
   guard jwt_response_mode(mode) else {
-    return { redirect_uri, parameters, mode, }
+    // Upstream adds `iss` to plain authorization responses that carry no ID Token,
+    // including error responses; JARM responses carry it in the signed JWT.
+    let has_id_token = parameters.any(item => item.0 == "id_token")
+    let has_iss = parameters.any(item => item.0 == "iss")
+    if !has_id_token && !has_iss {
+      parameters.push(("iss", self.provider.issuer))
+    }
+    return { redirect_uri, parameters, mode, status, }
   }
   let now = (self.clock)()
   let claims : Map[String, Json] = {
@@ -636,6 +758,7 @@ fn AuthorizationServer::seal_response(
     redirect_uri,
     parameters: [("response", (self.sign_response)(Json::object(claims)))],
     mode: delivery_mode(mode),
+    status,
   }
 }
 
@@ -692,6 +815,25 @@ fn AuthorizationServer::id_token_for(
   if access_token is Some(token) {
     claims["at_hash"] = Json::string(hash_half(token))
   }
+  // OIDC Core 5.4 / configuration.conformIdTokenClaims: scope-requested claims are
+  // served by UserInfo unless the response is a front-channel `id_token`, the token
+  // targets a resource server, UserInfo is disabled, or the deployment asks for them
+  // in the ID Token outright.
+  let include_scope_claims = !self.provider.conform_id_token_claims() ||
+    !self.provider.features().userinfo() ||
+    !request.resources.is_empty() ||
+    request.response_type == "id_token"
+  let available = match self.accounts.claims(subject, request.scopes) {
+    Some(available) => available
+    None => Map([])
+  }
+  if include_scope_claims {
+    for name, value in available {
+      if !claims.contains(name) {
+        claims[name] = value
+      }
+    }
+  }
   // OIDC Core 5.5: the claims the client named for the ID Token, filtered to what this
   // account can actually say. The registered claims above win, so a client cannot ask for
   // a different `sub`.
@@ -701,10 +843,6 @@ fn AuthorizationServer::id_token_for(
       Err(error) => return Err(error)
     }
     if !requested.id_token.is_empty() {
-      let available = match self.accounts.claims(subject, request.scopes) {
-        Some(available) => available
-        None => Map([])
-      }
       match merge_id_token_claims(claims, available, requested.id_token) {
         Ok(_) => ()
         Err(error) => return Err(error)
@@ -727,38 +865,60 @@ fn AuthorizationServer::seal_id_token(
     Some(client) => client
     None => return Ok(token)
   }
-  let alg = match client.id_token_encrypted_response_alg {
-    Some(alg) => alg
-    None => return Ok(token)
+  match client.id_token_encrypted_response_alg {
+    Some(alg) =>
+      self.encrypt_jwt_for_client(
+        client,
+        token,
+        alg,
+        client.id_token_encrypted_response_enc,
+        client_id,
+      )
+    None => Ok(token)
   }
+}
+
+///|
+/// Encrypt a signed JWT to the client's registered key (RFC 7516) with the
+/// protected header fields upstream uses for nested tokens. Every random value
+/// comes from the engine's entropy source, sized for the content-encryption
+/// algorithm the client registered.
+fn AuthorizationServer::encrypt_jwt_for_client(
+  self : AuthorizationServer,
+  client : Client,
+  token : String,
+  alg : String,
+  enc_name : String?,
+  aud : String,
+) -> Result[String, OAuthError] {
   let jwk = match client.jwks {
     [jwk, ..] => jwk
     [] =>
       return Err(
-        oauth_error("server_error", "No registered key to encrypt the ID Token"),
+        oauth_error("server_error", "No registered key to encrypt the token"),
       )
   }
   let modulus = decode_b64url(jwk.n) catch {
-    _ =>
-      return Err(oauth_error("server_error", "Invalid ID Token encryption key"))
+    _ => return Err(oauth_error("server_error", "Invalid token encryption key"))
   }
   let exponent = decode_b64url(jwk.e) catch {
-    _ =>
-      return Err(oauth_error("server_error", "Invalid ID Token encryption key"))
+    _ => return Err(oauth_error("server_error", "Invalid token encryption key"))
   }
   let key = @rsa.PublicKey::new(modulus, exponent) catch {
-    _ =>
-      return Err(oauth_error("server_error", "Invalid ID Token encryption key"))
+    _ => return Err(oauth_error("server_error", "Invalid token encryption key"))
   }
-  // Every random value comes from the engine's entropy source, sized for the
-  // content-encryption algorithm the client registered.
-  let enc = match client.id_token_encrypted_response_enc {
+  let enc = match enc_name {
     Some(enc) => enc
     None => "A256GCM"
   }
   let cek = self.random_bytes(jwe_cek_len(enc))
   let iv = self.random_bytes(jwe_iv_len(enc))
   let seed = self.random_bytes(32)
+  let headers : Map[String, Json] = {
+    "cty": Json::string("JWT"),
+    "iss": Json::string(self.provider.issuer),
+    "aud": Json::string(aud),
+  }
   let sealed_token = seal_jwe(
     @utf8.encode(token),
     key,
@@ -768,8 +928,9 @@ fn AuthorizationServer::seal_id_token(
     iv,
     cek,
     seed,
+    extra_headers=headers,
   ) catch {
-    _ => return Err(oauth_error("server_error", "Cannot encrypt the ID Token"))
+    _ => return Err(oauth_error("server_error", "Cannot encrypt the token"))
   }
   Ok(sealed_token)
 }
@@ -875,6 +1036,10 @@ pub fn AuthorizationServer::login(
     return Err(oauth_error("access_denied", "Invalid username or password"))
   }
   self.pending.remove(id)
+  self.tell("interaction.ended", data={
+    "client_id": Json::string(interaction.request.client_id),
+    "subject": Json::string(subject),
+  })
   let request = interaction.request
   guard consent else {
     return Ok(self.authorization_error(request, "access_denied"))
@@ -904,6 +1069,10 @@ pub fn AuthorizationServer::open_session(
     expires: now + self.ttl().session,
   }
   (self.store.put)(store_key("session", sid), session_entry(session))
+  self.tell("session.saved", data={
+    "subject": Json::string(subject),
+    "sid": Json::string(sid),
+  })
   session
 }
 
@@ -1008,6 +1177,7 @@ pub fn AuthorizationServer::close_session(
   sid : String,
 ) -> Unit {
   (self.store.delete)(store_key("session", sid))
+  self.tell("session.destroyed", data={ "sid": Json::string(sid) })
 }
 
 ///|
@@ -1064,6 +1234,9 @@ pub fn AuthorizationServer::approve(
       )
   }
   self.pending.remove(id)
+  self.tell("interaction.ended", data={
+    "client_id": Json::string(interaction.request.client_id),
+  })
   let request = interaction.request
   guard consent else {
     return Ok(self.authorization_error(request, "access_denied"))
@@ -1621,6 +1794,7 @@ pub fn AuthorizationServer::consume(
   match (self.store.get)(store_key("used", code)) {
     Some(String(token)) => {
       (self.store.delete)(store_key("access", token))
+      self.tell("access_token.destroyed")
       (self.store.delete)(store_key("used", code))
       return None
     }
@@ -1629,7 +1803,13 @@ pub fn AuthorizationServer::consume(
   match (self.store.take)(store_key("codes", code)) {
     Some(record) =>
       match grant_restore(record) {
-        Some(grant) => Some(grant.ticket(code))
+        Some(grant) => {
+          self.tell("authorization_code.consumed", data={
+            "client_id": Json::string(grant.request.client_id),
+            "subject": Json::string(grant.subject),
+          })
+          Some(grant.ticket(code))
+        }
         None => None
       }
     None => None
@@ -1676,9 +1856,29 @@ pub fn AuthorizationServer::redeem(
     valid_verifier(verifier) &&
     pkce_challenge(verifier) == ticket.code_challenge
   }
+  // At the token endpoint, redirect_uri may be omitted after S256 PKCE was used;
+  // for a code issued without PKCE the deployment's
+  // allowOmittingSingleRegisteredRedirectUri setting decides whether the sole
+  // registered redirect URI may be inferred.
+  let redirect_ok = if redirect_uri.is_blank() {
+    if !ticket.code_challenge.is_blank() {
+      pkce_ok
+    } else if self.provider.allow_omitting_single_registered_redirect_uri() {
+      match self.provider.client(client_id) {
+        Some(client) =>
+          client.redirect_uris.length() == 1 &&
+          client.redirect_uris[0] == ticket.redirect_uri
+        None => false
+      }
+    } else {
+      false
+    }
+  } else {
+    ticket.redirect_uri == redirect_uri
+  }
   guard ticket.expires > (self.clock)() &&
     ticket.client_id == client_id &&
-    ticket.redirect_uri == redirect_uri &&
+    redirect_ok &&
     pkce_ok else {
     return Err(
       oauth_error(
@@ -1719,6 +1919,23 @@ pub fn AuthorizationServer::redeem(
   if ticket.sid is Some(sid) {
     claims["sid"] = Json::string(sid)
   }
+  // Configuration.conformIdTokenClaims at the token endpoint: scope claims stay in
+  // UserInfo unless UserInfo is disabled, the token targets a resource, or the
+  // deployment asks for them here.
+  let include_scope_claims = !self.provider.conform_id_token_claims() ||
+    !self.provider.features().userinfo() ||
+    !ticket.grant().request.resources.is_empty()
+  let available = match self.accounts.claims(ticket.subject, ticket.scopes) {
+    Some(available) => available
+    None => Map([])
+  }
+  if include_scope_claims {
+    for name, value in available {
+      if !claims.contains(name) {
+        claims[name] = value
+      }
+    }
+  }
   // OIDC Core 5.5: the claims the client named for the ID Token, filtered to what this
   // account can say. Registered claims above win, so `sub` cannot be overridden.
   if ticket.claims is Some(raw) {
@@ -1727,11 +1944,6 @@ pub fn AuthorizationServer::redeem(
       Err(error) => return Err(error)
     }
     if !requested.id_token.is_empty() {
-      let available = match
-        self.accounts.claims(ticket.subject, ticket.scopes) {
-        Some(available) => available
-        None => Map([])
-      }
       match merge_id_token_claims(claims, available, requested.id_token) {
         Ok(_) => ()
         Err(error) => return Err(error)
@@ -1777,6 +1989,11 @@ pub fn AuthorizationServer::redeem(
     store_key("refresh", refresh_token),
     refresh_entry(refresh_token, refresh_grant),
   )
+  self.tell("refresh_token.saved", data={
+    "client_id": Json::string(client_id),
+    "subject": Json::string(ticket.subject),
+    "grant_id": Json::string(family),
+  })
   let token_type = if dpop_jkt is Some(_) { "DPoP" } else { "Bearer" }
   let response : Map[String, Json] = {
     "access_token": access_token,
@@ -1800,7 +2017,7 @@ pub fn AuthorizationServer::redeem(
       ticket.authorization_details,
     )
   }
-  self.tell("token.issued")
+  self.tell("token.issued", data={ "client_id": Json::string(client_id) })
   Ok(Json::object(response))
 }
 
@@ -1851,11 +2068,21 @@ fn AuthorizationServer::revoke_family(
   self : AuthorizationServer,
   family : String,
 ) -> Unit {
+  let mut revoked = false
   for key in (self.store.list)("refresh") {
     match (self.store.get)(key) {
       Some(record) =>
         match refresh_restore(record) {
-          Some(grant) => if grant.family == family { (self.store.delete)(key) }
+          Some(grant) =>
+            if grant.family == family {
+              (self.store.delete)(key)
+              self.tell("refresh_token.destroyed", data={
+                "client_id": Json::string(grant.client_id),
+                "subject": Json::string(grant.subject),
+                "grant_id": Json::string(family),
+              })
+              revoked = true
+            }
           None => ()
         }
       None => ()
@@ -1868,9 +2095,16 @@ fn AuthorizationServer::revoke_family(
           let token = key.split(":").collect()[1:].join(":")
           (self.store.delete)(key)
           (self.store.delete)(store_key("access", token))
+          self.tell("access_token.destroyed", data={
+            "grant_id": Json::string(family),
+          })
+          revoked = true
         }
       _ => ()
     }
+  }
+  if revoked {
+    self.tell("grant.revoked", data={ "grant_id": Json::string(family) })
   }
 }
 
@@ -2007,6 +2241,23 @@ pub fn AuthorizationServer::refresh(
     if grant.nonce is Some(nonce) {
       id_claims["nonce"] = Json::string(nonce)
     }
+    // Configuration.conformIdTokenClaims: scope-requested claims come back from
+    // UserInfo unless the deployment asks for them in the ID Token or the token
+    // targets a resource server.
+    let include_scope_claims = !self.provider.conform_id_token_claims() ||
+      !self.provider.features().userinfo() ||
+      !grant.resources.is_empty()
+    let available = match self.accounts.claims(grant.subject, scopes) {
+      Some(available) => available
+      None => Map([])
+    }
+    if include_scope_claims {
+      for name, value in available {
+        if !id_claims.contains(name) {
+          id_claims[name] = value
+        }
+      }
+    }
     // OIDC Core 5.5: the claims the client named for the ID Token are applied again, against
     // the scope this refresh actually asked for. An essential claim the narrowed scope cannot
     // supply is refused here — before the presented token is spent — so the client can retry
@@ -2017,10 +2268,6 @@ pub fn AuthorizationServer::refresh(
         Err(error) => return Err(error)
       }
       if !requested.id_token.is_empty() {
-        let available = match self.accounts.claims(grant.subject, scopes) {
-          Some(available) => available
-          None => Map([])
-        }
         match merge_id_token_claims(id_claims, available, requested.id_token) {
           Ok(_) => ()
           Err(error) => return Err(error)
@@ -2040,6 +2287,11 @@ pub fn AuthorizationServer::refresh(
     store_key("refresh", refresh_token),
     refresh_entry(refresh_token, grant),
   )
+  self.tell("refresh_token.consumed", data={
+    "client_id": Json::string(client_id),
+    "subject": Json::string(grant.subject),
+    "grant_id": Json::string(grant.family),
+  })
   let request : ValidatedAuthorization = {
     client_id,
     redirect_uri: "",
@@ -2092,6 +2344,11 @@ pub fn AuthorizationServer::refresh(
     store_key("refresh", rotated),
     refresh_entry(rotated, rotated_grant),
   )
+  self.tell("refresh_token.saved", data={
+    "client_id": Json::string(client_id),
+    "subject": Json::string(rotated_grant.subject),
+    "grant_id": Json::string(rotated_grant.family),
+  })
   let token_type = if jkt is Some(_) { "DPoP" } else { "Bearer" }
   let response : Map[String, Json] = {
     "access_token": access_token,
@@ -2110,7 +2367,7 @@ pub fn AuthorizationServer::refresh(
   if !grant.details.is_empty() {
     response["authorization_details"] = Json::array(grant.details)
   }
-  self.tell("refresh.issued")
+  self.tell("refresh.issued", data={ "client_id": Json::string(client_id) })
   Ok(Json::object(response))
 }
 
@@ -2130,6 +2387,10 @@ pub fn AuthorizationServer::revoke(
           if grant.request.client_id == client_id {
             (self.store.delete)(store_key("access", token))
             (self.store.delete)(store_key("family", token))
+            self.tell("access_token.destroyed", data={
+              "client_id": Json::string(client_id),
+              "subject": Json::string(grant.subject),
+            })
           }
           return
         }
@@ -2230,6 +2491,14 @@ pub fn AuthorizationServer::introspect(
 }
 
 ///|
+/// What the UserInfo endpoint should send: the plain OIDC Core 5.3.2 object, or
+/// a signed (and optionally encrypted) JWT when the client asked for one.
+pub(all) enum UserInfoResponse {
+  Plain(Json)
+  Jwt(String)
+}
+
+///|
 /// UserInfo answers come from the injected account adapter, filtered by the
 /// scopes this access token was actually granted. An unknown subject is an
 /// invalid token, never placeholder profile data.
@@ -2241,6 +2510,80 @@ pub fn AuthorizationServer::userinfo(
   scope~ : String? = None,
   claims~ : String? = None,
 ) -> Result[Json, OAuthError] {
+  match self.userinfo_claims(token, dpop_jkt~, mtls_cert~, scope~, claims~) {
+    Ok((selected, _, _)) => Ok(Json::object(selected))
+    Err(error) => Err(error)
+  }
+}
+
+///|
+/// The UserInfo answer in the response shape the client asked for. A client
+/// with `userinfo_signed_response_alg` or `userinfo_encrypted_response_alg`
+/// gets a JWT (OIDC Core 5.3.2); otherwise the plain JSON object comes back.
+pub fn AuthorizationServer::userinfo_response(
+  self : AuthorizationServer,
+  token : String,
+  dpop_jkt~ : String? = None,
+  mtls_cert~ : String? = None,
+  scope~ : String? = None,
+  claims~ : String? = None,
+) -> Result[UserInfoResponse, OAuthError] {
+  let (selected, expires, client_id) = match
+    self.userinfo_claims(token, dpop_jkt~, mtls_cert~, scope~, claims~) {
+    Ok(result) => result
+    Err(error) => return Err(error)
+  }
+  let client = match self.provider.client(client_id) {
+    Some(client) => client
+    None => return Ok(Plain(Json::object(selected)))
+  }
+  let wants_jwt = self.provider.features().jwt_userinfo() &&
+    (
+      client.userinfo_signed_response_alg is Some(_) ||
+      client.userinfo_encrypted_response_alg is Some(_)
+    )
+  if !wants_jwt {
+    return Ok(Plain(Json::object(selected)))
+  }
+  let now = (self.clock)()
+  let payload : Map[String, Json] = Map([])
+  for name, value in selected {
+    payload[name] = value
+  }
+  payload["iss"] = Json::string(self.provider.issuer)
+  payload["aud"] = Json::string(client_id)
+  payload["iat"] = Json::number(now.to_double())
+  payload["exp"] = Json::number(expires.to_double())
+  let signed = (self.sign)(Json::object(payload))
+  let token = match client.userinfo_encrypted_response_alg {
+    Some(alg) =>
+      match
+        self.encrypt_jwt_for_client(
+          client,
+          signed,
+          alg,
+          client.userinfo_encrypted_response_enc,
+          client_id,
+        ) {
+        Ok(token) => token
+        Err(error) => return Err(error)
+      }
+    None => signed
+  }
+  Ok(Jwt(token))
+}
+
+///|
+/// Shared UserInfo validation and claim selection; the response shape is decided
+/// by the public wrappers above.
+fn AuthorizationServer::userinfo_claims(
+  self : AuthorizationServer,
+  token : String,
+  dpop_jkt~ : String? = None,
+  mtls_cert~ : String? = None,
+  scope~ : String? = None,
+  claims~ : String? = None,
+) -> Result[(Map[String, Json], Int64, String), OAuthError] {
   let granted = match (self.store.get)(store_key("access", token)) {
     Some(record) => grant_restore(record)
     None => None
@@ -2333,7 +2676,7 @@ pub fn AuthorizationServer::userinfo(
   match self.accounts.claims(grant.subject, requested) {
     Some(available) =>
       match select_claims(available, wanted) {
-        Ok(selected) => Ok(Json::object(selected))
+        Ok(selected) => Ok((selected, grant.expires, grant.request.client_id))
         Err(error) => Err(error)
       }
     None =>
@@ -2486,5 +2829,24 @@ fn confirmation(jkt : String?, cert : String?) -> Json? {
     None
   } else {
     Some(Json::object(cnf))
+  }
+}
+
+///|
+/// The client that owns a live access token, for host-level policy decisions such as
+/// the default client-based CORS rule on UserInfo. The caller has already validated
+/// the token through `userinfo`; this only names the grant's client.
+pub fn AuthorizationServer::access_token_client_id(
+  self : AuthorizationServer,
+  token : String,
+) -> String? {
+  match (self.store.get)(store_key("access", token)) {
+    Some(record) =>
+      match grant_restore(record) {
+        Some(grant) if grant.expires > (self.clock)() &&
+          self.session_alive(grant.sid) => Some(grant.request.client_id)
+        _ => None
+      }
+    None => None
   }
 }

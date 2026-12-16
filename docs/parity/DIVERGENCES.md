@@ -15,13 +15,13 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 | D-003 | PKCE requirement policy | fixed | high |
 | D-004 | response types `id_token`, `none` | fixed | high |
 | D-005 | `/.well-known/oauth-authorization-server` | fixed | medium |
-| D-006 | UserInfo POST | open | medium |
-| D-007 | end_session confirm/success | open | medium |
+| D-006 | UserInfo POST | fixed | medium |
+| D-007 | end_session confirm/success | fixed | medium |
 | D-008 | feature toggles | fixed | high |
 | D-012 | feature defaults (all-on vs opt-in) | accepted | medium |
-| D-009 | JWT introspection response profile | open | medium |
-| D-010 | cookie names/attributes | open | medium |
-| D-011 | dynamic TTL / per-client policy hooks | open | high |
+| D-009 | JWT introspection response profile | fixed | medium |
+| D-010 | cookie names/attributes | fixed | medium |
+| D-011 | dynamic TTL / per-client policy hooks | in-progress | high |
 
 ---
 
@@ -116,14 +116,57 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
   (`initialize_app.js:168-172`).
 - **MoonOIDC** (`cmd/server/main.mbt`): `GET` only.
 - **Reproduction**: `POST /userinfo` with a bearer token → 404/405.
-- **Decision**: add POST and CORS handling.
+- **Fixed** in the D-006 slice: the reference host serves GET, POST and OPTIONS on
+  `routes.userinfo()` while `features.userinfo()` is on. POST reads
+  `application/x-www-form-urlencoded` parameters from the body (`scope`, `claims`,
+  `access_token`), rejects an `access_token` supplied through both the Authorization
+  header and the body as `invalid_request`, and follows upstream's bearer parser
+  (case-insensitive scheme, repeated spaces, DPoP scheme/proof consistency, query
+  tokens ignored by default). CORS follows upstream's `CORS.userinfo`:
+  `Vary: Origin`, `Access-Control-Allow-Origin`, and
+  `Access-Control-Expose-Headers: WWW-Authenticate` (plus `DPoP-Nonce` when nonce
+  enforcement is on); preflight answers 204 with `Access-Control-Max-Age: 3600`,
+  `Access-Control-Allow-Methods: GET,POST` and echoed request headers. The default
+  clientBasedCORS rule allows an Origin matching one of the token client's redirect
+  origins, refuses `null`, and answers `invalid_request` without ACAO otherwise.
+- **Evidence**: `userinfo header parsing is case-insensitive and rejects malformed
+  schemes`, `userinfo POST parameters carry an access token and reject duplicates`,
+  `userinfo CORS follows the client's redirect origins and upstream profiles`
+  (`cmd/server/main_wbtest.mbt`);
+  `an access token names its owning client for host policy` (`flow_wbtest.mbt`);
+  `userinfo.post_body_token`, `userinfo.post_two_mechanisms_rejected`,
+  `userinfo.cors_preflight`, `userinfo.cors_allowed_origin`,
+  `userinfo.cors_disallowed_origin`, `userinfo.cors_null_origin_rejected`
+  (`tests/differential/run.mbtx`).
 
 ## D-007 — end_session has no confirm/success flow
 
 - **Upstream**: `POST /session/end/confirm`, `GET /session/end/success`, and (with
   `enableHttpPostMethods`) `POST /session/end`.
-- **MoonOIDC**: a single `GET /end_session`.
-- **Decision**: add the confirmation flow, which is also where the "are you sure" UX lives.
+- **MoonOIDC before the fix**: a single `GET /session/end` ended the session immediately.
+- **Fixed** in the D-007 slice: `GET /session/end` validates `id_token_hint`/`client_id`/
+  `post_logout_redirect_uri`, stores the logout details behind an XSRF secret and renders
+  the confirmation page (or a self-submitting confirmation form when there is no browser
+  session). `POST /session/end/confirm` checks the XSRF, ends the session(s) with
+  `logout` truthy, sends back-channel logout tokens, clears the cookie and answers 303 to
+  the registered `post_logout_redirect_uri` (forwarding `state`) or to the success route;
+  without `logout` it keeps the browser session and forwards `client_id` to the success
+  route. `GET /session/end/success` renders the post-logout page.
+- **Evidence**: `logout confirm page posts the xsrf secret and offers both choices`,
+  `logged-out logout request auto-submits the confirm form`,
+  `logout success page names a client and escapes it`,
+  `logout completion keeps state and forwards client_id only for single logout`,
+  `logout parameter follows upstream truthiness` (`cmd/server/logout_wbtest.mbt`);
+  `end_session.confirm_page`, `end_session.confirm_requires_xsrf`,
+  `end_session.confirm_redirects_with_state`, `end_session.confirm_ends_session`,
+  `end_session.logged_out_autosubmits`, `end_session.success_route`,
+  `end_session.success_page`, `end_session.partial_logout_keeps_session`
+  (`tests/differential/run.mbtx`); `scripts/rp_flow_check.py` drives the confirmation form.
+- **Still diverging**: `POST /session/end` when `enableHttpPostMethods` is on is not
+  wired up; per-session client authorizations are not tracked, so a confirmation without
+  `logout=yes` keeps the session and notifies that client's back channel but does not
+  revoke that client's grant; `proxy`/custom `logoutSource` and
+  `postLogoutSuccessSource` hooks are not modelled.
 
 ## D-008 — Capabilities cannot be switched off
 
@@ -162,31 +205,66 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 ## D-009 — JWT introspection response profile is not measured against upstream
 
 - **Upstream** (`features.jwtIntrospection`, `lib/actions/introspection.js`): the answer is a
-  signed JWT with its own media type and the introspection object as payload.
-- **MoonOIDC** (`introspection.mbt`, `cmd/server/main.mbt`): the same object signed by the
-  host signer, served as `application/jwt`; `typ`, outer claims and encryption are not
-  modelled.
-- **Status**: the structural difference is known; the exact member-level profile is **not
-  yet measured** because the reference server cannot run in this sandbox (no Node). This
-  entry stays `open` until a differential run or an upstream-source-derived fixture exists.
+  signed JWT with its own media type (`application/token-introspection+jwt`, protected
+  header `typ=token-introspection+jwt`), `iss`/`aud`/`iat` beside the RFC 7662 object in
+  `token_introspection`, and optional encryption to the client's key. The JWT is only
+  returned when the request negotiates the JWT media type with `Accept`; a client that
+  requires encryption is refused without it.
+- **MoonOIDC before the fix** (`introspection.mbt`, `cmd/server/main.mbt`): the same object
+  signed by the host signer, served as `application/jwt`; `typ`, outer claims, Accept
+  negotiation and encryption were not modelled.
+- **Fixed** in the D-009 slice: `IntrospectionResponse` is produced by
+  `AuthorizationServer::introspect_response(token, client_id, accept_jwt~)`, which wraps the
+  RFC 7662 object in `token_introspection` with `iss`/`aud`/`iat`, signs through a dedicated
+  introspection signer (`set_introspection_signer` gives the host the
+  `token-introspection+jwt` typ), and encrypts with RSA-OAEP/RSA-OAEP-256 + the A256GCM/CBC
+  family when `introspection_encrypted_response_alg` is registered. The host negotiates the
+  `application/token-introspection+jwt` media type from `Accept` and serves that Content-Type.
+- **Evidence**: `a client that asked for signed introspection gets a JWT`,
+  `introspection is JSON unless the request negotiates the JWT media type`,
+  `a client requiring encrypted introspection is refused without the JWT Accept`,
+  `introspection encryption metadata is validated and registered` (`s43_wbtest.mbt`,
+  `s46_wbtest.mbt`); `introspection JWT content negotiation recognizes the RFC 9701 media
+  type` (`cmd/server/main_wbtest.mbt`).
+- **Still diverging**: HS256 signing based on the client secret is not supported (client
+  secrets are stored as PBKDF2 records, not raw bytes); the reference server has still not
+  been executed in this environment, so this is source-derived rather than a recorded
+  differential run.
 
 ## D-010 — Session cookie names and attributes
 
 - **Upstream**: cookie names derive from `cookieName('session')` (`_session`,
   `_session.sig` by default), with `cookies.long.key`/`short.key` rotation secrets.
-- **MoonOIDC** (`cmd/server/main.mbt`): a single `moon_oidc` cookie with hardcoded
-  attributes.
-- **Decision**: make cookie naming/attributes configurable and adopt the upstream-shaped
-  two-cookie layout if the browser flow needs it.
+- **MoonOIDC** (`cmd/server/main.mbt` before the fix): a single `moon_oidc` cookie with
+  hardcoded attributes.
+- **Fixed** in the cookies slice: `cookies.mbt` carries `Cookies` with the upstream
+  default names (`_session`, `_interaction`, `_interaction_resume`) and separate long/short
+  `httpOnly`/`sameSite` options; `Provider::new(cookies~)`, `Provider::cookies()` and
+  `Provider::cookie_name(kind)` expose them, and the configuration file accepts a `cookies`
+  object with `names`/`long`/`short` (invalid names, invalid SameSite values and
+  signed-cookie `keys` are refused). The host issues and clears the session cookie with
+  the configured name and attributes.
+- **Evidence**: `cookies configuration names the session cookie and its attributes`,
+  `invalid cookie configuration is refused` (`s48_wbtest.mbt`).
+- **Still diverging**: signed cookies (`_session.sig`) and long/short rotation secrets are
+  not modelled (session state stays server-side and the cookie only names it); `domain`
+  and `path` cookie options are not accepted.
 
 ## D-011 — No dynamic TTL or per-client policy hooks
 
 - **Upstream**: `ttl`, `pkce.required`, `rotateRefreshToken`, `extraClientMetadata.validator`
   and `interactions.policy` are all callbacks.
-- **MoonOIDC**: only `sign`, `accounts`, `store`, `observe`, `interaction_checks` and
-  `registration_rules` are injectable; TTLs, PKCE policy and rotation are constants.
-- **Decision**: introduce the missing callback ports together with `config.ttl` so the
-  engine stops hardcoding decisions that upstream leaves to the deployment.
+- **MoonOIDC**: `ttl` is now a typed `Ttl` table with upstream defaults and per-artifact
+  overrides (config file `ttl`); `pkce_required` is an injectable `(Client) -> Bool`
+  policy; `interaction_checks` and `registration_rules` are injectable arrays. The
+  remaining callback ports still missing are per-artifact dynamic TTL callbacks (TTL as a
+  function of the request/context), `rotateRefreshToken`, `extraClientMetadata.validator`
+  and a structured `interactions.policy` object.
+- **Progress in this slice**: `conformIdTokenClaims`,
+  `allowOmittingSingleRegisteredRedirectUri` and `acceptQueryParamAccessTokens` are now
+  configuration members with upstream defaults and config-file keys.
+- **Decision**: introduce the remaining callback ports so the engine stops hardcoding
+  decisions that upstream leaves to the deployment.
 
 ---
 

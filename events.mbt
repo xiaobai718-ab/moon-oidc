@@ -77,3 +77,8 @@ pub fn EventCounter::prometheus(self : EventCounter) -> String {
   }
   out.to_string()
 }
+
+///|
+/// A listener registered through `Provider::on`. It receives the event's
+/// payload as a JSON object.
+pub type EventListener = (Json) -> Unit

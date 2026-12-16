@@ -93,19 +93,29 @@ async fn send_backchannel_logouts(
   engine : @oidc.AuthorizationServer,
   sid : String,
   subject : String,
+  only_client_id~ : String? = None,
 ) -> Unit {
   for client_id in provider.client_ids() {
+    if only_client_id is Some(wanted) && client_id != wanted {
+      continue
+    }
     match provider.client(client_id) {
       Some(client) =>
         if client.backchannel_logout_uri is Some(uri) {
           match engine.logout_token(client_id, sid, subject) {
             Ok(token) => {
               let body = "logout_token=" + @oidc.form_encode(token)
+              let failed = Ref(false)
               let _ = (@http.post_text(uri, body, headers={
                 "Content-Type": "application/x-www-form-urlencoded",
               })
               |> ignore) catch {
-                _ => ()
+                _ => failed.val = true
+              }
+              if failed.val {
+                metrics.record("backchannel.error")
+              } else {
+                metrics.record("backchannel.success")
               }
             }
             Err(_) => ()

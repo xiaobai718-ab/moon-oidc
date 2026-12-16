@@ -73,6 +73,21 @@ fn client_entry(client : Client) -> Json {
   if client.introspection_signed_response_alg is Some(alg) {
     fields["introspection_signed_response_alg"] = Json::string(alg)
   }
+  if client.userinfo_signed_response_alg is Some(alg) {
+    fields["userinfo_signed_response_alg"] = Json::string(alg)
+  }
+  if client.userinfo_encrypted_response_alg is Some(alg) {
+    fields["userinfo_encrypted_response_alg"] = Json::string(alg)
+  }
+  if client.userinfo_encrypted_response_enc is Some(enc) {
+    fields["userinfo_encrypted_response_enc"] = Json::string(enc)
+  }
+  if client.introspection_encrypted_response_alg is Some(alg) {
+    fields["introspection_encrypted_response_alg"] = Json::string(alg)
+  }
+  if client.introspection_encrypted_response_enc is Some(enc) {
+    fields["introspection_encrypted_response_enc"] = Json::string(enc)
+  }
   Json::object(fields)
 }
 
@@ -153,6 +168,21 @@ fn client_restore(json : Json) -> Client? {
     ),
     id_token_encrypted_response_enc: optional_string_field(
       json, "id_token_encrypted_response_enc",
+    ),
+    userinfo_signed_response_alg: optional_string_field(
+      json, "userinfo_signed_response_alg",
+    ),
+    userinfo_encrypted_response_alg: optional_string_field(
+      json, "userinfo_encrypted_response_alg",
+    ),
+    userinfo_encrypted_response_enc: optional_string_field(
+      json, "userinfo_encrypted_response_enc",
+    ),
+    introspection_encrypted_response_alg: optional_string_field(
+      json, "introspection_encrypted_response_alg",
+    ),
+    introspection_encrypted_response_enc: optional_string_field(
+      json, "introspection_encrypted_response_enc",
     ),
   })
 }
@@ -237,6 +267,9 @@ fn valid_dynamic_client(
     None => true
   }) &&
   valid_client_auth(client) &&
+  valid_id_token_encryption(client) &&
+  valid_introspection_signing(client) &&
+  valid_userinfo_response(client) &&
   (client.auth_method != client_auth_tls || trust_proxy_client_cert)
 }
 
@@ -623,6 +656,38 @@ pub fn parse_client_registration(
   guard signed_alg_ok else {
     return Err("unsupported introspection_signed_response_alg")
   }
+  let userinfo_signed_response_alg = match
+    registration_optional_string(fields, "userinfo_signed_response_alg") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let userinfo_encrypted_response_alg = match
+    registration_optional_string(fields, "userinfo_encrypted_response_alg") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let userinfo_encrypted_response_enc = match
+    registration_optional_string(fields, "userinfo_encrypted_response_enc") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let introspection_encrypted_response_alg = match
+    registration_optional_string(fields, "introspection_encrypted_response_alg") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let introspection_encrypted_response_enc = match
+    registration_optional_string(fields, "introspection_encrypted_response_enc") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let userinfo_signed_ok = match userinfo_signed_response_alg {
+    Some(alg) => userinfo_signing_alg_values().contains(alg)
+    None => true
+  }
+  guard userinfo_signed_ok else {
+    return Err("unsupported userinfo_signed_response_alg")
+  }
   let has_code_grant = grant_types.contains("authorization_code")
   let response_types = match fields.get("response_types") {
     Some(Array(items)) =>
@@ -699,12 +764,23 @@ pub fn parse_client_registration(
     id_token_encrypted_response_alg,
     introspection_signed_response_alg,
     id_token_encrypted_response_enc,
-  }
-  guard valid_dynamic_client(client, true) else {
-    return Err("client metadata does not match the authentication method")
+    userinfo_signed_response_alg,
+    userinfo_encrypted_response_alg,
+    userinfo_encrypted_response_enc,
+    introspection_encrypted_response_alg,
+    introspection_encrypted_response_enc,
   }
   guard valid_id_token_encryption(client) else {
     return Err("unsupported id_token encrypted response configuration")
+  }
+  guard valid_introspection_signing(client) else {
+    return Err("unsupported introspection encrypted response configuration")
+  }
+  guard valid_userinfo_response(client) else {
+    return Err("unsupported userinfo response configuration")
+  }
+  guard valid_dynamic_client(client, true) else {
+    return Err("client metadata does not match the authentication method")
   }
   let metadata : Map[String, Json] = {
     "client_id": Json::string(client_id),
@@ -742,6 +818,21 @@ pub fn parse_client_registration(
   }
   if id_token_encrypted_response_enc is Some(enc) {
     metadata["id_token_encrypted_response_enc"] = Json::string(enc)
+  }
+  if userinfo_signed_response_alg is Some(alg) {
+    metadata["userinfo_signed_response_alg"] = Json::string(alg)
+  }
+  if userinfo_encrypted_response_alg is Some(alg) {
+    metadata["userinfo_encrypted_response_alg"] = Json::string(alg)
+  }
+  if userinfo_encrypted_response_enc is Some(enc) {
+    metadata["userinfo_encrypted_response_enc"] = Json::string(enc)
+  }
+  if introspection_encrypted_response_alg is Some(alg) {
+    metadata["introspection_encrypted_response_alg"] = Json::string(alg)
+  }
+  if introspection_encrypted_response_enc is Some(enc) {
+    metadata["introspection_encrypted_response_enc"] = Json::string(enc)
   }
   Ok({ client, metadata: Json::object(metadata), })
 }

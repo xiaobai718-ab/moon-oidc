@@ -52,6 +52,15 @@ pub let response_mode_fragment : String = "fragment"
 pub let response_mode_form_post : String = "form_post"
 
 ///|
+/// OAuth 2.0 Web Message Response Mode: the response is posted to the opener or
+/// parent window from a rendered page.
+pub let response_mode_web_message : String = "web_message"
+
+///|
+/// The JARM form of the web message response mode.
+pub let response_mode_web_message_jwt : String = "web_message.jwt"
+
+///|
 /// JARM: the whole response is sealed into a signed JWT delivered by the
 /// corresponding plain mode.
 pub let response_mode_query_jwt : String = "query.jwt"
@@ -88,6 +97,8 @@ fn response_mode_kind(mode : String) -> String? {
     "fragment.jwt" => Some(response_mode_fragment)
     "form_post" => Some(response_mode_form_post)
     "form_post.jwt" => Some(response_mode_form_post)
+    "web_message" => Some(response_mode_web_message)
+    "web_message.jwt" => Some(response_mode_web_message)
     _ => None
   }
 }
@@ -118,6 +129,7 @@ priv struct AuthorizedClient {
   response_type : String
   response_mode : String?
   state : String?
+  web_message_enabled : Bool
 }
 
 ///|
@@ -150,18 +162,26 @@ fn Provider::validate_client_and_redirect(
     Some(client) => client
     None => return Err(oauth_error("invalid_request", "Unknown client_id"))
   }
-  guard !request.redirect_uri.is_blank() else {
+  let redirect_uri = if !request.redirect_uri.is_blank() {
+    request.redirect_uri
+  } else if self.allow_omitting_single_registered_redirect_uri() &&
+    client.redirect_uris.length() == 1 {
+    // Configuration.allowOmittingSingleRegisteredRedirectUri: a client with one
+    // registered redirect URI may omit it from the authorization request.
+    client.redirect_uris[0]
+  } else {
     return Err(oauth_error("invalid_request", "redirect_uri is required"))
   }
-  guard client.redirect_uris.contains(request.redirect_uri) else {
+  guard client.redirect_uris.contains(redirect_uri) else {
     return Err(oauth_error("invalid_request", "Unregistered redirect_uri"))
   }
   Ok({
     client,
-    redirect_uri: request.redirect_uri,
+    redirect_uri,
     response_type: request.response_type,
     response_mode: request.response_mode,
     state: request.state,
+    web_message_enabled: self.features().web_message_response_mode(),
   })
 }
 
@@ -222,7 +242,11 @@ fn Provider::validate_authorization_params(
     )
   }
   let response_mode = match
-    resolve_response_mode(request.response_mode, response_type) {
+    resolve_response_mode(
+      request.response_mode,
+      response_type,
+      web_message_enabled=self.features().web_message_response_mode(),
+    ) {
     Some(response_mode) => response_mode
     None =>
       return Err(
@@ -293,7 +317,7 @@ fn Provider::validate_authorization_params(
   }
   Ok({
     client_id: request.client_id,
-    redirect_uri: request.redirect_uri,
+    redirect_uri: trusted.redirect_uri,
     response_type: response_type.value(),
     response_mode,
     scopes,
@@ -417,6 +441,7 @@ fn ResponseTypeSpec::value(self : ResponseTypeSpec) -> String {
 fn resolve_response_mode(
   requested : String?,
   response_type : ResponseTypeSpec,
+  web_message_enabled~ : Bool = true,
 ) -> String? {
   let hybrid = response_type.id_token || response_type.token
   let mode = match requested {
@@ -430,6 +455,9 @@ fn resolve_response_mode(
     None => if hybrid { response_mode_fragment } else { response_mode_query }
   }
   guard response_mode_kind(mode) is Some(plain) else { return None }
+  guard !(plain == response_mode_web_message && !web_message_enabled) else {
+    return None
+  }
   guard plain != response_mode_query || !hybrid else { return None }
   Some(mode)
 }
@@ -489,7 +517,13 @@ fn AuthorizedClient::error_response(
   if self.state is Some(state) {
     parameters.push(("state", state))
   }
-  { redirect_uri: self.redirect_uri, parameters, mode: self.error_mode(), }
+  let status = if error == "server_error" { 500 } else { 400 }
+  {
+    redirect_uri: self.redirect_uri,
+    parameters,
+    mode: self.error_mode(),
+    status,
+  }
 }
 
 ///|
@@ -514,7 +548,12 @@ fn AuthorizedClient::error_mode(self : AuthorizedClient) -> String {
         response_mode_query
       }
   }
-  match resolve_response_mode(self.response_mode, spec) {
+  match
+    resolve_response_mode(
+      self.response_mode,
+      spec,
+      web_message_enabled=self.web_message_enabled,
+    ) {
     Some(mode) => mode
     None =>
       // The requested mode is illegal for this response type: fall back to the

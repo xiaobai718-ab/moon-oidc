@@ -12,6 +12,13 @@ suberror BadInput {
 }
 
 ///|
+/// An unknown client named by an endpoint that answers with the OAuth
+/// `invalid_client` error code (for example the logout endpoints).
+suberror BadClient {
+  BadClient(String)
+}
+
+///|
 /// Protocol events, counted for the `/metrics` scrape. The engine reports the
 /// decisions it makes through the `observe` port; the host counts the answers it gave
 /// inside `respond_error`.
@@ -186,6 +193,9 @@ async fn main {
   engine.set_response_signer(claims => {
     sign_jwt(signing_key, active_key.kid, "oauth-authz-resp+jwt", claims)
   })
+  engine.set_introspection_signer(claims => {
+    sign_jwt(signing_key, active_key.kid, "token-introspection+jwt", claims)
+  })
   // Restore durable protocol state. A corrupt file stops the server rather than
   // starting with an empty (and therefore resurrecting) history.
   let state_text = @fs.read_text(state_path) catch { _ => "" }
@@ -217,6 +227,25 @@ async fn main {
   )
   let dpop_replays : Map[String, Int64] = Map([])
   let dpop_nonce : @oidc.DpopNonce = { value: "", expires: 0L, }
+  // Pending RP-initiated logout requests, keyed by the XSRF secret rendered in
+  // the confirmation form. Like interactions, they are short-lived in-memory
+  // state (upstream keeps the same state on the session record).
+  let logout_requests : Map[String, PendingLogout] = Map([])
+  // Cookie name and attributes come from the provider's cookie configuration
+  // (upstream `cookies.names.session`, `cookies.long.httpOnly` / `sameSite`).
+  let session_cookie_name = provider
+    .cookie_name("session")
+    .unwrap_or("_session")
+  let session_cookie_options = provider.cookies().long()
+  let session_cookie_flags = "; Path=/; Max-Age=28800" +
+    (if session_cookie_options.http_only() { "; HttpOnly" } else { "" }) +
+    "; SameSite=" +
+    same_site_label(session_cookie_options.same_site())
+  let session_cookie_expired = session_cookie_name +
+    "=; Path=/; Max-Age=0" +
+    (if session_cookie_options.http_only() { "; HttpOnly" } else { "" }) +
+    "; SameSite=" +
+    same_site_label(session_cookie_options.same_site())
   server.run_forever(
     (req, conn) => {
       try {
@@ -250,6 +279,17 @@ async fn main {
             raise BadInput("Missing authorization parameters")
           }
           let fields = parse_form(query[1].to_owned())
+          // Web Message Response Mode relay mode is not supported (the upstream
+          // feature rejects `web_message_uri` with an invalid_request).
+          if fields.get("web_message_uri") is Some(_) &&
+            (
+              fields.get("response_mode") is Some("web_message") ||
+              fields.get("response_mode") is Some("web_message.jwt")
+            ) {
+            raise BadInput(
+              "Web Message Response Mode Relay Mode is not supported",
+            )
+          }
           let request = resolve_authorization_request(
             engine,
             provider,
@@ -260,7 +300,8 @@ async fn main {
           let cookies = parse_cookies(req.headers.get("Cookie").unwrap_or(""))
           // One cookie carries both the interaction binding and the session, so a
           // response never needs two Set-Cookie headers.
-          let (cookie_browser, session) = match cookies.get("moon_oidc") {
+          let (cookie_browser, session) = match
+            cookies.get(session_cookie_name) {
             Some(value) => {
               let parts = value.split(":").collect()
               match parts {
@@ -298,9 +339,10 @@ async fn main {
                 "Connection": "close",
                 "Content-Security-Policy": "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
                 "Referrer-Policy": "no-referrer",
-                "Set-Cookie": "moon_oidc=" +
+                "Set-Cookie": session_cookie_name +
+                "=" +
                 cookie_browser +
-                "; HttpOnly; SameSite=Lax; Path=/; Max-Age=28800",
+                session_cookie_flags,
               })
               let client_id = request.client_id
               let intro = "<!doctype html><html lang='zh'><meta charset='utf-8'><title>MoonOIDC 授权</title>" +
@@ -333,6 +375,102 @@ async fn main {
               }
               conn.write(@utf8.encode(html))
               conn.end_response()
+            }
+          }
+        } else if (req.meth == Get || req.meth == Post) &&
+          path.has_prefix("/interaction/") {
+          // Upstream devInteractions route surface: GET renders the pending
+          // login/consent interaction, POST submits it, GET .../abort denies it.
+          let rest = path[13:].to_owned()
+          let is_abort = req.meth == Get && rest.has_suffix("/abort")
+          let uid = if is_abort {
+            rest[:rest.length() - 6].to_owned()
+          } else {
+            rest
+          }
+          let cookies = parse_cookies(req.headers.get("Cookie").unwrap_or(""))
+          let cookie_value = match cookies.get(session_cookie_name) {
+            Some(value) => value
+            None => raise BadInput("Missing browser cookie for interaction")
+          }
+          let browser = cookie_value
+            .split(":")
+            .next()
+            .unwrap_or(cookie_value)
+            .to_owned()
+          if is_abort {
+            match engine.abort_interaction(uid, browser) {
+              Ok(response) => {
+                persist_state(engine, state_path)
+                send_authorization_response(conn, response)
+              }
+              Err(e) => respond(conn, 400, @json.ToJson::to_json(e))
+            }
+          } else {
+            match engine.interaction_details(uid, browser) {
+              Err(e) => respond(conn, 400, @json.ToJson::to_json(e))
+              Ok(details) =>
+                if req.meth == Get {
+                  conn.send_response(200, "OK", extra_headers={
+                    "Content-Type": "text/html; charset=utf-8",
+                    "Cache-Control": "no-store",
+                    "Connection": "close",
+                    "Content-Security-Policy": "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+                    "Referrer-Policy": "no-referrer",
+                  })
+                  conn.write(@utf8.encode(interaction_page(details)))
+                  conn.end_response()
+                } else {
+                  if req.headers.get("Origin") is Some(origin) {
+                    guard origin == issuer else {
+                      raise BadInput("Origin mismatch")
+                    }
+                  }
+                  let fields = parse_form(read_body(conn))
+                  let decision = fields.get("consent") == Some("yes")
+                  let mut opened_session : String? = None
+                  let result = if details.prompt == "consent" {
+                    engine.approve(uid, browser, consent=decision)
+                  } else {
+                    let username = fields.get("username").unwrap_or("")
+                    let submitted = fields.get("password").unwrap_or("")
+                    let subject = match
+                      accounts.authenticate(username, submitted) {
+                      Some(account) => Some(account.subject)
+                      None => None
+                    }
+                    if subject is Some(value) {
+                      opened_session = Some(engine.open_session(value).sid)
+                    }
+                    engine.login(
+                      uid,
+                      browser,
+                      subject,
+                      consent=decision,
+                      session_id=opened_session,
+                    )
+                  }
+                  match result {
+                    Err(e) => respond(conn, 400, @json.ToJson::to_json(e))
+                    Ok(response) => {
+                      persist_state(engine, state_path)
+                      let session_value = match opened_session {
+                        Some(sid) => browser + ":" + sid
+                        None => cookie_value
+                      }
+                      send_authorization_response(
+                        conn,
+                        response,
+                        cookie=Some(
+                          session_cookie_name +
+                          "=" +
+                          session_value +
+                          session_cookie_flags,
+                        ),
+                      )
+                    }
+                  }
+                }
             }
           }
         } else if req.meth == Post &&
@@ -399,8 +537,8 @@ async fn main {
           let fields = parse_form(read_body(conn))
           let cookies = parse_cookies(req.headers.get("Cookie").unwrap_or(""))
           let cookie_value = required_value(
-            cookies.get("moon_oidc"),
-            "moon_oidc",
+            cookies.get(session_cookie_name),
+            session_cookie_name,
           )
           let decision = fields.get("consent") == Some("yes")
           let consent_only = fields.get("mode") == Some("consent")
@@ -451,9 +589,10 @@ async fn main {
                 conn,
                 response,
                 cookie=Some(
-                  "moon_oidc=" +
+                  session_cookie_name +
+                  "=" +
                   session_value +
-                  "; HttpOnly; SameSite=Lax; Path=/; Max-Age=28800",
+                  session_cookie_flags,
                 ),
               )
             }
@@ -461,24 +600,11 @@ async fn main {
         } else if req.meth == Get &&
           path == routes.end_session() &&
           features.rp_initiated_logout() {
-          let query = req.path.split("?").collect()
-          let params = if query.length() == 2 {
-            parse_form(query[1].to_owned())
-          } else {
-            empty_form()
-          }
-          let cookies = parse_cookies(req.headers.get("Cookie").unwrap_or(""))
-          let sid = match cookies.get("moon_oidc") {
-            Some(value) => {
-              let parts = value.split(":").collect()
-              if parts.length() >= 2 {
-                Some(parts[1].to_owned())
-              } else {
-                None
-              }
-            }
-            None => None
-          }
+          // Upstream endpoint: validate the request, store the logout details
+          // behind an XSRF secret and render a confirmation page. The session is
+          // not ended until POST end_session/confirm succeeds.
+          let params = query_parameters(req.path)
+          let session = request_session(req, engine, name=session_cookie_name)
           let hint = match params.get("id_token_hint") {
             Some(token) =>
               Some(
@@ -492,84 +618,204 @@ async fn main {
           }
           let query_client = params.get("client_id")
           if query_client is Some(query) &&
-            hint_client is Some(hint) &&
-            query != hint {
-            raise BadInput("id_token_hint client mismatch")
+            hint_client is Some(from_hint) &&
+            query != from_hint {
+            raise BadInput(
+              "client_id does not match the provided id_token_hint",
+            )
           }
           let client_id = match query_client {
             Some(client_id) => Some(client_id)
             None => hint_client
           }
-          let target = params.get("post_logout_redirect_uri")
-          guard post_logout_target_allowed(provider, client_id, target) else {
-            raise BadInput("Unregistered post_logout_redirect_uri")
+          match query_client {
+            Some(cid) =>
+              if provider.client(cid) is None {
+                raise BadClient("client is invalid")
+              }
+            None =>
+              match hint_client {
+                Some(cid) =>
+                  if provider.client(cid) is None {
+                    raise BadClient("unrecognized id_token_hint audience")
+                  }
+                None => ()
+              }
+          }
+          let raw_target = params.get("post_logout_redirect_uri")
+          let target = match (client_id, raw_target) {
+            (Some(_), Some(uri)) => {
+              guard post_logout_target_allowed(provider, client_id, Some(uri)) else {
+                raise BadInput("post_logout_redirect_uri not registered")
+              }
+              Some(uri)
+            }
+            // Upstream ignores an unverified post_logout_redirect_uri when no
+            // client was named or derived from id_token_hint.
+            _ => None
           }
           let hint_sid = match hint {
             Some(payload) => id_token_string_claim(payload, "sid")
             None => None
           }
-          let session_ids : Array[String] = []
-          if sid is Some(sid) {
-            session_ids.push(sid)
+          let hint_subject = match hint {
+            Some(payload) => id_token_string_claim(payload, "sub")
+            None => None
           }
-          if hint_sid is Some(hint_sid) && !session_ids.contains(hint_sid) {
-            session_ids.push(hint_sid)
-          }
-          if !session_ids.is_empty() {
-            for session_id in session_ids {
-              // Invalidate first: a slow RP must not keep the session alive.
-              let subject = match engine.session(session_id) {
-                Some(session) => Some(session.subject)
-                None => None
-              }
-              engine.close_session(session_id)
-              match subject {
-                Some(subject) =>
-                  send_backchannel_logouts(
-                    provider, engine, session_id, subject,
-                  )
-                None => ()
-              }
+          let current = now()
+          let expired : Array[String] = []
+          for (key, pending) in logout_requests {
+            if pending.expires <= current {
+              expired.push(key)
             }
-            persist_state(engine, state_path)
           }
-          let clear = "moon_oidc=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"
-          match (client_id, target) {
-            (Some(_), Some(uri)) => {
-              let location = uri +
-                (match params.get("state") {
-                  Some(state) =>
-                    (if uri.contains("?") { "&" } else { "?" }) +
-                    "state=" +
-                    @oidc.form_encode(state)
-                  None => ""
-                })
-              conn.send_response(302, "Found", extra_headers={
-                "Location": location,
-                "Cache-Control": "no-store",
-                "Connection": "close",
-                "Referrer-Policy": "no-referrer",
-                "Set-Cookie": clear,
-              })
-              conn.end_response()
-            }
-            _ => {
-              conn.send_response(200, "OK", extra_headers={
-                "Content-Type": "text/html; charset=utf-8",
-                "Cache-Control": "no-store",
-                "Connection": "close",
-                "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
-                "Referrer-Policy": "no-referrer",
-                "Set-Cookie": clear,
-              })
-              conn.write(
-                @utf8.encode(
-                  "<!doctype html><html lang='zh'><meta charset='utf-8'><title>MoonOIDC 退出</title><h1>已退出</h1><p>浏览器会话已结束。已签发的 Access Token 与 ID Token 仍按各自有效期生效。</p></html>",
-                ),
+          for key in expired {
+            logout_requests.remove(key)
+          }
+          let xsrf = random_id()
+          logout_requests[xsrf] = {
+            sid: match session {
+              Some(session) => Some(session.sid)
+              None => None
+            },
+            hint_sid,
+            hint_subject,
+            client_id,
+            state: params.get("state"),
+            post_logout_redirect_uri: target,
+            expires: now() + provider.ttl().interaction(),
+          }
+          let confirm_action = provider
+            .path_for("end_session_confirm")
+            .unwrap_or(routes.end_session() + "/confirm")
+          match session {
+            Some(_) =>
+              send_html_page(
+                conn,
+                logout_confirm_page(confirm_action, xsrf, issuer),
               )
-              conn.end_response()
+            None =>
+              send_html_page(
+                conn,
+                logout_autosubmit_page(confirm_action, xsrf),
+                csp="default-src 'none'; script-src 'unsafe-inline'; form-action 'self'",
+              )
+          }
+        } else if req.meth == Post &&
+          path == routes.end_session() + "/confirm" &&
+          features.rp_initiated_logout() {
+          guard req.headers
+            .get("Content-Type")
+            .unwrap_or("")
+            .has_prefix("application/x-www-form-urlencoded") else {
+            raise BadInput("Expected form-encoded logout confirmation")
+          }
+          let fields = parse_form(read_body(conn))
+          let xsrf = fields.get("xsrf").unwrap_or("")
+          let pending = match logout_requests.get(xsrf) {
+            Some(pending) if pending.expires > now() => pending
+            _ => raise BadInput("could not find logout details")
+          }
+          logout_requests.remove(xsrf)
+          if pending.sid is Some(sid) && engine.session(sid) is None {
+            raise BadInput("could not find logout details")
+          }
+          let logout = logout_requested(fields)
+          let mut clear_cookie : String? = None
+          if logout {
+            let session_ids : Array[String] = []
+            match pending.sid {
+              Some(sid) => session_ids.push(sid)
+              None => ()
+            }
+            match pending.hint_sid {
+              Some(sid) =>
+                if !session_ids.contains(sid) {
+                  session_ids.push(sid)
+                }
+              None => ()
+            }
+            if !session_ids.is_empty() {
+              for session_id in session_ids {
+                // Invalidate first: a slow RP must not keep the session alive.
+                let subject = match engine.session(session_id) {
+                  Some(session) => Some(session.subject)
+                  None => None
+                }
+                engine.close_session(session_id)
+                match subject {
+                  Some(subject) =>
+                    send_backchannel_logouts(
+                      provider, engine, session_id, subject,
+                    )
+                  None => ()
+                }
+              }
+              persist_state(engine, state_path)
+            }
+            clear_cookie = Some(session_cookie_expired)
+          } else if pending.client_id is Some(client_id) {
+            // Upstream revokes only this client's grant and removes its
+            // authorization from the session; the browser session survives.
+            // Per-session client authorizations are not tracked here, so the
+            // single-client logout keeps the session and notifies the client's
+            // back channel.
+            let session_id = match pending.sid {
+              Some(sid) => Some(sid)
+              None => pending.hint_sid
+            }
+            let subject = match session_id {
+              Some(sid) =>
+                match engine.session(sid) {
+                  Some(session) => Some(session.subject)
+                  None => pending.hint_subject
+                }
+              None => pending.hint_subject
+            }
+            match (session_id, subject) {
+              (Some(sid), Some(subject)) =>
+                send_backchannel_logouts(
+                  provider,
+                  engine,
+                  sid,
+                  subject,
+                  only_client_id=Some(client_id),
+                )
+              _ => ()
             }
           }
+          metrics.record("end_session.success")
+          let success_path = provider
+            .path_for("end_session_success")
+            .unwrap_or(routes.end_session() + "/success")
+          let location = logout_completion_location(
+            success_path,
+            pending.post_logout_redirect_uri,
+            pending.state,
+            pending.client_id,
+            logout,
+          )
+          let headers : Map[@http.CaseInsensitiveString, String] = {
+            "Location": location,
+            "Cache-Control": "no-store",
+            "Connection": "close",
+            "Referrer-Policy": "no-referrer",
+          }
+          match clear_cookie {
+            Some(value) => headers["Set-Cookie"] = value
+            None => ()
+          }
+          conn.send_response(303, "See Other", extra_headers=headers)
+          conn.end_response()
+        } else if req.meth == Get &&
+          path == routes.end_session() + "/success" &&
+          features.rp_initiated_logout() {
+          let params = query_parameters(req.path)
+          if params.get("client_id") is Some(client_id) &&
+            provider.client(client_id) is None {
+            raise BadClient("client is invalid")
+          }
+          send_html_page(conn, logout_success_page(params.get("client_id")))
         } else if req.meth == Post && path == routes.token() {
           guard req.headers
             .get("Content-Type")
@@ -600,6 +846,20 @@ async fn main {
                   dpop_replays,
                   now(),
                   nonce=dpop_nonce_value,
+                  on_replay=Some((jkt, jti) => {
+                    metrics.record("replay_detection.saved")
+                    provider.emit(
+                      "replay_detection.saved",
+                      Json::object({
+                        "event": Json::string("replay_detection.saved"),
+                        "iss": Json::string(jkt),
+                        "jti": Json::string(jti),
+                      }),
+                    )
+                  }),
+                  on_expire=Some(_ => {
+                    metrics.record("replay_detection.destroyed")
+                  }),
                 ) catch {
                   @oidc.DpopNonceMissing(message) => {
                     respond_dpop_nonce(
@@ -636,7 +896,7 @@ async fn main {
             // resurrecting it. A failed persist aborts with a 500 and issues
             // nothing.
             persist_state(engine, state_path)
-            let redirect_uri = required(fields, "redirect_uri")
+            let redirect_uri = fields.get("redirect_uri").unwrap_or("")
             // PKCE is policy-driven: a code issued without a challenge has no verifier.
             let verifier = fields.get("code_verifier").unwrap_or("")
             match ticket {
@@ -1012,7 +1272,7 @@ async fn main {
             empty_form()
           }
           let raw_code = params.get("user_code").unwrap_or("")
-          let session = request_session(req, engine)
+          let session = request_session(req, engine, name=session_cookie_name)
           match engine.device_info(raw_code) {
             Some(info) =>
               send_html_page(
@@ -1045,7 +1305,7 @@ async fn main {
           }
           let fields = parse_form(read_body(conn))
           let raw_code = required(fields, "user_code")
-          let session = request_session(req, engine)
+          let session = request_session(req, engine, name=session_cookie_name)
           match engine.device_info(raw_code) {
             Some(info) =>
               complete_device_approval(
@@ -1056,6 +1316,8 @@ async fn main {
                 fields,
                 session,
                 device_path=routes.code_verification(),
+                cookie_name=session_cookie_name,
+                cookie_flags=session_cookie_flags,
               )
             None =>
               send_html_page(
@@ -1079,80 +1341,249 @@ async fn main {
           } else {
             handle_registration_manage(conn, provider, req, client_id, now())
           }
-        } else if req.meth == Get &&
+        } else if (req.meth == Get || req.meth == Post || req.meth == Options) &&
           path == routes.userinfo() &&
           features.userinfo() {
-          let query = req.path.split("?").collect()
-          let params = if query.length() == 2 {
-            parse_form(query[1].to_owned())
+          let origin = req.headers.get("Origin").unwrap_or("")
+          if req.meth == Options {
+            // Upstream mounts GET, POST and an OPTIONS CORS preflight on the userinfo
+            // route; a preflight needs no token and is always allowed.
+            let headers = userinfo_preflight_headers(
+              origin,
+              req.headers.get("Access-Control-Request-Method"),
+              req.headers.get("Access-Control-Request-Headers"),
+            )
+            if req.headers.get("Access-Control-Request-Method") is Some(_) {
+              conn.send_response(204, "No Content", extra_headers=headers)
+            } else {
+              conn.send_response(404, "Not Found", extra_headers=headers)
+            }
+            conn.end_response()
           } else {
-            empty_form()
-          }
-          let auth = req.headers.get("Authorization").unwrap_or("")
-          let token = if auth.has_prefix("Bearer ") {
-            auth[7:].to_owned()
-          } else if auth.has_prefix("DPoP ") {
-            auth[5:].to_owned()
-          } else {
-            ""
-          }
-          let dpop_nonce_value = match
-            (req.headers.get("DPoP"), provider.require_dpop_nonce()) {
-            (Some(_), true) =>
-              Some(@oidc.dpop_nonce_for(dpop_nonce, random_id, now()))
-            _ => None
-          }
-          let dpop_jkt = match req.headers.get("DPoP") {
-            Some(proof) =>
-              Some(
-                @oidc.verify_dpop_proof(
-                  proof,
-                  "GET",
-                  issuer + routes.userinfo(),
-                  Some(@oidc.dpop_ath(token)),
-                  dpop_replays,
-                  now(),
-                  nonce=dpop_nonce_value,
-                ) catch {
-                  @oidc.DpopNonceMissing(message) => {
-                    respond_dpop_nonce(
+            let cors = userinfo_cors_headers(provider, origin)
+            // OIDC Core 5.3.1: GET carries parameters in the query string and POST in
+            // an application/x-www-form-urlencoded body. A query-string access_token
+            // is ignored by default, as upstream does.
+            let params = if req.meth == Post {
+              match req.headers.get("Content-Type") {
+                Some(content_type) =>
+                  if !content_type
+                    .to_lower()
+                    .has_prefix("application/x-www-form-urlencoded") {
+                    respond_userinfo_json_error(
                       conn,
-                      401,
-                      dpop_nonce_value.unwrap_or(""),
-                      message,
+                      400,
+                      "Bad Request",
+                      "Bearer error=\"invalid_request\"",
+                      "invalid_request",
+                      "only application/x-www-form-urlencoded content-type bodies are supported on POST " +
+                      routes.userinfo(),
+                      cors,
                     )
                     return
+                  } else {
+                    let raw = read_body(conn) catch {
+                      BadInput(message) => {
+                        respond_userinfo_json_error(
+                          conn, 400, "Bad Request", "Bearer error=\"invalid_request\"",
+                          "invalid_request", message, cors,
+                        )
+                        return
+                      }
+                      error => raise error
+                    }
+                    parse_userinfo_parameters(raw, allow_access_token=true) catch {
+                      BadInput(message) => {
+                        respond_userinfo_json_error(
+                          conn, 400, "Bad Request", "Bearer error=\"invalid_request\"",
+                          "invalid_request", message, cors,
+                        )
+                        return
+                      }
+                    }
                   }
-                  error => raise error
-                },
-              )
-            None => None
-          }
-          let mtls_cert = client_cert_thumbprint(
-            provider.cert_bound_tokens(),
-            req.headers.get("X-Client-Cert"),
-          )
-          match
-            engine.userinfo(
-              token,
-              dpop_jkt~,
-              mtls_cert~,
-              scope=params.get("scope"),
-              claims=params.get("claims"),
-            ) {
-            Ok(info) => respond(conn, 200, info)
-            Err(e) => {
-              let (status, status_text, challenge) = userinfo_error_response(
-                e.error,
-              )
-              conn.send_response(status, status_text, extra_headers={
-                "Content-Type": "application/json",
-                "Cache-Control": "no-store",
-                "Connection": "close",
-                "WWW-Authenticate": challenge,
-              })
-              conn.write(@utf8.encode(@json.ToJson::to_json(e).stringify()))
-              conn.end_response()
+                None => { scope: None, claims: None, access_token: None, }
+              }
+            } else {
+              let query = req.path.split("?").collect()
+              let raw = if query.length() == 2 {
+                query[1].to_owned()
+              } else {
+                ""
+              }
+              parse_userinfo_parameters(
+                raw,
+                allow_access_token=provider.accept_query_param_access_tokens(),
+              ) catch {
+                BadInput(message) => {
+                  respond_userinfo_json_error(
+                    conn, 400, "Bad Request", "Bearer error=\"invalid_request\"",
+                    "invalid_request", message, cors,
+                  )
+                  return
+                }
+              }
+            }
+            let header_token = match
+              userinfo_header_token(
+                req.headers.get("Authorization"),
+                req.headers.get("DPoP") is Some(_),
+              ) {
+              Ok(value) => value
+              Err(message) => {
+                respond_userinfo_json_error(
+                  conn, 400, "Bad Request", "Bearer error=\"invalid_request\"", "invalid_request",
+                  message, cors,
+                )
+                return
+              }
+            }
+            let header_token = match header_token {
+              Some(value) if !value.is_empty() => Some(value)
+              _ => None
+            }
+            let body_token = if req.meth == Post {
+              params.access_token
+            } else {
+              None
+            }
+            let body_token = match body_token {
+              Some(value) if !value.is_empty() => Some(value)
+              _ => None
+            }
+            let token = match (header_token, body_token) {
+              (Some(_), Some(_)) => {
+                respond_userinfo_json_error(
+                  conn, 400, "Bad Request", "Bearer error=\"invalid_request\"", "invalid_request",
+                  "access token must only be provided using one mechanism", cors,
+                )
+                return
+              }
+              (Some(value), None) => value
+              (None, Some(value)) => value
+              (None, None) => {
+                respond_userinfo_json_error(
+                  conn, 401, "Unauthorized", "Bearer error=\"invalid_token\"", "invalid_token",
+                  "no access token provided", cors,
+                )
+                return
+              }
+            }
+            let method_name = if req.meth == Post { "POST" } else { "GET" }
+            let dpop_nonce_value = match
+              (req.headers.get("DPoP"), provider.require_dpop_nonce()) {
+              (Some(_), true) =>
+                Some(@oidc.dpop_nonce_for(dpop_nonce, random_id, now()))
+              _ => None
+            }
+            let dpop_jkt = match req.headers.get("DPoP") {
+              Some(proof) =>
+                Some(
+                  @oidc.verify_dpop_proof(
+                    proof,
+                    method_name,
+                    issuer + routes.userinfo(),
+                    Some(@oidc.dpop_ath(token)),
+                    dpop_replays,
+                    now(),
+                    nonce=dpop_nonce_value,
+                    on_replay=Some((jkt, jti) => {
+                      metrics.record("replay_detection.saved")
+                      provider.emit(
+                        "replay_detection.saved",
+                        Json::object({
+                          "event": Json::string("replay_detection.saved"),
+                          "iss": Json::string(jkt),
+                          "jti": Json::string(jti),
+                        }),
+                      )
+                    }),
+                    on_expire=Some(_ => {
+                      metrics.record("replay_detection.destroyed")
+                    }),
+                  ) catch {
+                    @oidc.DpopNonceMissing(message) => {
+                      respond_dpop_nonce(
+                        conn,
+                        401,
+                        dpop_nonce_value.unwrap_or(""),
+                        message,
+                        extra_headers=Some(cors),
+                      )
+                      return
+                    }
+                    error => raise error
+                  },
+                )
+              None => None
+            }
+            let mtls_cert = client_cert_thumbprint(
+              provider.cert_bound_tokens(),
+              req.headers.get("X-Client-Cert"),
+            )
+            match
+              engine.userinfo_response(
+                token,
+                dpop_jkt~,
+                mtls_cert~,
+                scope=params.scope,
+                claims=params.claims,
+              ) {
+              Ok(info) => {
+                // Upstream's default clientBasedCORS on the userinfo route: once the
+                // token names a client, a browser Origin must be one of that client's
+                // redirect origins; the opaque `null` origin is never allowed.
+                let client_id = engine.access_token_client_id(token)
+                let allowed = if origin.is_empty() {
+                  true
+                } else {
+                  match client_id {
+                    Some(client_id) =>
+                      match provider.client(client_id) {
+                        Some(client) =>
+                          cors_origin_allowed(origin, client.redirect_uris)
+                        None => false
+                      }
+                    None => false
+                  }
+                }
+                if allowed {
+                  match info {
+                    @oidc.Plain(data) =>
+                      send_json_with_headers(conn, 200, data, cors)
+                    @oidc.Jwt(jwt) =>
+                      send_jwt_with_headers(conn, 200, jwt, cors)
+                  }
+                } else {
+                  cors.remove("Access-Control-Allow-Origin")
+                  respond_userinfo_json_error(
+                    conn,
+                    400,
+                    "Bad Request",
+                    "Bearer error=\"invalid_request\"",
+                    "invalid_request",
+                    "origin " +
+                    origin +
+                    " not allowed for client: " +
+                    client_id.unwrap_or(""),
+                    cors,
+                  )
+                }
+              }
+              Err(e) => {
+                let (status, status_text, challenge) = userinfo_error_response(
+                  e.error,
+                )
+                respond_userinfo_json_error(
+                  conn,
+                  status,
+                  status_text,
+                  challenge,
+                  e.error,
+                  e.error_description,
+                  cors,
+                )
+              }
             }
           }
         } else if req.meth == Get &&
@@ -1196,6 +1627,20 @@ async fn main {
                   dpop_replays,
                   now(),
                   nonce=credential_nonce,
+                  on_replay=Some((jkt, jti) => {
+                    metrics.record("replay_detection.saved")
+                    provider.emit(
+                      "replay_detection.saved",
+                      Json::object({
+                        "event": Json::string("replay_detection.saved"),
+                        "iss": Json::string(jkt),
+                        "jti": Json::string(jti),
+                      }),
+                    )
+                  }),
+                  on_expire=Some(_ => {
+                    metrics.record("replay_detection.destroyed")
+                  }),
                 ) catch {
                   _ => raise BadInput("Invalid DPoP proof")
                 },
@@ -1330,14 +1775,31 @@ async fn main {
                 })
               } else {
                 // `features.jwtIntrospection`: a client that registered an algorithm gets
-                // the same object as a signed JWT, served as `application/jwt`.
+                // the same object wrapped in a `token-introspection+jwt` when the request
+                // negotiates it; a client requiring encryption is refused without that
+                // Accept value.
+                let accept_jwt = accepts_introspection_jwt(
+                  req.headers.get("Accept").unwrap_or(""),
+                )
                 match
-                  engine.introspect_for(
+                  engine.introspect_response(
                     fields.get("token").unwrap_or(""),
                     client_id,
+                    accept_jwt~,
                   ) {
-                  @oidc.Plain(answer) => respond(conn, 200, answer)
-                  @oidc.Signed(jwt) => respond_jwt(conn, jwt)
+                  Ok(@oidc.Plain(answer)) => respond(conn, 200, answer)
+                  Ok(@oidc.Signed(jwt)) =>
+                    respond_jwt(
+                      conn,
+                      jwt,
+                      content_type="application/token-introspection+jwt; charset=utf-8",
+                    )
+                  Err(e) =>
+                    respond_error(
+                      conn,
+                      e,
+                      basic=req.headers.get("Authorization") is Some(_),
+                    )
                 }
               }
             Err(e) =>
@@ -1354,6 +1816,11 @@ async fn main {
         BadInput(message) =>
           respond(conn, 400, {
             "error": "invalid_request",
+            "error_description": message,
+          })
+        BadClient(message) =>
+          respond(conn, 400, {
+            "error": "invalid_client",
             "error_description": message,
           })
         _ => respond(conn, 500, { "error": "server_error" })
@@ -1405,6 +1872,45 @@ fn encode_authorization_parameters(
 }
 
 ///|
+/// Render one pending interaction (upstream devInteractions `/interaction/:uid`).
+/// The login step asks for the local account password; the consent step asks
+/// for an explicit approve/deny decision. Both submit back to the same URL and
+/// offer an abort link that answers `access_denied`.
+fn interaction_page(details : @oidc.InteractionDetails) -> String {
+  let action = "/interaction/" + html_escape(details.id)
+  let intro = "<!doctype html><html lang='zh'><meta charset='utf-8'><title>MoonOIDC 授权</title>" +
+    "<h1>MoonOIDC 授权</h1><p>应用 <strong>" +
+    html_escape(details.client_id) +
+    "</strong> 请求授权：" +
+    html_escape(details.scopes.join(" ")) +
+    "</p>"
+  let abort = "<p><a href='/interaction/" +
+    html_escape(details.id) +
+    "/abort'>中止授权</a></p></html>"
+  if details.prompt == "consent" {
+    intro +
+    "<p>你已登录，确认是否授权。</p>" +
+    "<form method='post' action='" +
+    action +
+    "'><input type='hidden' name='prompt' value='consent'>" +
+    "<button name='consent' value='yes'>允许此应用</button>" +
+    "<button name='consent' value='no'>拒绝授权</button></form>" +
+    abort
+  } else {
+    intro +
+    "<p>请使用配置中的本地账号登录。</p>" +
+    "<form method='post' action='" +
+    action +
+    "'><input type='hidden' name='prompt' value='login'>" +
+    "<label>用户名 <input name='username' autocomplete='username' required></label>" +
+    "<label>密码 <input name='password' type='password' autocomplete='current-password' required></label>" +
+    "<button name='consent' value='yes'>登录并允许此应用</button>" +
+    "<button name='consent' value='no'>登录并拒绝授权</button></form>" +
+    abort
+  }
+}
+
+///|
 /// A self-submitting form for `response_mode=form_post`. Parameters are escaped
 /// as HTML attribute values; the CSP allows only this inline submit.
 fn form_post_page(response : @oidc.AuthorizationResponse) -> String {
@@ -1424,6 +1930,54 @@ fn form_post_page(response : @oidc.AuthorizationResponse) -> String {
   "\">" +
   inputs.to_string() +
   "<noscript><button type=\"submit\">Continue</button></noscript></form></body></html>"
+}
+
+///|
+/// Escape a JSON document so it can sit inside an inline `<script>` block:
+/// HTML-significant characters and JavaScript line separators become `\uXXXX`.
+fn script_safe_json(text : String) -> String {
+  let out = StringBuilder()
+  for c in text.iter() {
+    let code = c.to_int()
+    if code == 60 {
+      out.write_string("\\u003C")
+    } else if code == 62 {
+      out.write_string("\\u003E")
+    } else if code == 38 {
+      out.write_string("\\u0026")
+    } else if code == 0x2028 {
+      out.write_string("\\u2028")
+    } else if code == 0x2029 {
+      out.write_string("\\u2029")
+    } else {
+      out.write_char(c)
+    }
+  }
+  out.to_string()
+}
+
+///|
+/// A page for `response_mode=web_message` (OAuth 2.0 Web Message Response Mode):
+/// the response parameters are posted to the opener (or parent) window, and the
+/// popup closes itself. The page must be embeddable, so no `frame-ancestors`
+/// restriction is sent for it.
+fn web_message_page(response : @oidc.AuthorizationResponse) -> String {
+  let fields : Map[String, Json] = Map([])
+  for (name, value) in response.parameters {
+    if name == "expires_in" {
+      fields[name] = @json.parse(value) catch { _ => Json::string(value) }
+    } else {
+      fields[name] = Json::string(value)
+    }
+  }
+  let data : Json = {
+    "response": Json::object(fields),
+    "redirect_uri": Json::string(response.redirect_uri),
+  }
+  let safe = script_safe_json(data.stringify())
+  "<!DOCTYPE html>\n<html>\n<head>\n  <meta charset=\"utf-8\">\n  <title>Web Message Response</title>\n</head>\n<body>\n  <script>(function(win, doc) {\n    var data = " +
+  safe +
+  ";\n    var authorization_response = { type: 'authorization_response', response: data.response };\n    var respond = function(target, origin) {\n      doc.scripts[0].parentElement.removeChild(doc.scripts[0]);\n      target.postMessage(authorization_response, origin);\n      win.close();\n    };\n    var mainWin = win.opener || win.parent;\n    respond(mainWin, data.redirect_uri);\n  })(this, this.document);</script>\n</body>\n</html>"
 }
 
 ///|
@@ -1460,6 +2014,19 @@ async fn send_authorization_response(
     headers["Content-Security-Policy"] = "default-src 'none'; script-src 'unsafe-inline'; form-action http: https:"
     conn.send_response(200, "OK", extra_headers=headers)
     conn.write(@utf8.encode(form_post_page(response)))
+  } else if response.mode == @oidc.response_mode_web_message {
+    headers["Content-Type"] = "text/html; charset=utf-8"
+    // Embeddable: no frame-ancestors restriction, inline script allowed.
+    headers["Content-Security-Policy"] = "default-src 'none'; script-src 'unsafe-inline'"
+    let (code, reason) = if response.status == 500 {
+      (500, "Internal Server Error")
+    } else if response.status == 400 {
+      (400, "Bad Request")
+    } else {
+      (200, "OK")
+    }
+    conn.send_response(code, reason, extra_headers=headers)
+    conn.write(@utf8.encode(web_message_page(response)))
   } else {
     headers["Location"] = authorization_location(response)
     conn.send_response(302, "Found", extra_headers=headers)
@@ -1471,11 +2038,12 @@ async fn send_authorization_response(
 fn request_session(
   req : @http.RequestHeader,
   engine : @oidc.AuthorizationServer,
+  name~ : String,
 ) -> @oidc.Session? {
   let cookies = parse_cookies(req.headers.get("Cookie").unwrap_or("")) catch {
     _ => return None
   }
-  match cookies.get("moon_oidc") {
+  match cookies.get(name) {
     Some(value) =>
       match value.split(":").collect() {
         [_, sid, ..] => engine.session(sid.to_owned())
@@ -1490,12 +2058,13 @@ async fn send_html_page(
   conn : @http.ServerConnection,
   html : String,
   cookie~ : String? = None,
+  csp~ : String = "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
 ) -> Unit {
   let headers : Map[@http.CaseInsensitiveString, String] = {
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-store",
     "Connection": "close",
-    "Content-Security-Policy": "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "Content-Security-Policy": csp,
     "Referrer-Policy": "no-referrer",
   }
   if cookie is Some(value) {
@@ -1574,12 +2143,19 @@ fn device_result_page(title : String, message : String) -> String {
 }
 
 ///|
-fn session_cookie(sid : String) -> String {
-  "moon_oidc=" +
-  random_id() +
-  ":" +
-  sid +
-  "; HttpOnly; SameSite=Lax; Path=/; Max-Age=28800"
+fn session_cookie(sid : String, name~ : String, flags~ : String) -> String {
+  name + "=" + random_id() + ":" + sid + flags
+}
+
+///|
+/// The SameSite attribute spelling the browser expects from the configured
+/// lowercase value.
+fn same_site_label(value : String) -> String {
+  match value {
+    "strict" => "Strict"
+    "none" => "None"
+    _ => "Lax"
+  }
 }
 
 ///|
@@ -1591,6 +2167,8 @@ async fn complete_device_approval(
   fields : Form,
   session : @oidc.Session?,
   device_path~ : String = "/device",
+  cookie_name~ : String = "_session",
+  cookie_flags~ : String = "; Path=/; Max-Age=28800; HttpOnly; SameSite=Lax",
 ) -> Unit {
   let decision = fields.get("consent") == Some("yes")
   let (subject, auth_time, opened_sid) = match session {
@@ -1622,7 +2200,8 @@ async fn complete_device_approval(
     engine.device_approve(info.user_code, subject, auth_time, consent=decision) {
     Ok(_) => {
       let cookie = match opened_sid {
-        Some(sid) => Some(session_cookie(sid))
+        Some(sid) =>
+          Some(session_cookie(sid, name=cookie_name, flags=cookie_flags))
         None => None
       }
       if decision {
@@ -2027,14 +2606,51 @@ fn hex_digit(n : Int32) -> Int32 {
 }
 
 ///|
-/// A compact JWT answer (the signed introspection response).
-async fn respond_jwt(conn : @http.ServerConnection, body : String) -> Unit {
+/// A compact JWT answer (signed/encrypted introspection).
+async fn respond_jwt(
+  conn : @http.ServerConnection,
+  body : String,
+  content_type~ : String = "application/jwt",
+) -> Unit {
   conn.send_response(200, "OK", extra_headers={
-    "Content-Type": "application/jwt",
+    "Content-Type": content_type,
     "Cache-Control": "no-store",
     "Connection": "close",
     "X-Content-Type-Options": "nosniff",
   })
+  conn.write(@utf8.encode(body))
+  conn.end_response()
+}
+
+///|
+/// Whether an Accept header negotiates the RFC 9701 JWT introspection shape.
+/// JSON stays the default unless the client explicitly names the JWT media type.
+fn accepts_introspection_jwt(accept : String) -> Bool {
+  accept.to_lower().contains("application/token-introspection+jwt")
+}
+
+///|
+/// A JWT response with caller-supplied extra headers (UserInfo CORS). The caller
+/// owns the map and must not reuse it after the response.
+async fn send_jwt_with_headers(
+  conn : @http.ServerConnection,
+  code : Int32,
+  body : String,
+  headers : Map[@http.CaseInsensitiveString, String],
+) -> Unit {
+  headers["Content-Type"] = "application/jwt; charset=utf-8"
+  headers["Cache-Control"] = "no-store"
+  headers["Connection"] = "close"
+  headers["X-Content-Type-Options"] = "nosniff"
+  conn.send_response(
+    code,
+    if code == 200 {
+      "OK"
+    } else {
+      "Error"
+    },
+    extra_headers=headers,
+  )
   conn.write(@utf8.encode(body))
   conn.end_response()
 }
@@ -2059,13 +2675,215 @@ async fn respond(
   code : Int32,
   body : Json,
 ) -> Unit {
-  conn.send_response(code, if code == 200 { "OK" } else { "Error" }, extra_headers={
-    "Content-Type": "application/json; charset=utf-8",
-    "Cache-Control": "no-store",
-    "Connection": "close",
-    "X-Content-Type-Options": "nosniff",
-  })
+  send_json_with_headers(conn, code, body, Map([]))
+}
+
+///|
+/// A JSON answer with caller-supplied extra headers (CORS on UserInfo). The
+/// caller owns the map and must not reuse it after the response.
+async fn send_json_with_headers(
+  conn : @http.ServerConnection,
+  code : Int32,
+  body : Json,
+  headers : Map[@http.CaseInsensitiveString, String],
+) -> Unit {
+  headers["Content-Type"] = "application/json; charset=utf-8"
+  headers["Cache-Control"] = "no-store"
+  headers["Connection"] = "close"
+  headers["X-Content-Type-Options"] = "nosniff"
+  conn.send_response(
+    code,
+    if code == 200 {
+      "OK"
+    } else {
+      "Error"
+    },
+    extra_headers=headers,
+  )
   conn.write(@utf8.encode(body.stringify()))
+  conn.end_response()
+}
+
+///|
+/// UserInfo parameters for one request: GET reads the query string, POST reads the
+/// form body (OIDC Core 5.3.1). `access_token` is only accepted from the body;
+/// upstream ignores query-string tokens unless query tokens are enabled.
+struct UserInfoParameters {
+  scope : String?
+  claims : String?
+  access_token : String?
+}
+
+///|
+fn parse_userinfo_parameters(
+  raw : String,
+  allow_access_token~ : Bool,
+) -> UserInfoParameters raise BadInput {
+  let mut scope : String? = None
+  let mut claims : String? = None
+  let mut access_token : String? = None
+  if raw.is_empty() {
+    return { scope, claims, access_token, }
+  }
+  for part in raw.split("&") {
+    if part.is_empty() {
+      continue
+    }
+    let segment = part.to_owned()
+    let (key_part, value_part) = match segment.split_once("=") {
+      Some((key, value)) => (key, value)
+      None => (segment[:].to_owned(), "")
+    }
+    let key = form_decode(key_part.to_owned())
+    let value = form_decode(value_part.to_owned())
+    if key == "scope" {
+      guard scope is None else {
+        raise BadInput("'scope' parameter must not be provided twice")
+      }
+      scope = Some(value)
+    } else if key == "claims" {
+      guard claims is None else {
+        raise BadInput("'claims' parameter must not be provided twice")
+      }
+      claims = Some(value)
+    } else if key == "access_token" && allow_access_token {
+      guard access_token is None else {
+        raise BadInput("'access_token' parameter must not be provided twice")
+      }
+      access_token = Some(value)
+    }
+  }
+  { scope, claims, access_token, }
+}
+
+///|
+/// RFC 6750 §2.1: the Authorization header is `Bearer <token>` (or `DPoP <token>`
+/// when a DPoP proof accompanies it), with an ASCII case-insensitive scheme and any
+/// number of separating spaces, as upstream's bearer parser accepts.
+fn userinfo_header_token(
+  header : String?,
+  has_dpop_proof : Bool,
+) -> Result[String?, String] {
+  match header {
+    None => Ok(None)
+    Some(raw) => {
+      let trimmed = raw.trim().to_owned()
+      if trimmed.is_empty() {
+        return Ok(None)
+      }
+      let parts = trimmed.split(" ").filter(part => !part.is_empty()).collect()
+      guard parts.length() == 2 else {
+        return Err("invalid authorization header value format")
+      }
+      let scheme = parts[0].to_owned().to_lower()
+      let token = parts[1].to_owned()
+      if scheme == "dpop" {
+        guard has_dpop_proof else { return Err("`DPoP` header not provided") }
+        Ok(Some(token))
+      } else if scheme == "bearer" {
+        guard !has_dpop_proof else {
+          return Err(
+            "authorization header scheme must be `DPoP` when DPoP is used",
+          )
+        }
+        Ok(Some(token))
+      } else {
+        Err("authorization header scheme must be `Bearer`")
+      }
+    }
+  }
+}
+
+///|
+/// Upstream's default clientBasedCORS for the userinfo route: the browser Origin
+/// must be the origin of one of the client's registered redirect URIs, and the
+/// opaque `null` origin is always refused.
+fn cors_origin_allowed(origin : String, redirect_uris : Array[String]) -> Bool {
+  !origin.is_empty() &&
+  origin != "null" &&
+  redirect_uris.any(uri => @oidc.origin_of(uri) == origin)
+}
+
+///|
+/// Non-preflight CORS headers for the userinfo route (upstream's `CORS.userinfo`).
+/// The caller removes `Access-Control-Allow-Origin` when the token's client does
+/// not allow the browser origin.
+fn userinfo_cors_headers(
+  provider : @oidc.Provider,
+  origin : String,
+) -> Map[@http.CaseInsensitiveString, String] {
+  let headers : Map[@http.CaseInsensitiveString, String] = Map([])
+  headers["Vary"] = "Origin"
+  headers["Access-Control-Allow-Origin"] = if origin.is_empty() {
+    "*"
+  } else {
+    origin
+  }
+  headers["Access-Control-Expose-Headers"] = if provider.require_dpop_nonce() {
+    "DPoP-Nonce,WWW-Authenticate"
+  } else {
+    "WWW-Authenticate"
+  }
+  headers
+}
+
+///|
+/// The OPTIONS preflight answer: upstream's shared CORS middleware sets
+/// `Access-Control-Max-Age: 3600`, `Access-Control-Allow-Methods: GET,POST`, and
+/// echoes a requested header list. Without `Access-Control-Request-Method` it is
+/// not a preflight and carries only `Vary: Origin`.
+fn userinfo_preflight_headers(
+  origin : String,
+  request_method : String?,
+  request_headers : String?,
+) -> Map[@http.CaseInsensitiveString, String] {
+  let headers : Map[@http.CaseInsensitiveString, String] = Map([])
+  headers["Vary"] = "Origin"
+  match request_method {
+    Some(_) => {
+      headers["Access-Control-Allow-Origin"] = if origin.is_empty() {
+        "*"
+      } else {
+        origin
+      }
+      headers["Access-Control-Max-Age"] = "3600"
+      headers["Access-Control-Allow-Methods"] = "GET,POST"
+      match request_headers {
+        Some(value) => headers["Access-Control-Allow-Headers"] = value
+        None => ()
+      }
+    }
+    None => ()
+  }
+  headers
+}
+
+///|
+/// A UserInfo failure: JSON error document plus the RFC 6750 challenge and the
+/// CORS headers already computed for this request.
+async fn respond_userinfo_json_error(
+  conn : @http.ServerConnection,
+  status : Int32,
+  status_text : String,
+  challenge : String,
+  error : String,
+  description : String,
+  headers : Map[@http.CaseInsensitiveString, String],
+) -> Unit {
+  headers["Content-Type"] = "application/json"
+  headers["Cache-Control"] = "no-store"
+  headers["Connection"] = "close"
+  headers["X-Content-Type-Options"] = "nosniff"
+  headers["WWW-Authenticate"] = challenge
+  conn.send_response(status, status_text, extra_headers=headers)
+  conn.write(
+    @utf8.encode(
+      Json::object({
+        "error": Json::string(error),
+        "error_description": Json::string(description),
+      }).stringify(),
+    ),
+  )
   conn.end_response()
 }
 
@@ -2149,22 +2967,21 @@ async fn respond_dpop_nonce(
   status : Int32,
   nonce : String,
   message : String,
+  extra_headers~ : Map[@http.CaseInsensitiveString, String]? = None,
 ) -> Unit {
+  let headers : Map[@http.CaseInsensitiveString, String] = match extra_headers {
+    Some(existing) => existing
+    None => Map([])
+  }
+  headers["Content-Type"] = "application/json; charset=utf-8"
+  headers["Cache-Control"] = "no-store"
+  headers["Connection"] = "close"
+  headers["DPoP-Nonce"] = nonce
   if status == 401 {
-    conn.send_response(status, "Unauthorized", extra_headers={
-      "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "no-store",
-      "Connection": "close",
-      "DPoP-Nonce": nonce,
-      "WWW-Authenticate": @oidc.dpop_nonce_challenge(status),
-    })
+    headers["WWW-Authenticate"] = @oidc.dpop_nonce_challenge(status)
+    conn.send_response(status, "Unauthorized", extra_headers=headers)
   } else {
-    conn.send_response(status, "Bad Request", extra_headers={
-      "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "no-store",
-      "Connection": "close",
-      "DPoP-Nonce": nonce,
-    })
+    conn.send_response(status, "Bad Request", extra_headers=headers)
   }
   conn.write(
     @utf8.encode(

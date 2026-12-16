@@ -199,6 +199,9 @@ fn AuthorizationServer::cleanup_device(self : AuthorizationServer) -> Unit {
                 key.split(":").collect()[1:].join(":"),
                 grant.user_code,
               )
+              self.tell("device_code.destroyed", data={
+                "client_id": Json::string(grant.client_id),
+              })
             }
           None => (self.store.delete)(key)
         }
@@ -300,6 +303,7 @@ pub fn AuthorizationServer::device_authorize(
   }
   (self.store.put)(device_key(device_code), device_entry(grant))
   (self.store.put)(user_code_key(user_code), Json::string(device_code))
+  self.tell("device_code.saved", data={ "client_id": Json::string(client_id) })
   Ok({
     "device_code": Json::string(device_code),
     "user_code": Json::string(user_code),
@@ -349,6 +353,9 @@ pub fn AuthorizationServer::device_approve(
   }
   if grant.expires <= (self.clock)() {
     self.delete_device(device_code, grant.user_code)
+    self.tell("device_code.destroyed", data={
+      "client_id": Json::string(grant.client_id),
+    })
     return Err(oauth_error("expired_token", "The user code has expired"))
   }
   guard grant.status == "pending" else {
@@ -427,6 +434,11 @@ fn AuthorizationServer::issue_grant_tokens(
     store_key("refresh", refresh_token),
     refresh_entry(refresh_token, refresh_grant),
   )
+  self.tell("refresh_token.saved", data={
+    "client_id": Json::string(client_id),
+    "subject": Json::string(subject),
+    "grant_id": Json::string(family),
+  })
   let token_type = if jkt is Some(_) { "DPoP" } else { "Bearer" }
   let fields : Map[String, Json] = {
     "access_token": Json::string(access_token),
@@ -443,6 +455,20 @@ fn AuthorizationServer::issue_grant_tokens(
       "iat": Json::number(now.to_double()),
       "exp": Json::number((now + self.ttl().id_token).to_double()),
       "auth_time": Json::number(auth_time.to_double()),
+    }
+    let include_scope_claims = !self.provider.conform_id_token_claims() ||
+      !self.provider.features().userinfo() ||
+      !resources.is_empty()
+    if include_scope_claims {
+      match self.accounts.claims(subject, scopes) {
+        Some(available) =>
+          for name, value in available {
+            if !claims.contains(name) {
+              claims[name] = value
+            }
+          }
+        None => ()
+      }
     }
     let id_token = match
       self.seal_id_token(client_id, (self.sign)(Json::object(claims))) {
@@ -497,6 +523,9 @@ pub fn AuthorizationServer::device_token(
   let now = (self.clock)()
   if grant.expires <= now {
     self.delete_device(device_code, grant.user_code)
+    self.tell("device_code.destroyed", data={
+      "client_id": Json::string(grant.client_id),
+    })
     return Err(oauth_error("expired_token", "The device code has expired"))
   }
   if now < grant.last_poll + grant.interval {
@@ -529,6 +558,9 @@ pub fn AuthorizationServer::device_token(
         )
       }
       self.delete_device(device_code, current.user_code)
+      self.tell("device_code.consumed", data={
+        "client_id": Json::string(client_id),
+      })
       self.issue_grant_tokens(
         client_id,
         subject,

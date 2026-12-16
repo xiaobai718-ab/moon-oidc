@@ -210,3 +210,17 @@ test "ID Token NumericDate values are JSON numbers" {
     fields.get("auth_time") is Some(Number(1000, ..)),
   )
 }
+
+///|
+test "an access token names its owning client for host policy" {
+  let engine = test_engine(Ref(1000L))
+  let code = issue_code(engine)
+  let tokens = engine
+    .exchange(code, "demo-web", valid_request().redirect_uri, verifier)
+    .unwrap()
+  guard tokens is { "access_token": String(token), .. } else {
+    fail("expected an access token")
+  }
+  assert_eq(engine.access_token_client_id(token), Some("demo-web"))
+  assert_eq(engine.access_token_client_id("not-a-token"), None)
+}

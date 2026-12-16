@@ -16,6 +16,9 @@ pub struct Features {
   priv registration_management : Bool
   priv rp_initiated_logout : Bool
   priv backchannel_logout : Bool
+  priv jwt_userinfo : Bool
+  priv jwt_introspection : Bool
+  priv web_message_response_mode : Bool
 }
 
 ///|
@@ -32,6 +35,9 @@ pub fn Features::default() -> Features {
     registration_management: true,
     rp_initiated_logout: true,
     backchannel_logout: true,
+    jwt_userinfo: true,
+    jwt_introspection: true,
+    web_message_response_mode: true,
   }
 }
 
@@ -48,11 +54,27 @@ pub fn Features::new(
   registration_management~ : Bool? = None,
   rp_initiated_logout~ : Bool? = None,
   backchannel_logout~ : Bool? = None,
+  jwt_userinfo~ : Bool? = None,
+  jwt_introspection~ : Bool? = None,
+  web_message_response_mode~ : Bool? = None,
 ) -> Result[Features, String] {
   let base = Features::default()
+  let userinfo_value = userinfo.unwrap_or(base.userinfo)
+  let introspection_value = introspection.unwrap_or(base.introspection)
+  // The dependent switches follow their parent when not named: turning UserInfo
+  // or introspection off must not require naming them too, while explicitly
+  // enabling one without its parent is still refused below.
+  let jwt_userinfo_value = match jwt_userinfo {
+    Some(value) => value
+    None => base.jwt_userinfo && userinfo_value
+  }
+  let jwt_introspection_value = match jwt_introspection {
+    Some(value) => value
+    None => base.jwt_introspection && introspection_value
+  }
   let table : Features = {
-    userinfo: userinfo.unwrap_or(base.userinfo),
-    introspection: introspection.unwrap_or(base.introspection),
+    userinfo: userinfo_value,
+    introspection: introspection_value,
     revocation: revocation.unwrap_or(base.revocation),
     device_flow: device_flow.unwrap_or(base.device_flow),
     ciba: ciba.unwrap_or(base.ciba),
@@ -65,11 +87,24 @@ pub fn Features::new(
     ),
     rp_initiated_logout: rp_initiated_logout.unwrap_or(base.rp_initiated_logout),
     backchannel_logout: backchannel_logout.unwrap_or(base.backchannel_logout),
+    jwt_userinfo: jwt_userinfo_value,
+    jwt_introspection: jwt_introspection_value,
+    web_message_response_mode: web_message_response_mode.unwrap_or(
+      base.web_message_response_mode,
+    ),
   }
   // Registration management is defined as operations on registered clients: without the
   // registration endpoint there is nothing to manage.
   guard !table.registration_management || table.registration else {
     return Err("registrationManagement requires registration")
+  }
+  guard !table.jwt_userinfo || table.userinfo else {
+    return Err("jwtUserinfo is only available in conjunction with userinfo")
+  }
+  guard !table.jwt_introspection || table.introspection else {
+    return Err(
+      "jwtIntrospection is only available in conjunction with introspection",
+    )
   }
   Ok(table)
 }
@@ -125,6 +160,21 @@ pub fn Features::backchannel_logout(self : Features) -> Bool {
 }
 
 ///|
+pub fn Features::jwt_userinfo(self : Features) -> Bool {
+  self.jwt_userinfo
+}
+
+///|
+pub fn Features::jwt_introspection(self : Features) -> Bool {
+  self.jwt_introspection
+}
+
+///|
+pub fn Features::web_message_response_mode(self : Features) -> Bool {
+  self.web_message_response_mode
+}
+
+///|
 /// JSON form, for diagnostics.
 pub fn Features::to_json(self : Features) -> Json {
   {
@@ -140,5 +190,8 @@ pub fn Features::to_json(self : Features) -> Json {
     "registrationManagement": Json::boolean(self.registration_management),
     "rpInitiatedLogout": Json::boolean(self.rp_initiated_logout),
     "backchannelLogout": Json::boolean(self.backchannel_logout),
+    "jwtUserinfo": Json::boolean(self.jwt_userinfo),
+    "jwtIntrospection": Json::boolean(self.jwt_introspection),
+    "webMessageResponseMode": Json::boolean(self.web_message_response_mode),
   }
 }

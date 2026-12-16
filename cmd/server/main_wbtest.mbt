@@ -53,6 +53,7 @@ test "form_post rendering escapes parameters" {
     redirect_uri: "http://127.0.0.1:8080/cb?a=1&b=2",
     parameters: [("code", "a&b"), ("state", "<x>")],
     mode: @oidc.response_mode_form_post,
+    status: 200,
   }
   let page = form_post_page(response)
   assert_true(page.contains("action=\"http://127.0.0.1:8080/cb?a=1&amp;b=2\""))
@@ -70,6 +71,7 @@ test "authorization locations use query or fragment and keep existing query" {
     redirect_uri: "http://127.0.0.1:8080/cb?x=1",
     parameters: [("code", "a&b"), ("state", "s")],
     mode: @oidc.response_mode_query,
+    status: 200,
   }
   assert_eq(
     authorization_location(query_response),
@@ -79,6 +81,7 @@ test "authorization locations use query or fragment and keep existing query" {
     redirect_uri: "http://127.0.0.1:8080/cb?x=1",
     parameters: [("code", "c"), ("id_token", "i")],
     mode: @oidc.response_mode_fragment,
+    status: 200,
   }
   assert_eq(
     authorization_location(fragment_response),
@@ -119,6 +122,11 @@ test "request_uri parameters cannot be tampered with at authorize" {
     client_notification_endpoint: None,
     id_token_encrypted_response_alg: None,
     introspection_signed_response_alg: None,
+    userinfo_signed_response_alg: None,
+    userinfo_encrypted_response_alg: None,
+    userinfo_encrypted_response_enc: None,
+    introspection_encrypted_response_alg: None,
+    introspection_encrypted_response_enc: None,
     id_token_encrypted_response_enc: None,
   }
   let provider = @oidc.Provider::new("https://id.example.com", [client]).unwrap()
@@ -633,6 +641,11 @@ fn logout_client() -> @oidc.Client {
     client_notification_endpoint: None,
     id_token_encrypted_response_alg: None,
     introspection_signed_response_alg: None,
+    userinfo_signed_response_alg: None,
+    userinfo_encrypted_response_alg: None,
+    userinfo_encrypted_response_enc: None,
+    introspection_encrypted_response_alg: None,
+    introspection_encrypted_response_enc: None,
     id_token_encrypted_response_enc: None,
   }
 }
@@ -690,4 +703,193 @@ test "a post_logout_redirect_uri must be one the client registered" {
   assert_false(post_logout_target_allowed(provider, Some("demo-web"), None))
   // Ending a session without a redirect needs neither.
   assert_true(post_logout_target_allowed(provider, None, None))
+}
+
+///|
+test "userinfo header parsing is case-insensitive and rejects malformed schemes" {
+  assert_true(userinfo_header_token(None, false) is Ok(None))
+  assert_true(userinfo_header_token(Some(""), false) is Ok(None))
+  assert_true(
+    userinfo_header_token(Some("bearer token-1"), false) is Ok(Some("token-1")),
+  )
+  // RFC 6750 / upstream bearer parser: scheme case and repeated ASCII spaces are fine.
+  assert_true(
+    userinfo_header_token(Some("BEARER    token-2"), false)
+    is Ok(Some("token-2")),
+  )
+  assert_true(
+    userinfo_header_token(Some("DPoP token-3"), true) is Ok(Some("token-3")),
+  )
+  // A DPoP scheme needs the proof header; a proof header needs the DPoP scheme.
+  assert_true(
+    userinfo_header_token(Some("DPoP token-4"), false)
+    is Err("`DPoP` header not provided"),
+  )
+  assert_true(userinfo_header_token(Some("Bearer token-5"), true) is Err(_))
+  assert_true(userinfo_header_token(Some("Basic token-6"), false) is Err(_))
+  assert_true(userinfo_header_token(Some("Bearer"), false) is Err(_))
+  assert_true(userinfo_header_token(Some("Bearer a b"), false) is Err(_))
+}
+
+///|
+test "userinfo POST parameters carry an access token and reject duplicates" {
+  let post = parse_userinfo_parameters(
+    "scope=openid%20profile&access_token=body-token&claims=%7B%7D",
+    allow_access_token=true,
+  )
+  assert_eq(post.scope, Some("openid profile"))
+  assert_eq(post.claims, Some("{}"))
+  assert_eq(post.access_token, Some("body-token"))
+  // A query-string token is ignored by default, including an empty value.
+  let query = parse_userinfo_parameters(
+    "scope=openid&access_token=first&access_token=second",
+    allow_access_token=false,
+  )
+  assert_eq(query.scope, Some("openid"))
+  assert_eq(query.access_token, None)
+  // A duplicated body access_token or scope is an invalid_request.
+  let duplicate_token = Ref("")
+  (parse_userinfo_parameters(
+    "access_token=first&access_token=second",
+    allow_access_token=true,
+  )
+  |> ignore) catch {
+    BadInput(message) => duplicate_token.val = message
+  }
+  assert_eq(
+    duplicate_token.val,
+    "'access_token' parameter must not be provided twice",
+  )
+  let duplicate_scope = Ref(false)
+  (parse_userinfo_parameters(
+    "scope=openid&scope=openid",
+    allow_access_token=true,
+  )
+  |> ignore) catch {
+    BadInput(_) => duplicate_scope.val = true
+  }
+  assert_true(duplicate_scope.val)
+  // An empty body is fine, as upstream parses it to an empty object.
+  let empty = parse_userinfo_parameters("", allow_access_token=true)
+  assert_eq(empty.access_token, None)
+  // With acceptQueryParamAccessTokens on, a query token is parsed too.
+  let allowed_query = parse_userinfo_parameters(
+    "scope=openid&access_token=query-token",
+    allow_access_token=true,
+  )
+  assert_eq(allowed_query.access_token, Some("query-token"))
+}
+
+///|
+test "introspection JWT content negotiation recognizes the RFC 9701 media type" {
+  assert_true(accepts_introspection_jwt("application/token-introspection+jwt"))
+  assert_true(
+    accepts_introspection_jwt(
+      "application/json, Application/Token-Introspection+JWT; q=0.9",
+    ),
+  )
+  assert_false(accepts_introspection_jwt(""))
+  assert_false(accepts_introspection_jwt("application/json"))
+}
+
+///|
+test "userinfo CORS follows the client's redirect origins and upstream profiles" {
+  let redirects = [
+    "http://127.0.0.1:8080/callback", "https://rp.example.com/cb?x=1",
+  ]
+  assert_true(cors_origin_allowed("http://127.0.0.1:8080", redirects))
+  assert_true(cors_origin_allowed("https://rp.example.com", redirects))
+  assert_false(cors_origin_allowed("https://evil.example", redirects))
+  // Upstream's default clientBasedCORS refuses opaque origins.
+  assert_false(cors_origin_allowed("null", redirects))
+  assert_false(cors_origin_allowed("", redirects))
+  let preflight = userinfo_preflight_headers(
+    "https://rp.example.com",
+    Some("GET"),
+    Some("authorization,dpop"),
+  )
+  assert_eq(
+    preflight.get("Access-Control-Allow-Origin"),
+    Some("https://rp.example.com"),
+  )
+  assert_eq(preflight.get("Access-Control-Max-Age"), Some("3600"))
+  assert_eq(preflight.get("Access-Control-Allow-Methods"), Some("GET,POST"))
+  assert_eq(
+    preflight.get("Access-Control-Allow-Headers"),
+    Some("authorization,dpop"),
+  )
+  assert_eq(preflight.get("Vary"), Some("Origin"))
+  // An OPTIONS without Access-Control-Request-Method is not a preflight.
+  let bare = userinfo_preflight_headers("https://rp.example.com", None, None)
+  assert_eq(bare.get("Access-Control-Allow-Origin"), None)
+  assert_eq(bare.get("Vary"), Some("Origin"))
+  let provider = @oidc.Provider::new("https://id.example.com", [logout_client()]).unwrap()
+  let headers = userinfo_cors_headers(provider, "http://127.0.0.1:8080")
+  assert_eq(
+    headers.get("Access-Control-Allow-Origin"),
+    Some("http://127.0.0.1:8080"),
+  )
+  assert_eq(
+    headers.get("Access-Control-Expose-Headers"),
+    Some("WWW-Authenticate"),
+  )
+  assert_eq(headers.get("Vary"), Some("Origin"))
+  let wildcard = userinfo_cors_headers(provider, "")
+  assert_eq(wildcard.get("Access-Control-Allow-Origin"), Some("*"))
+  // With DPoP nonce required, the browser must be able to read the nonce.
+  let nonce_provider = @oidc.Provider::new(
+    "https://id.example.com",
+    [logout_client()],
+    require_dpop_nonce=true,
+  ).unwrap()
+  assert_eq(
+    userinfo_cors_headers(nonce_provider, "http://127.0.0.1:8080").get(
+      "Access-Control-Expose-Headers",
+    ),
+    Some("DPoP-Nonce,WWW-Authenticate"),
+  )
+}
+
+///|
+test "web_message page escapes script data and keeps numeric expires_in" {
+  let response : @oidc.AuthorizationResponse = {
+    redirect_uri: "http://127.0.0.1:8080/cb",
+    parameters: [
+      ("state", "</script><img src=x onerror=alert(1)>&"),
+      ("expires_in", "3600"),
+    ],
+    mode: @oidc.response_mode_web_message,
+    status: 200,
+  }
+  let page = web_message_page(response)
+  assert_true(page.contains("\"expires_in\":3600"))
+  assert_false(page.contains("<img"))
+  assert_false(page.contains("</script><"))
+  assert_true(page.contains("\\u003C/script\\u003E"))
+  // The page's one script block is the one we render.
+  assert_eq(page.split("</script>").collect().length(), 2)
+  assert_eq(script_safe_json("\"<>&\""), "\"\\u003C\\u003E\\u0026\"")
+}
+
+///|
+test "interaction page renders login and consent forms with an abort link" {
+  let login : @oidc.InteractionDetails = {
+    id: "uid-1",
+    prompt: "login",
+    client_id: "demo-web",
+    scopes: ["openid", "profile"],
+    state: Some("s"),
+    redirect_uri: "http://127.0.0.1:8080/callback",
+    reasons: ["login_required"],
+  }
+  let login_page = interaction_page(login)
+  assert_true(login_page.contains("action='/interaction/uid-1'"))
+  assert_true(login_page.contains("name='username'"))
+  assert_true(login_page.contains("name='password'"))
+  assert_true(login_page.contains("href='/interaction/uid-1/abort'"))
+  let consent : @oidc.InteractionDetails = { ..login, prompt: "consent", }
+  let consent_page = interaction_page(consent)
+  assert_true(consent_page.contains("name='prompt' value='consent'"))
+  assert_true(consent_page.contains("允许此应用"))
+  assert_true(consent_page.contains("href='/interaction/uid-1/abort'"))
 }

@@ -14,6 +14,11 @@ fn demo_client() -> Client {
     client_notification_endpoint: None,
     id_token_encrypted_response_alg: None,
     introspection_signed_response_alg: None,
+    userinfo_signed_response_alg: None,
+    userinfo_encrypted_response_alg: None,
+    userinfo_encrypted_response_enc: None,
+    introspection_encrypted_response_alg: None,
+    introspection_encrypted_response_enc: None,
     id_token_encrypted_response_enc: None,
   }
 }
@@ -234,7 +239,8 @@ test "metadata reports configured issuer scopes and only supported grants" {
     "code", "code id_token", "code token", "code id_token token", "id_token", "none",
   ])
   assert_eq(fields["response_modes_supported"], [
-    "query", "fragment", "form_post", "query.jwt", "fragment.jwt", "form_post.jwt",
+    "query", "fragment", "form_post", "web_message", "jwt", "query.jwt", "fragment.jwt",
+    "form_post.jwt", "web_message.jwt",
   ])
   assert_eq(fields["authorization_signing_alg_values_supported"], ["RS256"])
   assert_eq(fields["scopes_supported"], ["email", "openid", "profile"])

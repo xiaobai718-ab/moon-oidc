@@ -80,6 +80,7 @@
 | 3.1.2.1 | hybrid 响应类型无序集合 | `hybrid response types are order independent and modes are checked` | ✅ |
 | 5.3.1 | UserInfo 只接受带 `openid` scope 的令牌 | `userinfo requires a token issued with the openid scope`（`s8_wbtest.mbt`）、`userinfo maps scope failures to 403 and malformed requests to 400`（`cmd/server`） | ✅ |
 | 5.3.1 | UserInfo `scope` 参数收窄返回的 claims；请求未授权的 scope → `insufficient_scope`（403，描述里点名缺失项）；非法字符/空值 → `invalid_request`（400） | `userinfo narrows its claims to the requested scope`、`userinfo rejects a scope the token was not granted`、`userinfo rejects a malformed scope parameter`（`s14_wbtest.mbt`） | ✅ |
+| 5.3.1 | UserInfo GET/POST/OPTIONS：POST 从 `application/x-www-form-urlencoded` 体读取 `access_token`/`scope`/`claims`；同一 token 同时来自头和体 → `invalid_request`；OPTIONS 预检返回上游的 CORS 头；默认 `clientBasedCORS` 只允许该令牌所属客户端 redirect URI 的 origin，`null` 与未知 origin → 400 且不带 ACAO | `userinfo header parsing is case-insensitive and rejects malformed schemes`、`userinfo POST parameters carry an access token and reject duplicates`、`userinfo CORS follows the client's redirect origins and upstream profiles`（`cmd/server/main_wbtest.mbt`）；`userinfo.post_body_token`、`userinfo.post_two_mechanisms_rejected`、`userinfo.cors_preflight`、`userinfo.cors_allowed_origin`、`userinfo.cors_disallowed_origin`、`userinfo.cors_null_origin_rejected`（`tests/differential/run.mbtx`） | ✅ |
 | 5.3.2 | 无效/过期令牌 → `invalid_token` | `valid token grants access until expiry` | ✅ |
 | 5.4 | 按授权 scope 过滤 claims | `userinfo releases only authorized scope claims`、`profile claims follow the granted scopes of that user` | ✅ |
 | 5.5 | `claims` 请求参数：只返回 `userinfo` 成员里点名的 claim（`sub` 总是返回）；空成员表示“没点名”，仍按 scope 返回；`essential` 且无法提供时 `invalid_request`；形状错误同样 `invalid_request`。与授权端点共用 `parse_claims_parameter`/`select_claims`，两个入口接受与拒绝的文档集合一致 | `userinfo returns only the claims the caller asked for`（`s14_wbtest.mbt`）、`both endpoints accept and refuse the same claims documents`、`an empty member asks for nothing, so the scoped claims still come back`（`s44_wbtest.mbt`） | ✅ |
@@ -192,6 +193,9 @@
 | Back-Channel Logout §2.6 | 注销后会话失效 | 同测试 | ✅ |
 | RP-Initiated Logout §2 | `id_token_hint` 验签、issuer、过期 | `id_token_hint verifies signature issuer and expiry`（`cmd/server`） | ✅ |
 | RP-Initiated Logout §2 | `post_logout_redirect_uri` 必须已登记：未登记的值、未知客户端、只给出其中一项都拒绝 | `a post_logout_redirect_uri must be one the client registered`（`cmd/server`） | ✅ |
+| RP-Initiated Logout §2 | GET `/session/end` 渲染带 XSRF 的确认页；无浏览器会话时自动提交确认表单 | `logout confirm page posts the xsrf secret and offers both choices`、`logged-out logout request auto-submits the confirm form`（`cmd/server`）、`end_session.confirm_page`、`end_session.logged_out_autosubmits`（`tests/differential/run.mbtx`） | ✅ |
+| RP-Initiated Logout §2 | POST `/session/end/confirm` 校验 XSRF；`logout` 为真时结束会话并 303 到已登记地址（带 `state`）或 success 路由；不带 `logout` 时保留会话并转发 `client_id` | `end_session.confirm_requires_xsrf`、`end_session.confirm_redirects_with_state`、`end_session.confirm_ends_session`、`end_session.partial_logout_keeps_session`（`tests/differential/run.mbtx`） | ✅ |
+| RP-Initiated Logout §2 | GET `/session/end/success` 渲染成功页并可点名客户端 | `logout success page names a client and escapes it`（`cmd/server`）、`end_session.success_page`（`tests/differential/run.mbtx`） | ✅ |
 | — | 会话/同意跨重启保留 | `sessions and consents survive a restart` | ✅ |
 | OIDC Session Management / `session_bound_tokens` | 开启后，带 `sid` 的 access/refresh 令牌随浏览器会话结束而失效（`/me` 返回 `invalid_token`、刷新返回 `invalid_grant`、内省 `active:false`）；不开时保持“退出只结束会话”的旧语义 | `a session-bound token stops working when the session ends`、`without session binding a token outlives the browser session`（`s21_wbtest.mbt`） | ✅ |
 
@@ -266,6 +270,22 @@
 | — | Discovery 发布可用算法 | 同上（`id_token_encryption_*_values_supported`） | ✅ |
 | — | 动态注册的客户端可声明加密 ID Token（`id_token_encrypted_response_alg`/`_enc` + `jwks`），响应元数据回显 | `a registered client can ask for an encrypted ID Token`（`s5_wbtest.mbt`） | ✅ |
 
+
+### 2.15 JWT 响应 profile、配置开关与 ID Token 声明一致性
+
+| 条款 | 要求 | 证据 | 状态 |
+| --- | --- | --- | --- |
+| OIDC Core 5.3.2 | 客户端登记 `userinfo_signed_response_alg` 时 UserInfo 返回签名 JWT（同一份 claims 加 `iss`/`aud`/`iat`/`exp`，`exp` 为 Access Token 到期）；登记 `userinfo_encrypted_response_alg/_enc` 时再加密为 JWE，加密时签名算法必填且需要公钥；发现文档发布算法集 | `jwtUserinfo signs the UserInfo response and advertises its algorithms`、`jwtUserinfo encryption seals the signed response to the client key`、`UserInfo JWT configuration is validated, registered and echoed`、`jwtUserinfo and jwtIntrospection feature switches depend on their parents`（`s46_wbtest.mbt`） | ✅ |
+| RFC 9701 | 客户端登记 `introspection_signed_response_alg`/加密元数据且请求带 `Accept: application/token-introspection+jwt` 时，内省响应为 JWT：头部 `typ=token-introspection+jwt`、payload 含 `token_introspection` 与 `iss`/`aud`/`iat`，媒体类型 `application/token-introspection+jwt`；未协商时仍返回 JSON；要求加密的客户端缺少该 Accept 值返回 `invalid_request`；加密配置在注册阶段校验 | `a client that asked for signed introspection gets a JWT`、`introspection is JSON unless the request negotiates the JWT media type`、`a client requiring encrypted introspection is refused without the JWT Accept`（`s43_wbtest.mbt`）、`introspection encryption metadata is validated and registered`（`s46_wbtest.mbt`）、`introspection JWT content negotiation recognizes the RFC 9701 media type`（`cmd/server/main_wbtest.mbt`） | ✅ |
+| OIDC Core 5.4 / `conformIdTokenClaims` | 默认 true：scope 点名的声明留在 UserInfo，只有 `response_type=id_token`、资源 audience 或禁用 UserInfo 时才进入 ID Token；false 时 ID Token（授权、刷新、device）都包含 scope claims | `conformIdTokenClaims keeps scope claims in UserInfo unless the ID Token needs them`（`s46_wbtest.mbt`） | ✅ |
+| `allowOmittingSingleRegisteredRedirectUri` | 默认 true：只登记一个回调 URI 的客户端可在授权请求省略 `redirect_uri`；token 端点带 S256 PKCE 时可省略；开关关闭或多个回调时报 `redirect_uri is required` | `a single registered redirect_uri may be omitted at authorization and token endpoints`（`s46_wbtest.mbt`） | ✅ |
+| `acceptQueryParamAccessTokens` | 默认 false：`/me` 的 query 里只含 access_token 时忽略；开启后解析 query token | `query access tokens and ID Token claim conformance are configurable`（`s46_wbtest.mbt`）、`userinfo POST parameters carry an access token and reject duplicates`（`cmd/server/main_wbtest.mbt`） | ✅ |
+| `acrValues` / `discovery` | `acr_values` 非空时发布 `acr_values_supported`；`discovery` 追加自定义发现成员，但不覆盖标准派生成员 | `discovery and acrValues extend metadata without overriding derived members`（`s46_wbtest.mbt`） | ✅ |
+| Web Message Response Mode | `response_mode=web_message` 渲染可嵌入 HTML，把 `{type:'authorization_response', response}` postMessage 给 opener/parent；`web_message.jwt` 先按 JARM 封装；错误响应状态 400、`server_error` 500；脚本数据转义 `<>&` 与行分隔符；`web_message_uri` relay 模式拒绝；非 JARM 且不含 ID Token 的响应带 `iss` | `web_message response mode renders the plain and JARM shapes`、`webMessageResponseMode feature switch gates the response mode and discovery`（`s46_wbtest.mbt`）、`web_message page escapes script data and keeps numeric expires_in`（`cmd/server/main_wbtest.mbt`） | ✅ |
+| 开发交互路由（devInteractions） | `/interaction/:uid` GET 渲染登录/同意页、POST 提交密码或同意决定、`/interaction/:uid/abort` 以 `access_denied` 结束交互；交互绑定浏览器 cookie | `interaction details describe login/consent prompts and abort denies`（`s46_wbtest.mbt`）、`interaction page renders login and consent forms with an abort link`（`cmd/server/main_wbtest.mbt`） | ✅ |
+| 路由查找 API | `Provider::path_for` / `Provider::url_for` 覆盖配置化路由名（含带 uid 的 `/interaction/:uid` 与 abort） | `url_for and path_for cover upstream route names`（`s46_wbtest.mbt`） | ✅ |
+| 模型生命周期事件 | 通过 `Provider::on`/`off` 监听器收到上游事件名与 JSON payload（`authorization_code.*`、`access_token.*`、`refresh_token.*`、`session.saved/destroyed`、`interaction.started/ended`、`device_code.*`、`replay_detection.saved`、`grant.revoked` 等），observe 回调保留字符串事件名 | `protocol events cover interaction, session and token lifecycle`（`s46_wbtest.mbt`）、`Provider::on listeners receive lifecycle events with JSON payloads`、`device codes report saved, consumed and destroyed events`、`client assertion replay detection emits saved events`（`s47_wbtest.mbt`） | ✅ |
+| `cookies` 配置 | 顶层 `cookies` 配置会话/交互/resume 名称与 `long`/`short` 的 `httpOnly`/`sameSite`（默认上游 `_session`/`_interaction`/`_interaction_resume`）；非法名称、SameSite 与签名 cookie 的 `keys` 拒绝；宿主按配置命名并清除会话 cookie | `cookies configuration names the session cookie and its attributes`、`invalid cookie configuration is refused`（`s48_wbtest.mbt`） | ✅ |
 
 ### 2.6e OID4VCI（pre-authorized code + JWT-VC / SD-JWT / mdoc）
 
@@ -447,7 +467,7 @@
 ```sh
 moon fmt --check
 moon check --target native --deny-warn
-moon test --target native --deny-warn   # 234 项，含本文引用的全部断言
+moon test --target native --deny-warn   # 292 项，含本文引用的全部断言
 moon build --target native --deny-warn
 ```
 

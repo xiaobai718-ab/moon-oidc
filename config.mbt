@@ -34,6 +34,12 @@ pub(all) struct Client {
   /// When set, this client's introspection answers are signed JWTs (upstream's
   /// `features.jwtIntrospection`).
   introspection_signed_response_alg : String?
+  /// OIDC Core 5.3.2: signed (and optionally encrypted) UserInfo responses.
+  userinfo_signed_response_alg : String?
+  userinfo_encrypted_response_alg : String?
+  userinfo_encrypted_response_enc : String?
+  introspection_encrypted_response_alg : String?
+  introspection_encrypted_response_enc : String?
 }
 
 ///|
@@ -84,7 +90,23 @@ pub struct Provider {
   priv routes : Routes
   /// Feature switches (upstream `configuration.features`).
   priv features : Features
+  /// Supported authentication context class references (upstream `acrValues`).
+  priv acr_values : Array[String]
+  /// Extra discovery members supplied by the deployment (upstream `discovery`).
+  priv discovery : Map[String, Json]
+  /// Upstream default true: a client with one registered redirect URI may omit
+  /// `redirect_uri` from an authorization request.
+  priv allow_omitting_single_registered_redirect_uri : Bool
+  /// Upstream default false: ignore access tokens supplied in a URI query.
+  priv accept_query_param_access_tokens : Bool
+  /// Upstream default true: claims requested through `scope` belong to UserInfo
+  /// unless the response is a front-channel `id_token` or UserInfo is unavailable.
+  priv conform_id_token_claims : Bool
   priv assertion_replays : Map[String, Int64]
+  /// Protocol event listeners (upstream `provider.on(event, listener)`).
+  priv listeners : Map[String, Array[EventListener]]
+  /// Cookie names and attributes (upstream `configuration.cookies`).
+  priv cookies : Cookies
 }
 
 ///|
@@ -131,6 +153,12 @@ pub fn Provider::new(
   ttl~ : Ttl = Ttl::default(),
   routes~ : Routes = Routes::default(),
   features~ : Features = Features::default(),
+  acr_values~ : Array[String] = [],
+  discovery~ : Map[String, Json] = Map([]),
+  allow_omitting_single_registered_redirect_uri~ : Bool = true,
+  accept_query_param_access_tokens~ : Bool = false,
+  conform_id_token_claims~ : Bool = true,
+  cookies~ : Cookies = Cookies::default(),
 ) -> Result[Provider, ConfigError] {
   guard valid_origin(issuer, allow_loopback_http~) else {
     return Err(InvalidIssuer)
@@ -141,6 +169,16 @@ pub fn Provider::new(
     guard valid_resource_uri(resource) else {
       return Err(InvalidConfig("Invalid resource indicator: " + resource))
     }
+  }
+  guard acr_values.all(value => !value.is_empty()) else {
+    return Err(InvalidConfig("acr_values must contain non-empty strings"))
+  }
+  guard cookies.is_valid() else {
+    return Err(
+      InvalidConfig(
+        "cookies names must be tokens and sameSite must be lax, strict or none",
+      ),
+    )
   }
   // Binding a token to a certificate header only means something when that
   // header comes from a proxy this deployment explicitly trusts.
@@ -204,6 +242,11 @@ pub fn Provider::new(
     guard valid_introspection_signing(client) else {
       return Err(InvalidClient(client.client_id))
     }
+    // OIDC Core 5.3.2: a signed/encrypted UserInfo response needs an algorithm
+    // and, when encrypted, the client's public key.
+    guard valid_userinfo_response(client) else {
+      return Err(InvalidClient(client.client_id))
+    }
     // A FAPI deployment refuses symmetric or absent client authentication outright.
     guard !fapi || fapi_client_auth(client.auth_method) else {
       return Err(InvalidClient(client.client_id))
@@ -235,6 +278,11 @@ pub fn Provider::new(
       id_token_encrypted_response_alg: client.id_token_encrypted_response_alg,
       introspection_signed_response_alg: client.introspection_signed_response_alg,
       id_token_encrypted_response_enc: client.id_token_encrypted_response_enc,
+      userinfo_signed_response_alg: client.userinfo_signed_response_alg,
+      userinfo_encrypted_response_alg: client.userinfo_encrypted_response_alg,
+      userinfo_encrypted_response_enc: client.userinfo_encrypted_response_enc,
+      introspection_encrypted_response_alg: client.introspection_encrypted_response_alg,
+      introspection_encrypted_response_enc: client.introspection_encrypted_response_enc,
     }
   }
   Ok({
@@ -255,7 +303,14 @@ pub fn Provider::new(
     ttl,
     routes,
     features,
+    acr_values: acr_values.copy(),
+    discovery,
+    allow_omitting_single_registered_redirect_uri,
+    accept_query_param_access_tokens,
+    conform_id_token_claims,
     assertion_replays: Map([]),
+    listeners: Map([]),
+    cookies,
   })
 }
 
@@ -263,6 +318,60 @@ pub fn Provider::new(
 /// The endpoint paths this deployment serves.
 pub fn Provider::routes(self : Provider) -> Routes {
   self.routes
+}
+
+///|
+/// The path of one named endpoint (upstream `pathFor`). Interaction routes need
+/// a `uid`; an unknown name or missing uid returns None rather than guessing.
+pub fn Provider::path_for(
+  self : Provider,
+  name : String,
+  uid~ : String? = None,
+) -> String? {
+  let routes = self.routes
+  match name {
+    "authorization" | "authorize" => Some(routes.authorization())
+    "token" => Some(routes.token())
+    "userinfo" => Some(routes.userinfo())
+    "jwks" => Some(routes.jwks())
+    "registration" => Some(routes.registration())
+    "revocation" | "token_revocation" => Some(routes.revocation())
+    "introspection" | "token_introspection" => Some(routes.introspection())
+    "end_session" => Some(routes.end_session())
+    "end_session_confirm" => Some(routes.end_session() + "/confirm")
+    "end_session_success" => Some(routes.end_session() + "/success")
+    "device_authorization" => Some(routes.device_authorization())
+    "code_verification" | "device_resume" => Some(routes.code_verification())
+    "backchannel_authentication" => Some(routes.backchannel_authentication())
+    "pushed_authorization_request" =>
+      Some(routes.pushed_authorization_request())
+    "credential" => Some(routes.credential())
+    "challenge" => Some(routes.challenge())
+    "interaction" | "submit" =>
+      match uid {
+        Some(uid) if !uid.is_empty() => Some("/interaction/" + uid)
+        _ => None
+      }
+    "abort" =>
+      match uid {
+        Some(uid) if !uid.is_empty() => Some("/interaction/" + uid + "/abort")
+        _ => None
+      }
+    _ => None
+  }
+}
+
+///|
+/// The absolute URL of one named endpoint (upstream `urlFor`).
+pub fn Provider::url_for(
+  self : Provider,
+  name : String,
+  uid~ : String? = None,
+) -> String? {
+  match self.path_for(name, uid~) {
+    Some(path) => Some(self.issuer + path)
+    None => None
+  }
 }
 
 ///|
@@ -275,6 +384,36 @@ pub fn Provider::features(self : Provider) -> Features {
 /// The artifact lifetimes this deployment applies.
 pub fn Provider::ttl(self : Provider) -> Ttl {
   self.ttl
+}
+
+///|
+/// Whether a client with exactly one registered redirect URI may omit
+/// `redirect_uri` from an authorization request (upstream default true).
+pub fn Provider::allow_omitting_single_registered_redirect_uri(
+  self : Provider,
+) -> Bool {
+  self.allow_omitting_single_registered_redirect_uri
+}
+
+///|
+/// Whether an access token supplied in a URI query parameter is honoured
+/// (upstream default false).
+pub fn Provider::accept_query_param_access_tokens(self : Provider) -> Bool {
+  self.accept_query_param_access_tokens
+}
+
+///|
+/// Whether the ID Token keeps scope-requested claims out of the response when
+/// UserInfo can serve them (upstream default true).
+pub fn Provider::conform_id_token_claims(self : Provider) -> Bool {
+  self.conform_id_token_claims
+}
+
+///|
+/// The supported authentication context class references (upstream
+/// `acrValues`).
+pub fn Provider::acr_values(self : Provider) -> Array[String] {
+  self.acr_values.copy()
 }
 
 ///|
@@ -330,6 +469,17 @@ pub fn Provider::metadata(self : Provider) -> Json {
   let methods = self.client_auth_methods()
   let routes = self.routes
   let features = self.features
+  let response_modes : Array[String] = ["query", "fragment", "form_post"]
+  if features.web_message_response_mode() {
+    response_modes.push("web_message")
+  }
+  response_modes.push("jwt")
+  response_modes.push("query.jwt")
+  response_modes.push("fragment.jwt")
+  response_modes.push("form_post.jwt")
+  if features.web_message_response_mode() {
+    response_modes.push("web_message.jwt")
+  }
   let fields : Map[String, Json] = {
     "issuer": self.issuer,
     "authorization_endpoint": self.issuer + routes.authorization(),
@@ -342,9 +492,7 @@ pub fn Provider::metadata(self : Provider) -> Json {
     "response_types_supported": [
       "code", "code id_token", "code token", "code id_token token", "id_token", "none",
     ],
-    "response_modes_supported": [
-      "query", "fragment", "form_post", "query.jwt", "fragment.jwt", "form_post.jwt",
-    ],
+    "response_modes_supported": response_modes,
     "authorization_signing_alg_values_supported": ["RS256"],
     "subject_types_supported": ["public"],
     "id_token_signing_alg_values_supported": ["RS256"],
@@ -359,6 +507,11 @@ pub fn Provider::metadata(self : Provider) -> Json {
     "claims_supported": [
       "sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "name", "email", "email_verified",
     ],
+  }
+  if !self.acr_values.is_empty() {
+    fields["acr_values_supported"] = Json::array(
+      self.acr_values.map(Json::string),
+    )
   }
   // Discovery only describes capabilities this deployment actually serves: a disabled
   // feature takes its endpoint (and the grant types that depend on it) out of the
@@ -396,6 +549,17 @@ pub fn Provider::metadata(self : Provider) -> Json {
   }
   if features.userinfo() {
     fields["userinfo_endpoint"] = Json::string(self.issuer + routes.userinfo())
+    if features.jwt_userinfo() {
+      fields["userinfo_signing_alg_values_supported"] = Json::array(
+        userinfo_signing_alg_values().map(Json::string),
+      )
+      fields["userinfo_encryption_alg_values_supported"] = Json::array(
+        token_encryption_alg_values().map(Json::string),
+      )
+      fields["userinfo_encryption_enc_values_supported"] = Json::array(
+        id_token_encryption_enc_values().map(Json::string),
+      )
+    }
   }
   if features.revocation() {
     fields["revocation_endpoint"] = Json::string(
@@ -412,11 +576,19 @@ pub fn Provider::metadata(self : Provider) -> Json {
     fields["introspection_endpoint_auth_methods_supported"] = Json::array(
       methods.map(Json::string),
     )
-    // RFC 7662 §2.1: the algorithms a client may name when it wants the answer
-    // signed. Publishing them is what makes the registration choice checkable.
-    fields["introspection_signing_alg_values_supported"] = Json::array(
-      introspection_signing_alg_values().map(Json::string),
-    )
+    if features.jwt_introspection() {
+      // RFC 7662 §2.1: the algorithms a client may name when it wants the answer
+      // signed. Publishing them is what makes the registration choice checkable.
+      fields["introspection_signing_alg_values_supported"] = Json::array(
+        introspection_signing_alg_values().map(Json::string),
+      )
+      fields["introspection_encryption_alg_values_supported"] = Json::array(
+        token_encryption_alg_values().map(Json::string),
+      )
+      fields["introspection_encryption_enc_values_supported"] = Json::array(
+        id_token_encryption_enc_values().map(Json::string),
+      )
+    }
   }
   if features.rp_initiated_logout() {
     fields["end_session_endpoint"] = Json::string(
@@ -447,6 +619,13 @@ pub fn Provider::metadata(self : Provider) -> Json {
   // RFC 8705 §3.3: publish the sender constraint only when it is enforced.
   if self.certificate_bound_access_tokens {
     fields["tls_client_certificate_bound_access_tokens"] = Json::boolean(true)
+  }
+  // Configuration.discovery extends the document with deployment metadata; a
+  // standard member derived above is never overridden by it.
+  for name, value in self.discovery {
+    if !fields.contains(name) {
+      fields[name] = value
+    }
   }
   Json::object(fields)
 }
@@ -662,11 +841,27 @@ fn Provider::remember_assertion(
     for (stored, expires) in self.assertion_replays.to_array() {
       if expires <= now {
         self.assertion_replays.remove(stored)
+        self.emit(
+          "replay_detection.destroyed",
+          Json::object({
+            "event": Json::string("replay_detection.destroyed"),
+            "iss": Json::string(self.issuer),
+            "jti": Json::string(stored),
+          }),
+        )
       }
     }
     guard self.assertion_replays.length() < 1024 else { return false }
   }
   self.assertion_replays[key] = claims.expires
+  self.emit(
+    "replay_detection.saved",
+    Json::object({
+      "event": Json::string("replay_detection.saved"),
+      "iss": Json::string(self.issuer),
+      "jti": Json::string(key),
+    }),
+  )
   true
 }
 
@@ -893,11 +1088,45 @@ fn read_resources(json : Json) -> Array[String] {
 }
 
 ///|
-/// The content-encryption algorithms this build seals ID Tokens with. RFC 7518
+/// The content-encryption algorithms this build seals tokens with. RFC 7518
 /// names four of them; a client that already speaks CBC-HMAC should not be turned
 /// away for want of a second AEAD.
 fn id_token_encryption_enc_values() -> Array[String] {
   ["A256GCM", "A128CBC-HS256", "A192CBC-HS384", "A256CBC-HS512"]
+}
+
+///|
+/// The key-management algorithms this build can seal a token with. `RSA1_5` is
+/// refused on purpose: its padding oracle is the reason `RSA-OAEP` exists.
+fn token_encryption_alg_values() -> Array[String] {
+  ["RSA-OAEP", "RSA-OAEP-256"]
+}
+
+///|
+/// The signing algorithms this build can produce for a signed UserInfo response.
+fn userinfo_signing_alg_values() -> Array[String] {
+  ["RS256"]
+}
+
+///|
+/// One encrypted response shape shared by ID Tokens, UserInfo and introspection:
+/// a supported key-management algorithm, a supported content-encryption algorithm
+/// and a registered key to encrypt to.
+fn valid_encrypted_response(
+  alg : String?,
+  enc : String?,
+  jwks : Array[Jwk],
+) -> Bool {
+  match alg {
+    None => enc is None
+    Some(alg) => {
+      let enc_ok = match enc {
+        None => true
+        Some(enc) => id_token_encryption_enc_values().contains(enc)
+      }
+      token_encryption_alg_values().contains(alg) && enc_ok && !jwks.is_empty()
+    }
+  }
 }
 
 ///|
@@ -906,27 +1135,99 @@ fn id_token_encryption_enc_values() -> Array[String] {
 /// have to pretend, or quietly answer in plain JSON to a client that asked for a
 /// signature.
 fn valid_introspection_signing(client : Client) -> Bool {
-  match client.introspection_signed_response_alg {
+  let signed_ok = match client.introspection_signed_response_alg {
     None => true
     Some(alg) => introspection_signing_alg_values().contains(alg)
+  }
+  guard signed_ok else { return false }
+  match client.introspection_encrypted_response_alg {
+    None => client.introspection_encrypted_response_enc is None
+    Some(_) =>
+      valid_encrypted_response(
+        client.introspection_encrypted_response_alg,
+        client.introspection_encrypted_response_enc,
+        client.jwks,
+      )
   }
 }
 
 ///|
 /// OIDC Core 5.2: an encrypted ID Token needs an algorithm this build can seal
-/// with and a registered asymmetric key to seal it to. `RSA1_5` is refused on
-/// purpose: its padding oracle is the reason `RSA-OAEP` exists.
+/// with and a registered asymmetric key to seal it to.
 fn valid_id_token_encryption(client : Client) -> Bool {
-  match client.id_token_encrypted_response_alg {
-    None => client.id_token_encrypted_response_enc is None
-    Some(alg) => {
-      let enc_ok = match client.id_token_encrypted_response_enc {
-        None => true
-        Some(enc) => id_token_encryption_enc_values().contains(enc)
-      }
-      (alg == "RSA-OAEP" || alg == "RSA-OAEP-256") &&
-      enc_ok &&
-      !client.jwks.is_empty()
+  valid_encrypted_response(
+    client.id_token_encrypted_response_alg,
+    client.id_token_encrypted_response_enc,
+    client.jwks,
+  )
+}
+
+///|
+/// OIDC Core 5.3.2: a signed UserInfo response names an algorithm this build
+/// signs with; an encrypted one also needs its signed form and the client's key.
+fn valid_userinfo_response(client : Client) -> Bool {
+  let signed_ok = match client.userinfo_signed_response_alg {
+    None => true
+    Some(alg) => userinfo_signing_alg_values().contains(alg)
+  }
+  guard signed_ok else { return false }
+  match client.userinfo_encrypted_response_alg {
+    None => client.userinfo_encrypted_response_enc is None
+    Some(_) =>
+      client.userinfo_signed_response_alg is Some(_) &&
+      valid_encrypted_response(
+        client.userinfo_encrypted_response_alg,
+        client.userinfo_encrypted_response_enc,
+        client.jwks,
+      )
+  }
+}
+
+///|
+/// Register a listener for one protocol event (upstream `provider.on`).
+/// Registrations chain, so `provider.on(a, f).on(b, g)` works as upstream.
+pub fn Provider::on(
+  self : Provider,
+  event : String,
+  listener : EventListener,
+) -> Provider {
+  match self.listeners.get(event) {
+    Some(existing) => existing.push(listener)
+    None => {
+      let fresh : Array[EventListener] = [listener]
+      self.listeners[event] = fresh
     }
   }
+  self
+}
+
+///|
+/// Emit one protocol event to the listeners registered for it.
+pub fn Provider::emit(self : Provider, event : String, payload : Json) -> Unit {
+  match self.listeners.get(event) {
+    Some(listeners) =>
+      for listener in listeners {
+        listener(payload)
+      }
+    None => ()
+  }
+}
+
+///|
+/// Remove every listener registered for one event.
+pub fn Provider::off(self : Provider, event : String) -> Unit {
+  ignore(self.listeners.remove(event))
+}
+
+///|
+/// The cookie configuration this deployment uses (upstream `configuration.cookies`).
+pub fn Provider::cookies(self : Provider) -> Cookies {
+  self.cookies
+}
+
+///|
+/// The configured cookie name for `session`, `interaction` or `resume`
+/// (upstream `provider.cookieName`), or None for an unknown kind.
+pub fn Provider::cookie_name(self : Provider, kind : String) -> String? {
+  self.cookies.name(kind)
 }

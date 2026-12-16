@@ -19,6 +19,11 @@ fn encrypted_client(jwk : Jwk) -> Client {
     client_notification_endpoint: None,
     id_token_encrypted_response_alg: Some("RSA-OAEP-256"),
     introspection_signed_response_alg: None,
+    userinfo_signed_response_alg: None,
+    userinfo_encrypted_response_alg: None,
+    userinfo_encrypted_response_enc: None,
+    introspection_encrypted_response_alg: None,
+    introspection_encrypted_response_enc: None,
     id_token_encrypted_response_enc: Some("A256GCM"),
   }
 }

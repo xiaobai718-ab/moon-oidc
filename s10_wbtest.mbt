@@ -176,8 +176,27 @@ test "a missing client_id or redirect_uri stays local" {
     engine.authorize({ ..valid_request(), client_id: "", }, "browser", None)
     is Err(Untrusted({ error_description: "client_id is required", .. })),
   )
+  // Upstream's allowOmittingSingleRegisteredRedirectUri defaults to true, so a
+  // client with one registered URI may omit it; with the switch off (or more
+  // than one URI) the omission stays a local error.
   assert_true(
     engine.authorize({ ..valid_request(), redirect_uri: "", }, "browser", None)
+    is Ok(_),
+  )
+  let strict_provider = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    allow_omitting_single_registered_redirect_uri=false,
+  ).unwrap()
+  let strict = AuthorizationServer::new(
+    strict_provider,
+    accounts=test_accounts(),
+    clock=() => 1000L,
+    random=() => "strict-test-id",
+    sign=claims => claims.stringify(),
+  )
+  assert_true(
+    strict.authorize({ ..valid_request(), redirect_uri: "", }, "browser", None)
     is Err(Untrusted({ error_description: "redirect_uri is required", .. })),
   )
 }

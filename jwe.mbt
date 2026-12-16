@@ -51,14 +51,22 @@ fn seal_jwe(
   iv : Bytes,
   cek : Bytes,
   seed : Bytes,
+  extra_headers~ : Map[String, Json] = Map([]),
 ) -> String raise {
   let algorithm = @jwe.Alg::of(alg)
+  let header : Map[String, Json] = { "kid": Json::string(kid) }
+  // RFC 7516 protected header fields such as `cty`, `iss` and `aud` travel next
+  // to `kid`; upstream duplicates `iss`/`aud` there for encrypted ID Tokens,
+  // UserInfo and introspection responses.
+  for name, value in extra_headers {
+    header[name] = value
+  }
   let recipient : @jwe.Recipient = {
     alg: algorithm,
     key: @jwe.Key::Rsa(key),
     cek: Some(cek),
     seed: Some(seed),
-    header: { "kid": Json::string(kid) },
+    header,
     count: None,
     ephemeral: None,
     iv: None,

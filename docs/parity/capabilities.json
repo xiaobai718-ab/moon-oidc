@@ -80,10 +80,10 @@
       "dimension": "feature",
       "classification": "stable",
       "upstream": { "ref": "lib/helpers/features.js#devInteractions; lib/actions/interaction.js; lib/views/*" },
-      "moonoidc": { "source": ["cmd/server/main.mbt"], "entry": "GET /authorize renders a form, POST /login resolves the interaction" },
+      "moonoidc": { "source": ["flow.mbt", "cmd/server/main.mbt"], "entry": "GET/POST /interaction/:uid and GET /interaction/:uid/abort plus POST /login form flow" },
       "status": "partial",
-      "note": "A working browser flow exists but not upstream's /interaction/:uid render/submit/abort routes, view templates or prompt-specific pages.",
-      "remaining": ["route and page parity", "prompt-specific interaction details"]
+      "note": "The devInteractions route set now exists: GET renders login/consent forms with the pending interaction details, POST submits password/consent decisions, and /interaction/:uid/abort denies. The login form uses the local account password instead of upstream's login-account-id field, and prompts beyond login/consent are not modelled.",
+      "remaining": ["upstream view templates and prompt-specific pages", "devInteractions opt-out / custom interaction URL policy"]
     },
     {
       "id": "feature.dPoP",
@@ -140,19 +140,22 @@
       "dimension": "feature",
       "classification": "stable",
       "upstream": { "ref": "lib/helpers/features.js#jwtIntrospection; lib/actions/introspection.js" },
-      "moonoidc": { "source": ["introspection.mbt"], "entry": "introspect_for -> Plain|Signed" },
-      "status": "partial",
-      "note": "Signed answers exist for RS256 only; upstream's media type, outer claims and encryption are not matched.",
-      "remaining": ["application/token-introspection+jwt media type and typ", "outer iss/aud/iat claims", "encrypted introspection responses"]
+      "moonoidc": { "source": ["introspection.mbt", "flow.mbt", "config.mbt", "cmd/server/main.mbt"], "entry": "introspect_response -> Plain|Signed (RFC 9701 JWT, encryption, Accept negotiation)" },
+      "status": "implemented-unverified",
+      "evidence": ["s43_wbtest.mbt: token_introspection shape, Accept negotiation, encrypted introspection"],
+      "note": "Signed RS256 answers use the typ=token-introspection+jwt header set by the host, carry iss/aud/iat and the RFC 7662 object in token_introspection, are served as application/token-introspection+jwt, and may be encrypted with RSA-OAEP/RSA-OAEP-256 + A256GCM/CBC-HMAC to the client's registered key. Encryption requires the JWT Accept value; without negotiation a signed client still receives JSON.",
+      "remaining": ["HS256 signed responses based on the client secret", "differential run against the reference server"]
     },
     {
       "id": "feature.jwtUserinfo",
       "dimension": "feature",
       "classification": "stable",
       "upstream": { "ref": "lib/helpers/features.js#jwtUserinfo; lib/actions/userinfo.js" },
-      "moonoidc": { "source": [], "entry": null },
-      "status": "missing",
-      "remaining": ["signed and encrypted UserInfo responses"]
+      "moonoidc": { "source": ["flow.mbt", "config.mbt", "config_file.mbt", "registration.mbt", "cmd/server/main.mbt"], "entry": "userinfo_response -> Plain|Jwt (signed RS256, optionally encrypted to client jwks)" },
+      "status": "implemented-unverified",
+      "evidence": ["s46_wbtest.mbt: signed and encrypted UserInfo responses, configuration validation, dynamic registration metadata"],
+      "note": "A client with userinfo_signed_response_alg (and optionally userinfo_encrypted_response_alg/_enc) receives a JWT carrying the UserInfo claims plus iss/aud/iat/exp (exp equals the access token expiry), served as application/jwt; encryption uses RSA-OAEP/RSA-OAEP-256 with A256GCM or the CBC-HMAC family. The jwtUserinfo feature switch depends on userinfo and is advertised in discovery.",
+      "remaining": ["HS256 signing based on the client secret", "differential run against the reference server"]
     },
     {
       "id": "feature.mTLS",
@@ -239,10 +242,11 @@
       "dimension": "feature",
       "classification": "stable",
       "upstream": { "ref": "lib/helpers/features.js#rpInitiatedLogout; lib/actions/end_session.js" },
-      "moonoidc": { "source": ["flow.mbt", "cmd/server/main.mbt"], "entry": "GET /end_session" },
+      "moonoidc": { "source": ["flow.mbt", "cmd/server/main.mbt", "cmd/server/logout.mbt", "cmd/server/session_hint.mbt"], "entry": "GET /session/end confirmation, POST /session/end/confirm, GET /session/end/success" },
       "status": "partial",
-      "note": "id_token_hint validation and post_logout_redirect_uri work, but there is no confirmation page, success route or POST variant.",
-      "remaining": ["end_session confirm/success routes", "POST end_session when enableHttpPostMethods", "external logout propagation"]
+      "evidence": ["cmd/server/logout_wbtest.mbt: confirm/auto-submit/success pages and completion targets", "tests/differential/run.mbtx: confirm flow, xsrf rejection, session end, success route, partial logout", "cmd/server/main_wbtest.mbt: id_token_hint and post_logout_redirect_uri registration"],
+      "note": "GET end_session validates id_token_hint/client_id/post_logout_redirect_uri, stores the logout details behind an XSRF secret and renders the confirmation page (or a self-submitting form when no browser session exists). POST confirm checks the XSRF, ends the session(s) with logout=yes, sends back-channel logout tokens, clears the cookie and redirects 303 to the registered post_logout_redirect_uri (forwarding state) or the success route. GET success renders the post-logout page and names the client.",
+      "remaining": ["POST end_session when enableHttpPostMethods is on", "per-session client authorizations so confirm without logout can revoke that client's grant", "custom logoutSource/postLogoutSuccessSource hooks", "logout_hint and ui_locales propagation"]
     },
     {
       "id": "feature.rpMetadataChoices",
@@ -259,10 +263,10 @@
       "dimension": "feature",
       "classification": "stable",
       "upstream": { "ref": "lib/helpers/features.js#userinfo; lib/actions/userinfo.js" },
-      "moonoidc": { "source": ["flow.mbt", "claims.mbt"], "entry": "AuthorizationServer::userinfo, GET /userinfo" },
+      "moonoidc": { "source": ["flow.mbt", "claims.mbt", "cmd/server/main.mbt"], "entry": "AuthorizationServer::userinfo, GET/POST/OPTIONS /userinfo with client-based CORS" },
       "status": "partial",
-      "note": "GET only; scope narrowing, claims and DPoP/mTLS binding exist, POST and signed responses do not.",
-      "remaining": ["POST /userinfo", "CORS behaviour", "signed/encrypted responses (feature.jwtUserinfo)"]
+      "note": "GET, POST, OPTIONS preflight and client-based CORS exist alongside scope narrowing, claims and DPoP/mTLS binding; signed/encrypted responses do not.",
+      "remaining": ["signed/encrypted responses (feature.jwtUserinfo)"]
     },
     {
       "id": "feature.openid4vci",
@@ -279,9 +283,11 @@
       "dimension": "feature",
       "classification": "experimental",
       "upstream": { "ref": "lib/helpers/features.js#webMessageResponseMode (individual-draft-01)" },
-      "moonoidc": { "source": [], "entry": null },
-      "status": "missing",
-      "remaining": ["web_message and web_message.jwt response modes"]
+      "moonoidc": { "source": ["features.mbt", "authorization.mbt", "flow.mbt", "config.mbt", "config_file.mbt", "cmd/server/main.mbt"], "entry": "web_message and web_message.jwt response modes behind the webMessageResponseMode switch" },
+      "status": "implemented-unverified",
+      "evidence": ["s46_wbtest.mbt: plain/JARM web_message shapes, iss and error status, feature switch and discovery", "cmd/server/main_wbtest.mbt: rendered page escapes script JSON and keeps numeric expires_in"],
+      "note": "Renders the postMessage page (removing any frame-ancestors restriction), supports web_message.jwt through the JARM signer, rejects unsupported relay mode (`web_message_uri`) with invalid_request, and adds iss to plain responses without an ID Token as upstream does.",
+      "remaining": ["browser execution of the postMessage handshake is not exercised by a real browser", "differential run against the reference server"]
     },
     {
       "id": "feature.externalSigningSupport",
@@ -345,10 +351,10 @@
       "dimension": "endpoint",
       "classification": "stable",
       "upstream": { "ref": "lib/actions/userinfo.js" },
-      "moonoidc": { "source": ["flow.mbt", "cmd/server/main.mbt"], "entry": "GET /userinfo" },
-      "status": "partial",
-      "note": "GET only; CORS and POST are missing.",
-      "remaining": ["POST", "CORS preflight/headers"]
+      "moonoidc": { "source": ["flow.mbt", "cmd/server/main.mbt"], "entry": "GET/POST/OPTIONS /userinfo with client-based CORS and signed/encrypted JWT responses" },
+      "status": "implemented-unverified",
+      "evidence": ["cmd/server/main_wbtest.mbt: userinfo header/parameter/CORS tests", "s46_wbtest.mbt: signed/encrypted UserInfo", "tests/differential/run.mbtx: userinfo POST and CORS checks"],
+      "note": "POST form access_token, OPTIONS preflight, clientBasedCORS defaults and signed/encrypted response shapes follow upstream."
     },
     {
       "id": "endpoint.jwks",
@@ -401,9 +407,10 @@
       "dimension": "endpoint",
       "classification": "stable",
       "upstream": { "ref": "lib/actions/introspection.js" },
-      "moonoidc": { "source": ["flow.mbt", "introspection.mbt", "cmd/server/main.mbt"], "entry": "POST /introspect" },
+      "moonoidc": { "source": ["flow.mbt", "introspection.mbt", "cmd/server/main.mbt"], "entry": "POST /introspect with Accept-negotiated RFC 9701 JWT responses" },
       "status": "implemented-unverified",
-      "remaining": ["JWT response profile", "CORS behaviour"]
+      "evidence": ["s43_wbtest.mbt: JWT introspection shape and encryption", "s46_wbtest.mbt: introspection metadata registration"],
+      "remaining": ["CORS behaviour"]
     },
     {
       "id": "endpoint.par",
@@ -437,10 +444,11 @@
       "dimension": "endpoint",
       "classification": "stable",
       "upstream": { "ref": "lib/actions/end_session.js" },
-      "moonoidc": { "source": ["flow.mbt", "cmd/server/main.mbt"], "entry": "GET /end_session" },
-      "status": "partial",
-      "note": "No confirm/success routes and no POST variant.",
-      "remaining": ["end_session/confirm", "end_session/success", "POST"]
+      "moonoidc": { "source": ["flow.mbt", "cmd/server/main.mbt", "cmd/server/logout.mbt"], "entry": "GET /session/end, POST /session/end/confirm, GET /session/end/success" },
+      "status": "implemented-unverified",
+      "evidence": ["cmd/server/logout_wbtest.mbt: logout page helpers and redirect target", "tests/differential/run.mbtx: confirm page, xsrf check, 303 redirect with state, session end, autosubmit when logged out, success page, partial logout"],
+      "note": "The endpoint now serves the upstream three-step flow: GET end_session validates and renders the confirmation form, POST /session/end/confirm performs the logout and redirects 303, and GET /session/end/success renders the post-logout page. Logged-out requests auto-submit the confirmation form.",
+      "remaining": ["POST end_session when enableHttpPostMethods is on", "per-session client authorization revocation for confirm without logout", "differential comparison against the reference server"]
     },
     {
       "id": "endpoint.credential",
@@ -464,9 +472,11 @@
       "dimension": "endpoint",
       "classification": "stable",
       "upstream": { "ref": "lib/actions/interaction.js (/interaction/:uid render/submit/abort)" },
-      "moonoidc": { "source": [], "entry": null },
-      "status": "missing",
-      "remaining": ["devInteractions route set and views"]
+      "moonoidc": { "source": ["flow.mbt", "cmd/server/main.mbt"], "entry": "GET/POST /interaction/:uid, GET /interaction/:uid/abort" },
+      "status": "implemented-unverified",
+      "evidence": ["s46_wbtest.mbt: interaction details/abort and browser binding", "cmd/server/main_wbtest.mbt: interaction page login/consent forms"],
+      "note": "Supports render, submit (login or consent) and abort for browser-bound interactions; the login step asks for the local account password.",
+      "remaining": ["differential run against the reference server"]
     },
     {
       "id": "grant.authorization_code",
@@ -548,18 +558,20 @@
       "dimension": "response_mode",
       "classification": "stable",
       "upstream": { "ref": "lib/response_modes/jwt.js (jwt, query.jwt, fragment.jwt, form_post.jwt)" },
-      "moonoidc": { "source": ["authorization.mbt", "flow.mbt"], "entry": "query.jwt, fragment.jwt, form_post.jwt" },
+      "moonoidc": { "source": ["authorization.mbt", "flow.mbt"], "entry": "jwt, query.jwt, fragment.jwt, form_post.jwt, web_message.jwt" },
       "status": "partial",
-      "note": "The three qualified jwt modes exist; bare `jwt` does not, and client signing metadata is not enforced.",
-      "remaining": ["bare jwt mode", "authorization_signed_response_alg enforcement", "JARM error responses"]
+      "note": "All qualified jwt modes and bare `jwt` exist, including JARM error sealing and web_message.jwt; client signing metadata (`authorization_signed_response_alg`) is still not enforced.",
+      "remaining": ["authorization_signed_response_alg enforcement", "authorization_encrypted_response_* support"]
     },
     {
       "id": "response_mode.web_message",
       "dimension": "response_mode",
       "classification": "experimental",
       "upstream": { "ref": "lib/response_modes/index.js#webMessage" },
-      "moonoidc": { "source": [], "entry": null },
-      "status": "missing"
+      "moonoidc": { "source": ["authorization.mbt", "flow.mbt", "cmd/server/main.mbt"], "entry": "web_message and web_message.jwt response modes" },
+      "status": "implemented-unverified",
+      "evidence": ["s46_wbtest.mbt: web_message response shapes and error status", "cmd/server/main_wbtest.mbt: web_message page rendering"],
+      "remaining": ["differential run against the reference server"]
     },
     {
       "id": "response_type.code",
@@ -822,8 +834,11 @@
       "dimension": "config",
       "classification": "stable",
       "upstream": { "ref": "defaults.js#acrValues" },
-      "moonoidc": { "source": [], "entry": null },
-      "status": "missing"
+      "moonoidc": { "source": ["config.mbt", "config_file.mbt"], "entry": "Provider::new(acr_values~) + config key acr_values; discovery acr_values_supported" },
+      "status": "partial",
+      "evidence": ["s46_wbtest.mbt: acrValues parsed and advertised, omitted when empty"],
+      "note": "Supported values are configurable and published as acr_values_supported when non-empty.",
+      "remaining": ["acr_values request parameter handling and default_acr_values client metadata", "acr claim emission from requested values"]
     },
     {
       "id": "config.claims",
@@ -848,18 +863,21 @@
       "dimension": "config",
       "classification": "stable",
       "upstream": { "ref": "defaults.js#cookies (names, long/short secrets, domain, sameSite)" },
-      "moonoidc": { "source": ["cmd/server/main.mbt"], "entry": "fixed cookie names and attributes" },
-      "status": "partial",
-      "note": "Cookie names/attributes are hardcoded in the host; no short/long cookie split and no rotation keys."
+      "moonoidc": { "source": ["cookies.mbt", "config.mbt", "config_file.mbt", "cmd/server/main.mbt"], "entry": "Provider::new(cookies~) + config key cookies; Provider::cookie_name / cookies; host names and attributes" },
+      "status": "implemented-unverified",
+      "evidence": ["s48_wbtest.mbt: cookie names, long/short attributes, validation of names/SameSite/unsupported keys"],
+      "note": "Cookies carries the session, interaction and resume names plus long/short httpOnly and sameSite options (upstream names _session/_interaction/_interaction_resume with HttpOnly and SameSite=Lax). Provider::cookie_name resolves a kind and Provider::cookies exposes the options; the configuration file accepts names/long/short and refuses invalid names, SameSite values and signed-cookie keys. The host names and clears the session cookie with the configured name and attributes.",
+      "remaining": ["signed cookie keys (.sig) and long/short rotation secrets", "domain and path cookie options", "differential compare against the reference server"]
     },
     {
       "id": "config.discovery",
       "dimension": "config",
       "classification": "stable",
       "upstream": { "ref": "defaults.js#discovery (custom metadata merging)" },
-      "moonoidc": { "source": ["config.mbt"], "entry": "metadata() built from provider state" },
-      "status": "missing",
-      "note": "No way to add or override discovery members."
+      "moonoidc": { "source": ["config.mbt", "config_file.mbt"], "entry": "Provider::new(discovery~) + config key discovery; metadata() merges extra members without overriding derived ones" },
+      "status": "implemented-unverified",
+      "evidence": ["s46_wbtest.mbt: custom discovery members added, derived members kept, non-object refused"],
+      "remaining": ["differential comparison of the merged document with upstream"]
     },
     {
       "id": "config.extraParams",
@@ -876,7 +894,7 @@
       "upstream": { "ref": "defaults.js#features (per-feature enable/disable)" },
       "moonoidc": { "source": ["features.mbt", "config.mbt", "config_file.mbt", "cmd/server/main.mbt"], "entry": "Features + Provider::new(features~) + config key \"features\"; host dispatch and discovery honour the switches" },
       "status": "implemented-unverified",
-      "note": "Ten switches gate the endpoints MoonOIDC implements (userinfo, introspection, revocation, deviceFlow, ciba, pushedAuthorizationRequests, registration, registrationManagement, rpInitiatedLogout, backchannelLogout). Disabling one unmounts its route, drops its discovery member, and drops the grant types that depend on it. Config accepts both upstream shapes (boolean or {enabled: boolean}); unknown names and registrationManagement without registration are refused. Defaults are all-on rather than upstream's opt-in defaults (recorded as D-012).",
+      "note": "Thirteen switches gate the features MoonOIDC implements (userinfo, introspection, revocation, deviceFlow, ciba, pushedAuthorizationRequests, registration, registrationManagement, rpInitiatedLogout, backchannelLogout, jwtUserinfo, jwtIntrospection, webMessageResponseMode). Disabling one unmounts its route, drops its discovery member, and drops the grant types that depend on it. jwtUserinfo/jwtIntrospection depend on userinfo/introspection; turning a parent off also turns an unnamed dependent switch off. Config accepts both upstream shapes (boolean or {enabled: boolean}); unknown names and impossible combinations are refused. Defaults are all-on rather than upstream's opt-in defaults (recorded as D-012).",
       "remaining": ["upstream's remaining feature names (encryption, fapi, jwtResponseModes, ...) remain separate booleans or are always on", "differential run against the reference server"]
     },
     {
@@ -972,26 +990,32 @@
       "dimension": "config",
       "classification": "stable",
       "upstream": { "ref": "defaults.js#conformIdTokenClaims (true)" },
-      "moonoidc": { "source": ["flow.mbt"], "entry": "ID Token always carries the scope claims" },
-      "status": "missing",
-      "note": "No option and no userinfo-only claim mode."
+      "moonoidc": { "source": ["config.mbt", "config_file.mbt", "flow.mbt", "device.mbt"], "entry": "Provider::conform_id_token_claims (default true); scope claims included in ID Token per upstream rules" },
+      "status": "implemented-unverified",
+      "evidence": ["s46_wbtest.mbt: code/refresh/implicit ID Token claim presence under both settings"],
+      "note": "With true, claims requested through scope stay in UserInfo unless the response_type is id_token, the token targets a resource, or UserInfo is disabled; with false every ID Token includes the scope claims. Applies to code exchange, refresh, device and front-channel ID Tokens. Claim-parameter (OIDC Core 5.5) filtering remains our own simplified implementation.",
+      "remaining": ["compare rejected-claims and claims-parameter filtering member by member with upstream", "differential run against the reference server"]
     },
     {
       "id": "config.allowOmittingSingleRegisteredRedirectUri",
       "dimension": "config",
       "classification": "stable",
       "upstream": { "ref": "defaults.js#allowOmittingSingleRegisteredRedirectUri (true)" },
-      "moonoidc": { "source": ["authorization.mbt"], "entry": "redirect_uri is always required" },
-      "status": "missing"
+      "moonoidc": { "source": ["authorization.mbt", "flow.mbt", "config.mbt", "config_file.mbt"], "entry": "Provider::allow_omitting_single_registered_redirect_uri (default true); inferred at authorization, optional at token endpoint after PKCE" },
+      "status": "implemented-unverified",
+      "evidence": ["s46_wbtest.mbt: omission inferred, strict setting and multiple URIs refused, token endpoint omission after PKCE"],
+      "remaining": ["differential run against the reference server"]
     },
     {
       "id": "config.acceptQueryParamAccessTokens",
       "dimension": "config",
       "classification": "stable",
       "upstream": { "ref": "defaults.js#acceptQueryParamAccessTokens (false)" },
-      "moonoidc": { "source": ["flow.mbt"], "entry": "bearer only from Authorization header" },
-      "status": "missing",
-      "note": "The upstream option to accept access_token in the query is absent."
+      "moonoidc": { "source": ["config.mbt", "config_file.mbt", "cmd/server/main.mbt"], "entry": "Provider::accept_query_param_access_tokens (default false); UserInfo query token honoured when enabled" },
+      "status": "implemented-unverified",
+      "evidence": ["s46_wbtest.mbt: configuration default and override"],
+      "note": "The option is threaded into the host's UserInfo query parser; default false keeps ignoring query access tokens.",
+      "remaining": ["host-level tests for other protected resources", "differential run against the reference server"]
     },
     {
       "id": "config.enableHttpPostMethods",
@@ -1032,9 +1056,9 @@
       "dimension": "api",
       "classification": "stable",
       "upstream": { "ref": "types/provider.d.ts#interactionDetails / interactionResult / interactionFinished" },
-      "moonoidc": { "source": ["flow.mbt"], "entry": "begin/login/approve/deny primitives" },
+      "moonoidc": { "source": ["flow.mbt"], "entry": "begin/login/approve/abort primitives + interaction_details/interaction_reasons" },
       "status": "partial",
-      "note": "Equivalent engine primitives exist, but no interaction details object, no mergeWithLastSubmission and no 'finished' continuation."
+      "note": "interaction_details and abort_interaction expose a read model and denial for hosts, but there is still no mergeWithLastSubmission or generic 'finished' continuation object."
     },
     {
       "id": "api.backchannelResult",
@@ -1050,8 +1074,11 @@
       "dimension": "api",
       "classification": "stable",
       "upstream": { "ref": "types/provider.d.ts#urlFor / pathFor / cookieName" },
-      "moonoidc": { "source": ["config.mbt"], "entry": "issuer() + fixed paths in the host" },
-      "status": "missing"
+      "moonoidc": { "source": ["config.mbt", "routes.mbt"], "entry": "Provider::path_for / Provider::url_for over configured routes (interaction routes take uid)" },
+      "status": "partial",
+      "evidence": ["s46_wbtest.mbt: url_for and path_for cover upstream route names"],
+      "note": "Endpoint lookups follow the configured Routes table and include interaction/submit/abort with a uid; there is no cookieName helper yet.",
+      "remaining": ["cookieName parity (upstream _session/_interaction cookie layout)"]
     },
     {
       "id": "api.entities",
@@ -1067,29 +1094,31 @@
       "dimension": "api",
       "classification": "stable",
       "upstream": { "ref": "types/events.js (model lifecycle, endpoint errors, interaction/session)" },
-      "moonoidc": { "source": ["events.mbt", "flow.mbt"], "entry": "observe~ callback with string event names" },
+      "moonoidc": { "source": ["events.mbt", "config.mbt", "flow.mbt"], "entry": "Provider::on / off / emit listeners with JSON payloads; observe~ callback for string names" },
       "status": "partial",
-      "note": "A single observe callback receives unprefixed decision names (token.issued, refresh.issued, credential.*); upstream emits ~50 typed events including error events, model lifecycle and grant.revoked.",
-      "remaining": ["event name and payload parity", "error events", "listener registration API"]
+      "evidence": ["s47_wbtest.mbt: Provider::on listeners receive lifecycle payloads, off stops delivery"],
+      "note": "Provider::on registers a listener per event and Provider::emit delivers a JSON payload (including the event name); listeners can be removed with Provider::off. The observe port keeps its one-string signature. Events are still dispatched as JSON rather than typed model objects, and upstream's full ~50-event matrix including endpoint error events is not yet emitted.",
+      "remaining": ["endpoint error events", "remaining individual event names and typed payloads", "differential compare against the reference server"]
     },
     {
       "id": "event.model_lifecycle",
       "dimension": "event",
       "classification": "stable",
       "upstream": { "ref": "types/events.js: access_token.*, authorization_code.*, refresh_token.*, grant.*, device_code.*, interaction.*, session.*, replay_detection.*" },
-      "moonoidc": { "source": ["events.mbt", "flow.mbt"], "entry": null },
-      "status": "missing",
-      "note": "The engine emits decision events only; no artifact save/destroy/consume events are exposed.",
-      "remaining": ["emit per-artifact lifecycle events with typed payloads"]
+      "moonoidc": { "source": ["events.mbt", "config.mbt", "flow.mbt", "device.mbt"], "entry": "Provider::on listeners receive upstream lifecycle event names with JSON payloads (authorization_code.*, access_token.*, refresh_token.*, session.*, interaction.*, device_code.*, replay_detection.*, grant.revoked)" },
+      "status": "implemented-unverified",
+      "evidence": ["s46_wbtest.mbt: protocol events cover interaction, session and token lifecycle", "s47_wbtest.mbt: JSON payloads, saved/consumed/issued/destroyed names, device_code.* and replay_detection.saved"],
+      "note": "The engine reports code issuance/consumption, access and refresh token issuance/consumption, session issuance/destruction, interaction started/ended, grant revocation, device-code saved/consumed/destroyed and replay_detection.saved using upstream names. Listeners registered through Provider::on receive a JSON payload with the event name and model identifiers; the observe port still receives the string name.",
+      "remaining": ["remaining individual event names in upstream types/events.js", "differential compare against the reference server"]
     },
     {
       "id": "event.endpoint_errors",
       "dimension": "event",
       "classification": "stable",
       "upstream": { "ref": "types/events.js: authorization.error, grant.error, introspection.error, registration_*.error, end_session*.error, jwks.error, discovery.error, device_authorization.error" },
-      "moonoidc": { "source": ["cmd/server/main.mbt"], "entry": "host metric oauth.error.<code>" },
+      "moonoidc": { "source": ["cmd/server/main.mbt", "config.mbt"], "entry": "host metric oauth.error.<code>; Provider::on listener API exists" },
       "status": "partial",
-      "note": "The reference host counts errors for metrics, but the library emits no per-endpoint error events and exposes no listener API.",
+      "note": "The reference host counts errors for metrics, and Provider::on now provides listener registration, but the library still emits no per-endpoint error events (authorization.error, grant.error, introspection.error, registration_*.error, end_session*.error, jwks.error, discovery.error, device_authorization.error).",
       "remaining": ["endpoint error events with error/client context"]
     },
     {
@@ -1097,9 +1126,11 @@
       "dimension": "event",
       "classification": "stable",
       "upstream": { "ref": "types/events.js: interaction.started/ended, backchannel.success/error, end_session.success" },
-      "moonoidc": { "source": ["flow.mbt"], "entry": null },
-      "status": "missing",
-      "remaining": ["interaction and backchannel outcome events"]
+      "moonoidc": { "source": ["flow.mbt", "cmd/server/main.mbt", "cmd/server/session_hint.mbt"], "entry": "interaction.started/ended, session.saved/destroyed, end_session.success, backchannel.success/error" },
+      "status": "implemented-unverified",
+      "evidence": ["s46_wbtest.mbt: interaction/session events", "s47_wbtest.mbt: Provider::on receives interaction and session payloads", "cmd/server main/session_hint: end_session and backchannel metric names"],
+      "note": "All five event names upstream defines for this group are recorded through the event counter, and interaction/session events also reach Provider::on listeners as JSON payloads; the observe port receives string names.",
+      "remaining": ["differential compare against the reference server"]
     },
     {
       "id": "api.store_port",

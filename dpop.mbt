@@ -101,6 +101,8 @@ pub fn verify_dpop_proof(
   replays : Map[String, Int64],
   now : Int64,
   nonce~ : String? = None,
+  on_replay~ : ((String, String) -> Unit)? = None,
+  on_expire~ : ((String) -> Unit)? = None,
 ) -> String raise {
   guard proof.length() <= 8192 else {
     raise DpopInvalid("DPoP proof is too large")
@@ -154,7 +156,19 @@ pub fn verify_dpop_proof(
   // The cache only has to remember proofs inside their acceptance window, so
   // grow it no further than that and drop what can no longer be replayed.
   if replays.length() >= 4096 {
-    replays.retain((_, expires) => expires > now)
+    let expired : Array[String] = []
+    for (key, expires) in replays {
+      if expires <= now {
+        expired.push(key)
+      }
+    }
+    for key in expired {
+      replays.remove(key)
+      match on_expire {
+        Some(notify) => notify(key)
+        None => ()
+      }
+    }
   }
   let replay_key = jkt + "|" + jti
   match replays.get(replay_key) {
@@ -163,6 +177,10 @@ pub fn verify_dpop_proof(
     _ => ()
   }
   replays[replay_key] = now + 300
+  match on_replay {
+    Some(notify) => notify(jkt, jti)
+    None => ()
+  }
   jkt
 }
 

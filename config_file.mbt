@@ -193,6 +193,7 @@ fn parse_features(fields : Map[String, Json]) -> Result[Features, ConfigError] {
   let known = [
     "userinfo", "introspection", "revocation", "deviceFlow", "ciba", "pushedAuthorizationRequests",
     "registration", "registrationManagement", "rpInitiatedLogout", "backchannelLogout",
+    "jwtUserinfo", "jwtIntrospection", "webMessageResponseMode",
   ]
   for name, _ in table {
     guard known.contains(name) else {
@@ -240,6 +241,18 @@ fn parse_features(fields : Map[String, Json]) -> Result[Features, ConfigError] {
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  let jwt_userinfo = match read("jwtUserinfo") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let jwt_introspection = match read("jwtIntrospection") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let web_message_response_mode = match read("webMessageResponseMode") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
   match
     Features::new(
       userinfo~,
@@ -252,6 +265,9 @@ fn parse_features(fields : Map[String, Json]) -> Result[Features, ConfigError] {
       registration_management~,
       rp_initiated_logout~,
       backchannel_logout~,
+      jwt_userinfo~,
+      jwt_introspection~,
+      web_message_response_mode~,
     ) {
     Ok(features) => Ok(features)
     Err(reason) => Err(InvalidConfig(reason))
@@ -525,6 +541,31 @@ fn parse_clients(
           Ok(value) => value
           Err(error) => return Err(error)
         }
+        let userinfo_signed_response_alg = match
+          optional_string(entry, "userinfo_signed_response_alg") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        let userinfo_encrypted_response_alg = match
+          optional_string(entry, "userinfo_encrypted_response_alg") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        let userinfo_encrypted_response_enc = match
+          optional_string(entry, "userinfo_encrypted_response_enc") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        let introspection_encrypted_response_alg = match
+          optional_string(entry, "introspection_encrypted_response_alg") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        let introspection_encrypted_response_enc = match
+          optional_string(entry, "introspection_encrypted_response_enc") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
         clients.push({
           client_id,
           redirect_uris,
@@ -540,6 +581,11 @@ fn parse_clients(
           id_token_encrypted_response_alg,
           introspection_signed_response_alg,
           id_token_encrypted_response_enc,
+          userinfo_signed_response_alg,
+          userinfo_encrypted_response_alg,
+          userinfo_encrypted_response_enc,
+          introspection_encrypted_response_alg,
+          introspection_encrypted_response_enc,
         })
       }
     Some(_) => return Err(InvalidConfig("clients must be an array"))
@@ -663,6 +709,38 @@ pub fn load_config(
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  let allow_omitting_single_registered_redirect_uri = match
+    require_bool(
+      fields,
+      "allow_omitting_single_registered_redirect_uri",
+      default=true,
+    ) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let accept_query_param_access_tokens = match
+    require_bool(fields, "accept_query_param_access_tokens", default=false) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let conform_id_token_claims = match
+    require_bool(fields, "conform_id_token_claims", default=true) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let acr_values = match optional_string_array(fields, "acr_values") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let cookies = match parse_cookie_config(fields) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let discovery : Map[String, Json] = match fields.get("discovery") {
+    None => Map([])
+    Some(Object(table)) => table
+    Some(_) => return Err(InvalidConfig("discovery must be an object"))
+  }
   // CIBA §10: which ways this deployment can tell a client that a backchannel
   // request finished.
   let ciba_delivery_modes = match
@@ -754,6 +832,12 @@ pub fn load_config(
       ttl~,
       routes~,
       features~,
+      acr_values~,
+      discovery~,
+      allow_omitting_single_registered_redirect_uri~,
+      accept_query_param_access_tokens~,
+      conform_id_token_claims~,
+      cookies~,
     ) {
     Ok(provider) => provider
     Err(error) => return Err(error)
@@ -763,4 +847,109 @@ pub fn load_config(
     Err(error) => return Err(error)
   }
   Ok({ provider, accounts: store, })
+}
+
+///|
+fn normalize_same_site(value : String) -> Result[String, ConfigError] {
+  match value {
+    "lax" | "Lax" | "LAX" => Ok("lax")
+    "strict" | "Strict" | "STRICT" => Ok("strict")
+    "none" | "None" | "NONE" => Ok("none")
+    _ => Err(InvalidConfig("cookies sameSite must be lax, strict or none"))
+  }
+}
+
+///|
+fn parse_cookie_options(
+  table : Map[String, Json],
+  key : String,
+) -> Result[CookieOptions, ConfigError] {
+  let defaults = Cookies::default()
+  let base = if key == "long" { defaults.long() } else { defaults.short() }
+  match table.get(key) {
+    None => Ok(base)
+    Some(Object(options)) => {
+      let http_only = match
+        require_bool(options, "httpOnly", default=base.http_only()) {
+        Ok(value) => value
+        Err(error) => return Err(error)
+      }
+      let same_site = match options.get("sameSite") {
+        None => base.same_site()
+        Some(String(value)) =>
+          match normalize_same_site(value) {
+            Ok(value) => value
+            Err(error) => return Err(error)
+          }
+        Some(_) =>
+          return Err(
+            InvalidConfig("cookies." + key + ".sameSite must be a string"),
+          )
+      }
+      Ok({ http_only, same_site, })
+    }
+    Some(_) => Err(InvalidConfig("cookies." + key + " must be an object"))
+  }
+}
+
+///|
+/// Parse the `cookies` table: upstream `names.session/interaction/resume` and the
+/// `long`/`short` options (`httpOnly`, `sameSite`). `keys` (signed cookies) is
+/// refused when non-empty because the host keeps session state server-side.
+fn parse_cookie_config(
+  fields : Map[String, Json],
+) -> Result[Cookies, ConfigError] {
+  match fields.get("cookies") {
+    None => Ok(Cookies::default())
+    Some(Object(table)) => {
+      let base = Cookies::default()
+      let names : Map[String, Json] = match table.get("names") {
+        None => Map([])
+        Some(Object(names)) => names
+        Some(_) => return Err(InvalidConfig("cookies.names must be an object"))
+      }
+      let session = match names.get("session") {
+        None => base.name("session").unwrap()
+        Some(String(value)) => value
+        Some(_) =>
+          return Err(InvalidConfig("cookies.names.session must be a string"))
+      }
+      let interaction = match names.get("interaction") {
+        None => base.name("interaction").unwrap()
+        Some(String(value)) => value
+        Some(_) =>
+          return Err(
+            InvalidConfig("cookies.names.interaction must be a string"),
+          )
+      }
+      let resume_cookie = match names.get("resume") {
+        None => base.name("resume").unwrap()
+        Some(String(value)) => value
+        Some(_) =>
+          return Err(InvalidConfig("cookies.names.resume must be a string"))
+      }
+      match table.get("keys") {
+        Some(Array(items)) =>
+          if !items.is_empty() {
+            return Err(
+              InvalidConfig(
+                "cookies.keys is not supported: session state is kept server-side",
+              ),
+            )
+          }
+        Some(_) => return Err(InvalidConfig("cookies.keys must be an array"))
+        None => ()
+      }
+      let long = match parse_cookie_options(table, "long") {
+        Ok(value) => value
+        Err(error) => return Err(error)
+      }
+      let short = match parse_cookie_options(table, "short") {
+        Ok(value) => value
+        Err(error) => return Err(error)
+      }
+      Ok({ session, interaction, resume_name: resume_cookie, long, short, })
+    }
+    Some(_) => Err(InvalidConfig("cookies must be an object"))
+  }
 }

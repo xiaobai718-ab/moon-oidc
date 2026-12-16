@@ -4,10 +4,16 @@ package "xiaobai718-ab/moon-oidc/cmd/server"
 // Values
 
 // Errors
+type BadClient
+
 type BadInput
 
 // Types and methods
 type Form
+
+type PendingLogout
+
+type UserInfoParameters
 
 // Type aliases
 

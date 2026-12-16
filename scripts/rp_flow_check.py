@@ -184,11 +184,17 @@ def main():
             # demo-app was only granted openid profile.
             assert 'name' in page and 'email' not in page, page[:400]
             checks.append('second app reuses the session and its own scope')
-            # Logout from the first app ends the browser session.
+            # Logout from the first app: the provider renders the upstream
+            # confirmation form, and submitting it ends the browser session.
             status, _, headers = browser.get('http://127.0.0.1:8080/logout')
             assert status == 302 and '/session/end' in headers['Location'], (status, headers)
-            status, _, headers = browser.get(headers['Location'])
-            assert status == 302 and headers['Location'].startswith(
+            status, page, _ = browser.get(headers['Location'])
+            assert status == 200 and "name='xsrf'" in page, (status, page[:300])
+            xsrf = re.search("name='xsrf' value='([^']+)'", page).group(1)
+            status, _, headers = browser.post(
+                provider + '/session/end/confirm',
+                dict(xsrf=xsrf, logout='yes'))
+            assert status == 303 and headers['Location'].startswith(
                 'http://127.0.0.1:8080/after-logout'), (status, headers)
             status, page, _ = browser.get(headers['Location'])
             assert status == 200 and '已退出' in page, status

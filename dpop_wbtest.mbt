@@ -117,3 +117,53 @@ test "a PS256 proof verifies against a PSS-keyed RSA key" {
   }
   assert_true(wrong_key.val)
 }
+
+///|
+test "a verified DPoP proof reports its replay entry once" {
+  let key = @rsa.PrivateKey::generate(
+    EntropyRecorder::{ log: [], },
+    bits=2048,
+    digest=Sha256,
+    scheme=@rsa.Pss(salt=@rsa.Salt::Auto),
+  ) catch {
+    _ => fail("PSS key generation failed")
+  }
+  let claims : Json = {
+    "htm": "POST",
+    "htu": "https://id.example.com/token",
+    "iat": Json::number(1000.0),
+    "jti": "replay-event-proof",
+  }
+  let proof = dpop_test_jwt(dpop_rsa_header("PS256", key), claims, key)
+  let replays : Map[String, Int64] = Map([])
+  let recorded : Array[(String, String)] = []
+  let jkt = verify_dpop_proof(
+    proof,
+    "POST",
+    "https://id.example.com/token",
+    None,
+    replays,
+    1000L,
+    on_replay=Some((jkt, jti) => recorded.push((jkt, jti))),
+  )
+  assert_eq(recorded.length(), 1)
+  assert_eq(recorded[0].0, jkt)
+  assert_eq(recorded[0].1, "replay-event-proof")
+  // The same proof cannot be presented twice; the callback does not fire again.
+  let replayed = Ref(false)
+  (verify_dpop_proof(
+    proof,
+    "POST",
+    "https://id.example.com/token",
+    None,
+    replays,
+    1000L,
+    on_replay=Some((_, _) => recorded.push(("", ""))),
+  )
+  |> ignore) catch {
+    DpopInvalid(_) => replayed.val = true
+    _ => ()
+  }
+  assert_true(replayed.val)
+  assert_eq(recorded.length(), 1)
+}
