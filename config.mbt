@@ -91,6 +91,9 @@ pub struct Provider {
   priv pkce_required : ((Client) -> Bool)?
   /// Artifact lifetimes (upstream `configuration.ttl`), with upstream defaults.
   priv ttl : Ttl
+  /// Refresh token rotation policy (upstream `configuration.rotateRefreshToken`).
+  /// None applies the upstream default policy; a deployment may replace it.
+  priv rotate_refresh_token : ((RefreshTokenFacts) -> Bool)?
   /// Endpoint paths (upstream `configuration.routes`), with upstream defaults.
   priv routes : Routes
   /// Feature switches (upstream `configuration.features`).
@@ -165,6 +168,7 @@ pub fn Provider::new(
   registration_rules~ : Array[RegistrationRule] = [],
   pkce_required~ : ((Client) -> Bool)? = None,
   ttl~ : Ttl = Ttl::default(),
+  rotate_refresh_token~ : ((RefreshTokenFacts) -> Bool)? = None,
   routes~ : Routes = Routes::default(),
   features~ : Features = Features::default(),
   acr_values~ : Array[String] = [],
@@ -343,6 +347,7 @@ pub fn Provider::new(
     registration_rules: registration_rules.copy(),
     pkce_required,
     ttl,
+    rotate_refresh_token,
     routes,
     features,
     acr_values: acr_values.copy(),
@@ -468,6 +473,22 @@ pub fn Provider::requires_pkce(self : Provider, client : Client) -> Bool {
   match self.pkce_required {
     Some(policy) => policy(client)
     None => client.auth_method == client_auth_none || self.fapi
+  }
+}
+
+///|
+/// Upstream `rotateRefreshToken`: whether presenting a refresh token rotates it
+/// (and spends the presented one). Without a configured callback the upstream
+/// default policy decides: public, sender-unconstrained tokens rotate on every
+/// use, other chains rotate once a token is 70% through its lifetime and stop
+/// after a year.
+pub fn Provider::rotate_refresh_token(
+  self : Provider,
+  facts : RefreshTokenFacts,
+) -> Bool {
+  match self.rotate_refresh_token {
+    Some(policy) => policy(facts)
+    None => default_rotate_refresh_token(facts)
   }
 }
 

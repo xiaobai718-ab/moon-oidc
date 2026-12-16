@@ -484,3 +484,166 @@ test "an implicit-token response type works once the deployment configures it" {
     }),
   )
 }
+
+///|
+/// An engine over the differential configuration with a clock the scenario can move.
+fn differential_clock_engine(
+  now : Ref[Int64],
+) -> @oidc.AuthorizationServer raise {
+  let config = differential_config()
+  let count = Ref(0)
+  @oidc.AuthorizationServer::new(
+    config.provider(),
+    accounts=config.accounts(),
+    clock=() => now.val,
+    random=() => {
+      count.val += 1
+      "diff-clock-" + count.val.to_string()
+    },
+    sign=claims => claims.stringify(),
+  )
+}
+
+///|
+/// A confidential client the differential corpus knows the secret of.
+fn diff_confidential_client() -> @oidc.Client {
+  {
+    client_id: "diff-conf",
+    redirect_uris: ["http://127.0.0.1:8099/confidential"],
+    scopes: ["openid", "profile"],
+    response_types: [],
+    auth_method: @oidc.client_auth_basic,
+    secret_hash: Some(
+      @oidc.hash_password("diff-secret", b"0123456789abcdef", iterations=10_000),
+    ),
+    jwt_secret: None,
+    jwks: [],
+    tls_client_subject: None,
+    backchannel_logout_uri: None,
+    client_notification_endpoint: None,
+    post_logout_redirect_uris: [],
+    id_token_encrypted_response_alg: None,
+    id_token_encrypted_response_enc: None,
+    introspection_signed_response_alg: None,
+    userinfo_signed_response_alg: None,
+    userinfo_encrypted_response_alg: None,
+    userinfo_encrypted_response_enc: None,
+    introspection_encrypted_response_alg: None,
+    introspection_encrypted_response_enc: None,
+  }
+}
+
+///|
+fn diff_rotation_engine(now : Ref[Int64]) -> @oidc.AuthorizationServer raise {
+  let provider = match
+    @oidc.Provider::new("https://id.example.com", [diff_confidential_client()]) {
+    Ok(provider) => provider
+    Err(error) => fail("configuration refused: " + error.message())
+  }
+  let count = Ref(0)
+  @oidc.AuthorizationServer::new(
+    provider,
+    accounts=differential_config().accounts(),
+    clock=() => now.val,
+    random=() => {
+      count.val += 1
+      "diff-rotation-" + count.val.to_string()
+    },
+    sign=claims => claims.stringify(),
+  )
+}
+
+///|
+/// Upstream defaults.js#rotateRefreshToken: a confidential client's token is
+/// kept until 70% of its lifetime has passed, then rotates; the spent token is
+/// a replay and revokes the family.
+test "confidential refresh tokens rotate only once 70% of their lifetime passed" {
+  let now = Ref(1000L)
+  let engine = diff_rotation_engine(now)
+  let request = diff_request(
+    "diff-conf",
+    "http://127.0.0.1:8099/confidential",
+    None,
+  )
+  let id = engine.begin(request, "browser").unwrap()
+  let response = engine
+    .login(id, "browser", Some("diff-user"), consent=true)
+    .unwrap()
+  let code = response.parameter("code").unwrap()
+  let tokens = engine
+    .exchange(
+      code,
+      "diff-conf",
+      "http://127.0.0.1:8099/confidential",
+      "",
+      client_secret=Some("diff-secret"),
+    )
+    .unwrap()
+  let refresh = match tokens {
+    { "refresh_token": String(value), .. } => value
+    _ => fail("no refresh token")
+  }
+  let kept = engine
+    .refresh(refresh, "diff-conf", client_secret=Some("diff-secret"))
+    .unwrap()
+  guard kept is { "refresh_token": String(same), .. } else {
+    fail("no refresh token in the response")
+  }
+  assert_eq(same, refresh)
+  now.val = 1000L + 69L * @oidc.refresh_lifetime / 100L
+  let still_kept = engine
+    .refresh(refresh, "diff-conf", client_secret=Some("diff-secret"))
+    .unwrap()
+  guard still_kept is { "refresh_token": String(same_again), .. } else {
+    fail("no refresh token in the response")
+  }
+  assert_eq(same_again, refresh)
+  now.val = 1000L + 70L * @oidc.refresh_lifetime / 100L
+  let rotated = engine
+    .refresh(refresh, "diff-conf", client_secret=Some("diff-secret"))
+    .unwrap()
+  guard rotated is { "refresh_token": String(next), .. } else {
+    fail("no rotated refresh token")
+  }
+  assert_true(next != refresh)
+  assert_true(
+    engine.refresh(refresh, "diff-conf", client_secret=Some("diff-secret"))
+    is Err({ error: "invalid_grant", .. }),
+  )
+  assert_true(
+    engine.refresh(next, "diff-conf", client_secret=Some("diff-secret"))
+    is Err({ error: "invalid_grant", .. }),
+  )
+}
+
+///|
+/// Upstream defaults.js#rotateRefreshToken + ttl.RefreshToken: a public client
+/// rotates on every use, but each rotated token keeps the chain's original
+/// expiry, so rotation does not extend a browser chain's lifetime.
+test "public refresh rotation keeps the chain expiry upstream's ttl preserves" {
+  let now = Ref(1000L)
+  let engine = differential_clock_engine(now)
+  let code = diff_code(engine, diff_challenge)
+  let tokens = engine
+    .exchange(code, "diff-web", "http://127.0.0.1:8099/callback", diff_verifier)
+    .unwrap()
+  let refresh = match tokens {
+    { "refresh_token": String(value), .. } => value
+    _ => fail("no refresh token")
+  }
+  let first = engine.refresh(refresh, "diff-web").unwrap()
+  guard first is { "refresh_token": String(next), .. } else {
+    fail("no rotated refresh token")
+  }
+  assert_true(next != refresh)
+  now.val = 1000L + @oidc.refresh_lifetime - 5L
+  let second = engine.refresh(next, "diff-web").unwrap()
+  guard second is { "refresh_token": String(last), .. } else {
+    fail("no rotated refresh token")
+  }
+  assert_true(last != next)
+  now.val = 1000L + @oidc.refresh_lifetime + 1L
+  assert_true(
+    engine.refresh(last, "diff-web") is Err({ error: "invalid_grant", .. }),
+  )
+}

@@ -68,6 +68,12 @@ priv struct RefreshGrant {
   auth_time : Int64
   scopes : Array[String]
   expires : Int64
+  /// `iat` of this refresh token.
+  issued_at : Int64
+  /// `iiat` of the whole rotation chain (`RefreshToken#iiat`).
+  initial_issued_at : Int64
+  /// How many rotations produced this token (`RefreshToken#rotations`).
+  rotations : Int32
   sid : String?
   jkt : String?
   cert : String?
@@ -1491,13 +1497,31 @@ fn refresh_restore(json : Json) -> RefreshGrant? {
     { "nonce": String(value), .. } => Some(value)
     _ => None
   }
+  let expires_at = expires.to_int64()
+  // Records written before these fields existed get the chain started at the
+  // token's own issue time, one plain lifetime before it expires.
+  let issued_at = match json {
+    { "issued_at": Number(value, ..), .. } => value.to_int64()
+    _ => expires_at - refresh_lifetime
+  }
+  let initial_issued_at = match json {
+    { "initial_issued_at": Number(value, ..), .. } => value.to_int64()
+    _ => issued_at
+  }
+  let rotations = match json {
+    { "rotations": Number(value, ..), .. } => value.to_int()
+    _ => 0
+  }
   Some({
     family,
     client_id,
     subject,
     auth_time: auth_time.to_int64(),
     scopes,
-    expires: expires.to_int64(),
+    expires: expires_at,
+    issued_at,
+    initial_issued_at,
+    rotations,
     sid,
     jkt,
     cert,
@@ -1532,6 +1556,9 @@ fn refresh_entry(token : String, grant : RefreshGrant) -> Json {
     "auth_time": Json::number(grant.auth_time.to_double()),
     "scopes": Json::array(grant.scopes.map(Json::string)),
     "expires": Json::number(grant.expires.to_double()),
+    "issued_at": Json::number(grant.issued_at.to_double()),
+    "initial_issued_at": Json::number(grant.initial_issued_at.to_double()),
+    "rotations": Json::number(grant.rotations.to_int64().to_double()),
     "used": Json::boolean(grant.used),
   }
   if grant.sid is Some(sid) {
@@ -1977,6 +2004,9 @@ pub fn AuthorizationServer::redeem(
     auth_time: ticket.auth_time,
     scopes: ticket.scopes.copy(),
     expires: now + self.ttl().refresh_token,
+    issued_at: now,
+    initial_issued_at: now,
+    rotations: 0,
     sid: ticket.sid,
     jkt: dpop_jkt,
     cert,
@@ -2284,17 +2314,78 @@ pub fn AuthorizationServer::refresh(
   } else {
     None
   }
-  // Rotation: the presented token is spent before the replacement exists.
-  grant.used = true
-  (self.store.put)(
-    store_key("refresh", refresh_token),
-    refresh_entry(refresh_token, grant),
-  )
-  self.tell("refresh_token.consumed", data={
-    "client_id": Json::string(client_id),
-    "subject": Json::string(grant.subject),
-    "grant_id": Json::string(grant.family),
-  })
+  // Upstream `rotateRefreshToken`: whether this use rotates the token at all.
+  // When the policy declines, the presented token stays valid and is returned again.
+  let public_client = match self.provider.client(client_id) {
+    Some(client) => client.auth_method == client_auth_none
+    None => false
+  }
+  let facts : RefreshTokenFacts = {
+    issued_at: grant.issued_at,
+    initial_issued_at: grant.initial_issued_at,
+    expires_at: grant.expires,
+    rotations: grant.rotations,
+    client_id,
+    public_client,
+    sender_constrained: grant.jkt is Some(_) || grant.cert is Some(_),
+    now,
+  }
+  let returned_refresh = if self.provider.rotate_refresh_token(facts) {
+    // Rotation: the presented token is spent before the replacement exists.
+    grant.used = true
+    (self.store.put)(
+      store_key("refresh", refresh_token),
+      refresh_entry(refresh_token, grant),
+    )
+    self.tell("refresh_token.consumed", data={
+      "client_id": Json::string(client_id),
+      "subject": Json::string(grant.subject),
+      "grant_id": Json::string(grant.family),
+    })
+    let next_token = (self.random)()
+    // Upstream `ttl.RefreshToken` default: a rotated public browser token keeps
+    // the expiry the chain started with, and every chain stops extending after
+    // one year; other rotated tokens get a fresh lifetime.
+    let preserve_expiry = public_client ||
+      now - grant.initial_issued_at >= refresh_chain_max_lifetime
+    let expires = if preserve_expiry {
+      grant.expires
+    } else {
+      now + self.ttl().refresh_token
+    }
+    let rotated_grant = {
+      family: grant.family,
+      client_id,
+      subject: grant.subject,
+      auth_time: grant.auth_time,
+      scopes: scopes.copy(),
+      expires,
+      issued_at: now,
+      initial_issued_at: grant.initial_issued_at,
+      rotations: grant.rotations + 1,
+      sid: grant.sid,
+      jkt,
+      cert,
+      resources: grant.resources,
+      act: grant.act,
+      details: grant.details.copy(),
+      claims: grant.claims,
+      nonce: grant.nonce,
+      used: false,
+    }
+    (self.store.put)(
+      store_key("refresh", next_token),
+      refresh_entry(next_token, rotated_grant),
+    )
+    self.tell("refresh_token.saved", data={
+      "client_id": Json::string(client_id),
+      "subject": Json::string(rotated_grant.subject),
+      "grant_id": Json::string(rotated_grant.family),
+    })
+    next_token
+  } else {
+    refresh_token
+  }
   let request : ValidatedAuthorization = {
     client_id,
     redirect_uri: "",
@@ -2325,39 +2416,12 @@ pub fn AuthorizationServer::refresh(
     store_key("family", access_token),
     Json::string(grant.family),
   )
-  let rotated = (self.random)()
-  let rotated_grant = {
-    family: grant.family,
-    client_id,
-    subject: grant.subject,
-    auth_time: grant.auth_time,
-    scopes: scopes.copy(),
-    expires: now + self.ttl().refresh_token,
-    sid: grant.sid,
-    jkt,
-    cert,
-    resources: grant.resources,
-    act: grant.act,
-    details: grant.details.copy(),
-    claims: grant.claims,
-    nonce: grant.nonce,
-    used: false,
-  }
-  (self.store.put)(
-    store_key("refresh", rotated),
-    refresh_entry(rotated, rotated_grant),
-  )
-  self.tell("refresh_token.saved", data={
-    "client_id": Json::string(client_id),
-    "subject": Json::string(rotated_grant.subject),
-    "grant_id": Json::string(rotated_grant.family),
-  })
   let token_type = if jkt is Some(_) { "DPoP" } else { "Bearer" }
   let response : Map[String, Json] = {
     "access_token": access_token,
     "token_type": token_type,
     "expires_in": Json::number(self.ttl().access_token.to_double()),
-    "refresh_token": rotated,
+    "refresh_token": returned_refresh,
     "scope": scopes.join(" "),
   }
   match id_token {

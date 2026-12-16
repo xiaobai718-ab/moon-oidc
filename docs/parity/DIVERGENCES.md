@@ -26,6 +26,7 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 | D-014 | `responseTypes` default and configuration | fixed | high |
 | D-015 | discovery metadata members | fixed | medium |
 | D-016 | CORS on client endpoints, discovery and jwks | fixed | medium |
+| D-017 | refresh token rotation policy and chain expiry | fixed | high |
 
 ---
 
@@ -262,11 +263,12 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
   overrides (config file `ttl`); `pkce_required` is an injectable `(Client) -> Bool`
   policy; `interaction_checks` and `registration_rules` are injectable arrays. The
   remaining callback ports still missing are per-artifact dynamic TTL callbacks (TTL as a
-  function of the request/context), `rotateRefreshToken`, `extraClientMetadata.validator`
-  and a structured `interactions.policy` object.
+  function of the request/context), `extraClientMetadata.validator` and a structured
+  `interactions.policy` object.
 - **Progress in this slice**: `conformIdTokenClaims`,
   `allowOmittingSingleRegisteredRedirectUri` and `acceptQueryParamAccessTokens` are now
-  configuration members with upstream defaults and config-file keys.
+  configuration members with upstream defaults and config-file keys; `rotateRefreshToken`
+  is now an injectable policy with the upstream default (D-017).
 - **Decision**: introduce the remaining callback ports so the engine stops hardcoding
   decisions that upstream leaves to the deployment.
 
@@ -434,6 +436,48 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
   attestation challenge header is absent because the attestation feature is not
   implemented. The reference server cannot run in this environment, so these checks
   remain source-derived.
+
+---
+
+## D-017 — Refresh tokens rotated unconditionally
+
+- **Upstream** (`defaults.js#rotateRefreshToken` at 536-554,
+  `lib/actions/grants/refresh_token.js` at 133-170, `defaults.js#RefreshTokenTTL` at
+  392-408): rotation is a deployment policy (a boolean or a callback). The default policy
+  rotates public, sender-unconstrained tokens on every use, stops rotating a chain once
+  it is older than one year (`365.25` days) and otherwise rotates only when the presented
+  token has passed 70% of its lifetime (`ttlPercentagePassed`). When the policy declines,
+  the presented token is neither consumed nor replaced and the response repeats its
+  value. Rotating preserves the expiry for public web clients and for chains older than
+  a year, so rotation does not extend those chains.
+- **MoonOIDC before the fix** (`flow.mbt#AuthorizationServer::refresh`): every refresh
+  spent the presented token and issued a replacement with a fresh 14-day expiry,
+  whatever the client or the deployment asked for.
+- **Reproduction**: a confidential client's fresh refresh token exchanged at the token
+  endpoint returned a different `refresh_token`; upstream's default policy returns the
+  same value until 70% of its lifetime has passed.
+- **Fixed** in the D-017 slice: `refresh_rotation.mbt` carries `RefreshTokenFacts`
+  (`total_lifetime`, `ttl_percentage_passed`) and `default_rotate_refresh_token`;
+  `Provider::new(rotate_refresh_token~)` takes an optional
+  `(RefreshTokenFacts) -> Bool` policy and the configuration file accepts a boolean
+  `rotate_refresh_token`; `RefreshGrant` records `issued_at`, `initial_issued_at` and
+  `rotations` (older snapshots restore with the chain started one lifetime before
+  expiry); `AuthorizationServer::refresh` asks the policy, keeps the presented token
+  when it declines, and applies upstream's default `ttl.RefreshToken` rules when it
+  rotates.
+- **Evidence**: `refresh token facts match upstream policy arithmetic`,
+  `default rotation policy rotates public clients and keeps confidential tokens until 70%`,
+  `a rotated public refresh token keeps the expiry the chain started with`,
+  `a configured rotate_refresh_token callback replaces the default policy`,
+  `a rotate_refresh_token policy that declines never spends the token`,
+  `the configuration file reads rotate_refresh_token` (`s52_wbtest.mbt`);
+  `confidential refresh tokens rotate only once 70% of their lifetime passed`,
+  `public refresh rotation keeps the chain expiry upstream's ttl preserves`
+  (`tests/differential/differential_test.mbt`, transcribed from `defaults.js` and
+  `lib/actions/grants/refresh_token.js`).
+- **Still diverging**: `application_type` (web/native) is not modelled, so every public
+  client is treated as `web` for the expiry-preservation rule; the reference server has
+  not been executed in this environment, so these checks remain source-derived.
 
 ---
 

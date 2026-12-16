@@ -760,6 +760,16 @@ pub fn load_config(
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  // Upstream rotateRefreshToken: a literal boolean fixes the policy, absent
+  // keeps the upstream default callback.
+  let rotate_refresh_token : ((RefreshTokenFacts) -> Bool)? = match
+    fields.get("rotate_refresh_token") {
+    None => None
+    Some(True) => Some(_ => true)
+    Some(False) => Some(_ => false)
+    Some(_) =>
+      return Err(InvalidConfig("rotate_refresh_token must be a boolean"))
+  }
   let discovery : Map[String, Json] = match fields.get("discovery") {
     None => Map([])
     Some(Object(table)) => table
@@ -854,6 +864,7 @@ pub fn load_config(
       credentials~,
       resources~,
       ttl~,
+      rotate_refresh_token~,
       routes~,
       features~,
       acr_values~,

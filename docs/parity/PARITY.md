@@ -12,11 +12,11 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | status | count |
 | --- | --- |
 | verified | 0 |
-| implemented-unverified | 70 |
+| implemented-unverified | 71 |
 | partial | 40 |
 | missing | 11 |
 | blocked | 0 |
-| **total** | **121** |
+| **total** | **122** |
 
 ## By dimension
 
@@ -29,7 +29,7 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | response_type | 4 | 0 | 4 | 0 | 0 | 0 |
 | model | 17 | 0 | 11 | 6 | 0 | 0 |
 | adapter | 2 | 0 | 0 | 2 | 0 | 0 |
-| config | 28 | 0 | 12 | 11 | 5 | 0 |
+| config | 29 | 0 | 13 | 11 | 5 | 0 |
 | api | 10 | 0 | 2 | 5 | 3 | 0 |
 | event | 3 | 0 | 2 | 1 | 0 | 0 |
 
@@ -94,7 +94,7 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | id | class | status | upstream | MoonOIDC | gap |
 | --- | --- | --- | --- | --- | --- |
 | `grant.authorization_code` | stable | **implemented-unverified** | lib/actions/grants/authorization_code.js | AuthorizationServer::exchange (flow.mbt) |  |
-| `grant.refresh_token` | stable | **implemented-unverified** | lib/actions/grants/refresh_token.js | AuthorizationServer::refresh (flow.mbt) |  |
+| `grant.refresh_token` | stable | **implemented-unverified** | lib/actions/grants/refresh_token.js | AuthorizationServer::refresh with Provider::rotate_refresh_token (flow.mbt, refresh_rotation.mbt) | The default rotation policy and the ttl.RefreshToken expiry preservation follow upstream defaults.js and grants/refresh_token.js (D-017); a configured policy replaces the default, and a declined rotation neither spends nor replaces the presented token. |
 | `grant.client_credentials` | stable | **implemented-unverified** | lib/actions/grants/client_credentials.js | client_credentials (flow.mbt) |  |
 | `grant.device_code` | stable | **implemented-unverified** | lib/actions/grants/device_code.js | device_code grant (device.mbt) |  |
 | `grant.ciba` | stable | **implemented-unverified** | lib/actions/grants/ciba.js | ciba grant (ciba.mbt) |  |
@@ -128,7 +128,7 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | `model.Grant` | stable | **partial** | lib/models/grant.js | CodeGrant/RefreshGrant records (flow.mbt) | Per-artefact records instead of a generic Grant model; no grant-level token inventory or revoke-by-grant API. |
 | `model.Interaction` | stable | **implemented-unverified** | lib/models/interaction.js | pending interaction record (flow.mbt) |  |
 | `model.AccessToken` | stable | **implemented-unverified** | lib/models/access_token.js | issued JWT + store record (flow.mbt) |  |
-| `model.RefreshToken` | stable | **implemented-unverified** | lib/models/refresh_token.js | RefreshGrant + rotation family (flow.mbt) |  |
+| `model.RefreshToken` | stable | **implemented-unverified** | lib/models/refresh_token.js | RefreshGrant with iat/iiat/rotations + rotation family (flow.mbt, refresh_rotation.mbt) | RefreshGrant records issued_at, initial_issued_at and rotations so total_lifetime and ttl_percentage_passed agree with upstream; replaying a rotated token revokes the family. |
 | `model.AuthorizationCode` | stable | **implemented-unverified** | lib/models/authorization_code.js | CodeTicket/CodeGrant (flow.mbt) |  |
 | `model.DeviceCode` | stable | **implemented-unverified** | lib/models/device_code.js | device record (device.mbt) |  |
 | `model.BackchannelAuthenticationRequest` | stable | **implemented-unverified** | lib/models/backchannel_authentication_request.js | ciba request record (ciba.mbt) |  |
@@ -154,7 +154,8 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | --- | --- | --- | --- | --- | --- |
 | `config.clients` | stable | **partial** | defaults.js#clients | clients[] with client_id/redirect_uris/scopes/auth (config.mbt, config_file.mbt) | Static clients are supported with a smaller metadata surface than upstream's ClientMetadata. |
 | `config.clientDefaults` | stable | **partial** | defaults.js#clientDefaults | implicit per-client defaults (config.mbt) | Defaults are hardcoded (auth method, response type, alg) rather than configured globally. |
-| `config.ttl` | stable | **implemented-unverified** | defaults.js#ttl (11 artifact TTLs, functions allowed) | Ttl::default/new, Provider::new(ttl~), config key "ttl" (ttl.mbt, config.mbt, config_file.mbt) | All eleven artifacts use the upstream defaults (access and ID tokens 3600s, code 60s, device/CIBA/pre-authorized/client-credentials 600s, refresh/session/grant 14 days, interaction 3600s) and each can be overridden by value in the configuration file or programmatically. |
+| `config.ttl` | stable | **implemented-unverified** | defaults.js#ttl (11 artifact TTLs, functions allowed) | Ttl::default/new, Provider::new(ttl~), config key "ttl" (ttl.mbt, config.mbt, config_file.mbt) | All eleven artifacts use the upstream defaults (access and ID tokens 3600s, code 60s, device/CIBA/pre-authorized/client-credentials 600s, refresh/session/grant 14 days, interaction 3600s) and each can be overridden by value in the configuration file or programmatically. On rotation the default RefreshTokenTTL preserves the expiry for public clients and stops extending chains after one year (D-017). |
+| `config.rotateRefreshToken` | stable | **implemented-unverified** | defaults.js#rotateRefreshToken; lib/actions/grants/refresh_token.js | RefreshTokenFacts, default_rotate_refresh_token, Provider::new(rotate_refresh_token~), config key "rotate_refresh_token" (refresh_rotation.mbt, config.mbt, config_file.mbt, flow.mbt) | Boolean or (RefreshTokenFacts) -> Bool policy with the upstream default: public sender-unconstrained tokens rotate on every use, chains older than one year stop rotating, other tokens rotate once 70% of their lifetime passed. |
 | `config.routes` | stable | **implemented-unverified** | defaults.js#routes | Routes::default/new, Provider::new(routes~), config key "routes" (routes.mbt, config.mbt, config_file.mbt, cmd/server/main.mbt) | All fourteen routes default to the upstream paths (/auth, /token, /me, /reg, /session/end, /token/introspection, /token/revocation, /device/auth, /device, /backchannel, /request, /credential, /jwks, /challenge). Discovery metadata and host dispatch both read the same table, and a route must be an absolute path with no duplicate. The demo configuration, Python client scripts, demo RP and README all use the upstream paths. |
 | `config.pkce` | stable | **implemented-unverified** | defaults.js#pkce.required (boolean or callback) | Provider::new(pkce_required~); default = public clients or FAPI (authorization.mbt, flow.mbt, config.mbt) | The default policy now matches upstream (public clients and FAPI must use PKCE, confidential clients may omit it) and a deployment can replace it with a `(Client) -> Bool` callback. Codes issued without a challenge are exchanged without a verifier. |
 | `config.clientBasedCORS` | stable | **partial** | lib/helpers/defaults.js#clientBasedCORS; lib/shared/cors.js | cors_origin_allowed + per-endpoint CORS profiles (cmd/server/main.mbt) | The reference host applies upstream's CORS table and the default clientBasedCORS rule (Origin must match one of the client's redirect origins; null refused) on every client-based endpoint, before grant side effects. |

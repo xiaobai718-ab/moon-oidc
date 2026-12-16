@@ -502,9 +502,11 @@
       "dimension": "grant",
       "classification": "stable",
       "upstream": { "ref": "lib/actions/grants/refresh_token.js" },
-      "moonoidc": { "source": ["flow.mbt"], "entry": "AuthorizationServer::refresh" },
+      "moonoidc": { "source": ["flow.mbt", "refresh_rotation.mbt"], "entry": "AuthorizationServer::refresh with Provider::rotate_refresh_token" },
       "status": "implemented-unverified",
-      "remaining": ["rotation policy parity (rotateRefreshToken callback)", "family lifetime rules"]
+      "note": "The default rotation policy and the ttl.RefreshToken expiry preservation follow upstream defaults.js and grants/refresh_token.js (D-017); a configured policy replaces the default, and a declined rotation neither spends nor replaces the presented token.",
+      "evidence": ["s52_wbtest.mbt: default rotation policy, configured callback, chain expiry", "tests/differential/differential_test.mbt: confidential 70% rotation and public chain expiry"],
+      "remaining": ["per-artifact dynamic TTL callbacks (D-011)", "record the rotation decisions against a running reference server"]
     },
     {
       "id": "grant.client_credentials",
@@ -671,8 +673,9 @@
       "dimension": "model",
       "classification": "stable",
       "upstream": { "ref": "lib/models/refresh_token.js" },
-      "moonoidc": { "source": ["flow.mbt"], "entry": "RefreshGrant + rotation family" },
-      "status": "implemented-unverified"
+      "moonoidc": { "source": ["flow.mbt", "refresh_rotation.mbt"], "entry": "RefreshGrant with iat/iiat/rotations + rotation family" },
+      "status": "implemented-unverified",
+      "note": "RefreshGrant records issued_at, initial_issued_at and rotations so total_lifetime and ttl_percentage_passed agree with upstream; replaying a rotated token revokes the family."
     },
     {
       "id": "model.AuthorizationCode",
@@ -816,8 +819,19 @@
       "upstream": { "ref": "defaults.js#ttl (11 artifact TTLs, functions allowed)" },
       "moonoidc": { "source": ["ttl.mbt", "config.mbt", "config_file.mbt"], "entry": "Ttl::default/new, Provider::new(ttl~), config key \"ttl\"" },
       "status": "implemented-unverified",
-      "note": "All eleven artifacts use the upstream defaults (access and ID tokens 3600s, code 60s, device/CIBA/pre-authorized/client-credentials 600s, refresh/session/grant 14 days, interaction 3600s) and each can be overridden by value in the configuration file or programmatically.",
+      "note": "All eleven artifacts use the upstream defaults (access and ID tokens 3600s, code 60s, device/CIBA/pre-authorized/client-credentials 600s, refresh/session/grant 14 days, interaction 3600s) and each can be overridden by value in the configuration file or programmatically. On rotation the default RefreshTokenTTL preserves the expiry for public clients and stops extending chains after one year (D-017).",
       "remaining": ["per-artifact callbacks", "differential run confirming expires_in against the reference server"]
+    },
+    {
+      "id": "config.rotateRefreshToken",
+      "dimension": "config",
+      "classification": "stable",
+      "upstream": { "ref": "defaults.js#rotateRefreshToken; lib/actions/grants/refresh_token.js" },
+      "moonoidc": { "source": ["refresh_rotation.mbt", "config.mbt", "config_file.mbt", "flow.mbt"], "entry": "RefreshTokenFacts, default_rotate_refresh_token, Provider::new(rotate_refresh_token~), config key \"rotate_refresh_token\"" },
+      "status": "implemented-unverified",
+      "note": "Boolean or (RefreshTokenFacts) -> Bool policy with the upstream default: public sender-unconstrained tokens rotate on every use, chains older than one year stop rotating, other tokens rotate once 70% of their lifetime passed.",
+      "evidence": ["s52_wbtest.mbt: refresh token facts, default policy, configured callback, config key", "tests/differential/differential_test.mbt: rotation follows the upstream default policy"],
+      "remaining": ["record against a running reference server"]
     },
     {
       "id": "config.routes",
