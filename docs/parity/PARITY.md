@@ -13,10 +13,10 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | --- | --- |
 | verified | 0 |
 | implemented-unverified | 70 |
-| partial | 39 |
+| partial | 40 |
 | missing | 11 |
 | blocked | 0 |
-| **total** | **120** |
+| **total** | **121** |
 
 ## By dimension
 
@@ -29,7 +29,7 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | response_type | 4 | 0 | 4 | 0 | 0 | 0 |
 | model | 17 | 0 | 11 | 6 | 0 | 0 |
 | adapter | 2 | 0 | 0 | 2 | 0 | 0 |
-| config | 27 | 0 | 12 | 10 | 5 | 0 |
+| config | 28 | 0 | 12 | 11 | 5 | 0 |
 | api | 10 | 0 | 2 | 5 | 3 | 0 |
 | event | 3 | 0 | 2 | 1 | 0 | 0 |
 
@@ -73,13 +73,13 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | --- | --- | --- | --- | --- | --- |
 | `endpoint.authorization` | stable | **implemented-unverified** | lib/actions/authorization/index.js; route defaults.authorization=/auth | GET /authorize (authorization.mbt, flow.mbt, cmd/server/main.mbt) |  |
 | `endpoint.authorization_resume` | stable | **partial** | lib/actions/authorization/resume.js; route authorization/:uid | POST /login continues the pending interaction (cmd/server/main.mbt) | Resumption is a single POST route rather than upstream's /auth/:uid GET resume route. |
-| `endpoint.token` | stable | **implemented-unverified** | lib/actions/token.js | POST /token (flow.mbt, cmd/server/main.mbt) |  |
+| `endpoint.token` | stable | **implemented-unverified** | lib/actions/token.js | POST /token (flow.mbt, cmd/server/main.mbt) | The endpoint applies upstream's clientWithDPoP CORS profile, including the clientBasedCORS check before any grant consumes a code or refresh token. |
 | `endpoint.userinfo` | stable | **implemented-unverified** | lib/actions/userinfo.js | GET/POST/OPTIONS /userinfo with client-based CORS and signed/encrypted JWT responses (flow.mbt, cmd/server/main.mbt) | POST form access_token, OPTIONS preflight, clientBasedCORS defaults and signed/encrypted response shapes follow upstream. |
 | `endpoint.jwks` | stable | **implemented-unverified** | lib/actions/jwks.js | GET /jwks (keystore.mbt, cmd/server/main.mbt) |  |
 | `endpoint.discovery_openid` | stable | **implemented-unverified** | lib/actions/discovery.js; /.well-known/openid-configuration | GET /.well-known/openid-configuration (config.mbt) | Member-for-member alignment with lib/actions/discovery.js for the implemented feature set; remaining differences are recorded in DIVERGENCES D-015. |
-| `endpoint.discovery_oauth` | stable | **implemented-unverified** | lib/actions/discovery.js; /.well-known/oauth-authorization-server | GET /.well-known/oauth-authorization-server (same handler as openid-configuration) (cmd/server/main.mbt) | RFC 8414 metadata route served by the reference host from the same metadata document upstream uses. |
+| `endpoint.discovery_oauth` | stable | **implemented-unverified** | lib/actions/discovery.js; /.well-known/oauth-authorization-server | GET /.well-known/oauth-authorization-server (same handler as openid-configuration) (cmd/server/main.mbt) | RFC 8414 metadata route served by the reference host from the same metadata document upstream uses, with the Open CORS profile shared with openid-configuration. |
 | `endpoint.registration` | stable | **implemented-unverified** | lib/actions/registration.js | POST /register, GET/PUT/DELETE /register/:id (cmd/server/registration.mbt) |  |
-| `endpoint.revocation` | stable | **implemented-unverified** | lib/actions/revocation.js | POST /revoke (flow.mbt, cmd/server/main.mbt) |  |
+| `endpoint.revocation` | stable | **implemented-unverified** | lib/actions/revocation.js | POST /revoke (flow.mbt, cmd/server/main.mbt) | The endpoint applies upstream's client CORS profile: POST preflight, WWW-Authenticate exposed, and the Origin checked against the client's redirect origins. |
 | `endpoint.introspection` | stable | **implemented-unverified** | lib/actions/introspection.js | POST /introspect with Accept-negotiated RFC 9701 JWT responses (flow.mbt, introspection.mbt, cmd/server/main.mbt) |  |
 | `endpoint.par` | stable | **implemented-unverified** | lib/actions/authorization/pushed_authorization_requests.js | POST /par (par.mbt, cmd/server/main.mbt) |  |
 | `endpoint.device_authorization` | stable | **implemented-unverified** | lib/actions/authorization/device.js | POST /device_authorization, GET/POST /device (device.mbt, cmd/server/main.mbt) |  |
@@ -157,6 +157,7 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | `config.ttl` | stable | **implemented-unverified** | defaults.js#ttl (11 artifact TTLs, functions allowed) | Ttl::default/new, Provider::new(ttl~), config key "ttl" (ttl.mbt, config.mbt, config_file.mbt) | All eleven artifacts use the upstream defaults (access and ID tokens 3600s, code 60s, device/CIBA/pre-authorized/client-credentials 600s, refresh/session/grant 14 days, interaction 3600s) and each can be overridden by value in the configuration file or programmatically. |
 | `config.routes` | stable | **implemented-unverified** | defaults.js#routes | Routes::default/new, Provider::new(routes~), config key "routes" (routes.mbt, config.mbt, config_file.mbt, cmd/server/main.mbt) | All fourteen routes default to the upstream paths (/auth, /token, /me, /reg, /session/end, /token/introspection, /token/revocation, /device/auth, /device, /backchannel, /request, /credential, /jwks, /challenge). Discovery metadata and host dispatch both read the same table, and a route must be an absolute path with no duplicate. The demo configuration, Python client scripts, demo RP and README all use the upstream paths. |
 | `config.pkce` | stable | **implemented-unverified** | defaults.js#pkce.required (boolean or callback) | Provider::new(pkce_required~); default = public clients or FAPI (authorization.mbt, flow.mbt, config.mbt) | The default policy now matches upstream (public clients and FAPI must use PKCE, confidential clients may omit it) and a deployment can replace it with a `(Client) -> Bool` callback. Codes issued without a challenge are exchanged without a verifier. |
+| `config.clientBasedCORS` | stable | **partial** | lib/helpers/defaults.js#clientBasedCORS; lib/shared/cors.js | cors_origin_allowed + per-endpoint CORS profiles (cmd/server/main.mbt) | The reference host applies upstream's CORS table and the default clientBasedCORS rule (Origin must match one of the client's redirect origins; null refused) on every client-based endpoint, before grant side effects. |
 | `config.acrValues` | stable | **partial** | defaults.js#acrValues | Provider::new(acr_values~) + config key acr_values; discovery acr_values_supported (config.mbt, config_file.mbt) | Supported values are configurable and published as acr_values_supported when non-empty. |
 | `config.claims` | stable | **partial** | defaults.js#claims (per-scope claim mapping) | adapter-defined claims per scope (account.mbt) | The scope->claims mapping lives in the account adapter, not in configuration. |
 | `config.adapter` | stable | **implemented-unverified** | defaults.js#adapter | store~ argument on AuthorizationServer::new (store.mbt) | Injected programmatically rather than through a configuration file. |

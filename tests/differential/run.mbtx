@@ -605,6 +605,234 @@ fn main {
         list_member(metadata, "response_modes_supported"),
         "lib/actions/discovery.js",
       )
+      // ---- CORS: upstream lib/shared/cors.js and the CORS table in initialize_app.js ----
+      let cors_origin = "https://rp.example.com"
+      let (cors_discovery_status, cors_discovery_headers, _, _) = fetch_with_headers(
+        client,
+        @http.RequestMethod::Get,
+        issuer + "/.well-known/openid-configuration",
+        "",
+        cors_origin_request(cors_origin),
+      )
+      push(
+        checks,
+        "cors.discovery_open",
+        cors_discovery_status == 200 &&
+        header(cors_discovery_headers, "Access-Control-Allow-Origin") == cors_origin &&
+        header(cors_discovery_headers, "Vary") == "Origin" &&
+        header(cors_discovery_headers, "Access-Control-Expose-Headers").is_empty(),
+        "discovery answers with the Open CORS profile and no exposed headers (status \{cors_discovery_status})",
+        "lib/helpers/initialize_app.js#CORS.open; lib/shared/cors.js",
+      )
+      let (cors_discovery_options_status, cors_discovery_options_headers, _, _) = fetch_with_headers(
+        client,
+        @http.RequestMethod::Options,
+        issuer + "/.well-known/openid-configuration",
+        "",
+        cors_preflight_request(cors_origin, "GET", "foo"),
+      )
+      push(
+        checks,
+        "cors.discovery_preflight",
+        cors_discovery_options_status == 204 &&
+        header(cors_discovery_options_headers, "Access-Control-Allow-Origin") == cors_origin &&
+        header(cors_discovery_options_headers, "Access-Control-Max-Age") == "3600" &&
+        header(cors_discovery_options_headers, "Access-Control-Allow-Methods") == "GET" &&
+        header(cors_discovery_options_headers, "Access-Control-Allow-Headers") == "foo" &&
+        header(cors_discovery_options_headers, "Vary") == "Origin",
+        "discovery answers OPTIONS preflight with GET allowed (status \{cors_discovery_options_status})",
+        "test/cors/cors.test.js; lib/shared/cors.js",
+      )
+      let (cors_jwks_status, cors_jwks_headers, _, _) = fetch_with_headers(
+        client,
+        @http.RequestMethod::Get,
+        issuer + "/jwks",
+        "",
+        cors_origin_request(cors_origin),
+      )
+      push(
+        checks,
+        "cors.jwks_open",
+        cors_jwks_status == 200 &&
+        header(cors_jwks_headers, "Access-Control-Allow-Origin") == cors_origin &&
+        header(cors_jwks_headers, "Vary") == "Origin" &&
+        header(cors_jwks_headers, "Access-Control-Expose-Headers").is_empty(),
+        "jwks_uri has the Open CORS profile",
+        "lib/helpers/initialize_app.js#CORS.open",
+      )
+      let (cors_jwks_options_status, cors_jwks_options_headers, _, _) = fetch_with_headers(
+        client,
+        @http.RequestMethod::Options,
+        issuer + "/jwks",
+        "",
+        cors_preflight_request(cors_origin, "GET", "foo"),
+      )
+      push(
+        checks,
+        "cors.jwks_preflight",
+        cors_jwks_options_status == 204 &&
+        header(cors_jwks_options_headers, "Access-Control-Allow-Origin") == cors_origin &&
+        header(cors_jwks_options_headers, "Access-Control-Allow-Methods") == "GET" &&
+        header(cors_jwks_options_headers, "Access-Control-Allow-Headers") == "foo" &&
+        header(cors_jwks_options_headers, "Vary") == "Origin",
+        "jwks_uri answers OPTIONS preflight (status \{cors_jwks_options_status})",
+        "test/cors/cors.test.js; lib/shared/cors.js",
+      )
+      let post_cors_paths : Array[(String, String)] = [
+        ("cors.token_preflight", "/token"),
+        ("cors.par_preflight", "/request"),
+        ("cors.revocation_preflight", "/token/revocation"),
+        ("cors.introspection_preflight", "/token/introspection"),
+        ("cors.device_preflight", "/device/auth"),
+        ("cors.credential_preflight", "/credential"),
+      ]
+      for (check_id, route) in post_cors_paths {
+        let (status, headers, _, _) = fetch_with_headers(
+          client,
+          @http.RequestMethod::Options,
+          issuer + route,
+          "",
+          cors_preflight_request(cors_origin, "POST", "authorization,dpop"),
+        )
+        push(
+          checks,
+          check_id,
+          status == 204 &&
+          header(headers, "Access-Control-Allow-Origin") == cors_origin &&
+          header(headers, "Access-Control-Max-Age") == "3600" &&
+          header(headers, "Access-Control-Allow-Methods") == "POST" &&
+          header(headers, "Access-Control-Allow-Headers") == "authorization,dpop" &&
+          header(headers, "Vary") == "Origin",
+          "OPTIONS \{route} answers a 204 preflight with POST allowed (status \{status})",
+          "lib/helpers/initialize_app.js#CORS.clientWithDPoP; test/cors/cors.test.js",
+        )
+      }
+      let cors_token_error_headers = form_headers()
+      cors_token_error_headers["Origin"] = cors_origin
+      let (cors_token_error_status, cors_token_error_response_headers, _, _) = fetch_with_headers(
+        client,
+        @http.RequestMethod::Post,
+        issuer + "/token",
+        "",
+        cors_token_error_headers,
+      )
+      push(
+        checks,
+        "cors.token_error_open",
+        cors_token_error_status == 400 &&
+        header(cors_token_error_response_headers, "Access-Control-Allow-Origin") == cors_origin &&
+        header(cors_token_error_response_headers, "Access-Control-Expose-Headers").contains("WWW-Authenticate") &&
+        header(cors_token_error_response_headers, "Vary") == "Origin",
+        "a token request that fails before client assignment keeps its CORS headers (status \{cors_token_error_status})",
+        "test/cors/cors.test.js; lib/shared/cors.js",
+      )
+      let cors_allowed_origin = "http://127.0.0.1:8099"
+      let cors_token_allowed_headers = form_headers()
+      cors_token_allowed_headers["Origin"] = cors_allowed_origin
+      let (cors_token_allowed_status, cors_token_allowed_response_headers, _, _) = fetch_with_headers(
+        client,
+        @http.RequestMethod::Post,
+        issuer + "/token",
+        form_encode([
+          ("client_id", "diff-web"),
+          ("grant_type", "client_credentials"),
+        ]),
+        cors_token_allowed_headers,
+      )
+      push(
+        checks,
+        "cors.token_allowed_origin",
+        (cors_token_allowed_status == 200 || cors_token_allowed_status == 400) &&
+        header(cors_token_allowed_response_headers, "Access-Control-Allow-Origin") == cors_allowed_origin &&
+        header(cors_token_allowed_response_headers, "Access-Control-Expose-Headers").contains("WWW-Authenticate") &&
+        header(cors_token_allowed_response_headers, "Vary") == "Origin",
+        "a token request from a redirect origin keeps its CORS headers (status \{cors_token_allowed_status})",
+        "lib/helpers/defaults.js#clientBasedCORS; test/cors/cors.test.js",
+      )
+      let cors_token_denied_headers = form_headers()
+      cors_token_denied_headers["Origin"] = "https://evil.example"
+      let (cors_token_denied_status, cors_token_denied_response_headers, _, cors_token_denied_body) = fetch_with_headers(
+        client,
+        @http.RequestMethod::Post,
+        issuer + "/token",
+        form_encode([
+          ("client_id", "diff-web"),
+          ("grant_type", "client_credentials"),
+        ]),
+        cors_token_denied_headers,
+      )
+      let cors_token_denied_json = parse_json(cors_token_denied_body)
+      let cors_denied_message = match
+        text(cors_token_denied_json, "error_description") {
+        Some(value) => value.contains("not allowed for client: diff-web")
+        None => false
+      }
+      push(
+        checks,
+        "cors.token_disallowed_origin_closed",
+        cors_token_denied_status == 400 &&
+        text(cors_token_denied_json, "error") == Some("invalid_request") &&
+        cors_denied_message &&
+        header(cors_token_denied_response_headers, "Access-Control-Allow-Origin").is_empty() &&
+        header(cors_token_denied_response_headers, "Access-Control-Expose-Headers").contains("WWW-Authenticate") &&
+        header(cors_token_denied_response_headers, "Vary") == "Origin",
+        "a token request from an unregistered origin is refused without Access-Control-Allow-Origin (status \{cors_token_denied_status})",
+        "lib/shared/cors.js#checkClientCORS; lib/helpers/defaults.js#clientBasedCORS",
+      )
+      let cors_revocation_denied_headers = form_headers()
+      cors_revocation_denied_headers["Origin"] = "https://evil.example"
+      let (cors_revocation_denied_status, cors_revocation_denied_response_headers, _, cors_revocation_denied_body) = fetch_with_headers(
+        client,
+        @http.RequestMethod::Post,
+        issuer + "/token/revocation",
+        form_encode([("client_id", "diff-web"), ("token", "foo")]),
+        cors_revocation_denied_headers,
+      )
+      let cors_revocation_denied_json = parse_json(cors_revocation_denied_body)
+      let cors_revocation_message = match
+        text(cors_revocation_denied_json, "error_description") {
+        Some(value) => value.contains("not allowed for client: diff-web")
+        None => false
+      }
+      push(
+        checks,
+        "cors.revocation_disallowed_origin_closed",
+        cors_revocation_denied_status == 400 &&
+        text(cors_revocation_denied_json, "error") == Some("invalid_request") &&
+        cors_revocation_message &&
+        header(cors_revocation_denied_response_headers, "Access-Control-Allow-Origin").is_empty() &&
+        header(cors_revocation_denied_response_headers, "Access-Control-Expose-Headers").contains("WWW-Authenticate") &&
+        header(cors_revocation_denied_response_headers, "Vary") == "Origin",
+        "revocation from an unregistered origin is refused without Access-Control-Allow-Origin (status \{cors_revocation_denied_status})",
+        "lib/shared/cors.js#checkClientCORS; test/cors/cors.test.js",
+      )
+      let cors_introspection_denied_headers = form_headers()
+      cors_introspection_denied_headers["Origin"] = "https://evil.example"
+      let (cors_introspection_denied_status, cors_introspection_denied_response_headers, _, cors_introspection_denied_body) = fetch_with_headers(
+        client,
+        @http.RequestMethod::Post,
+        issuer + "/token/introspection",
+        form_encode([("client_id", "diff-web"), ("token", "foo")]),
+        cors_introspection_denied_headers,
+      )
+      let cors_introspection_denied_json = parse_json(cors_introspection_denied_body)
+      let cors_introspection_message = match
+        text(cors_introspection_denied_json, "error_description") {
+        Some(value) => value.contains("not allowed for client: diff-web")
+        None => false
+      }
+      push(
+        checks,
+        "cors.introspection_disallowed_origin_closed",
+        cors_introspection_denied_status == 400 &&
+        text(cors_introspection_denied_json, "error") == Some("invalid_request") &&
+        cors_introspection_message &&
+        header(cors_introspection_denied_response_headers, "Access-Control-Allow-Origin").is_empty() &&
+        header(cors_introspection_denied_response_headers, "Access-Control-Expose-Headers").contains("WWW-Authenticate") &&
+        header(cors_introspection_denied_response_headers, "Vary") == "Origin",
+        "introspection from an unregistered origin is refused without Access-Control-Allow-Origin (status \{cors_introspection_denied_status})",
+        "lib/shared/cors.js#checkClientCORS; test/cors/cors.test.js",
+      )
       // Upstream checkResponseType: a response type the deployment did not
       // configure is unsupported_response_type, delivered to the trusted client.
       let unconfigured_url = issuer +
@@ -1368,4 +1596,24 @@ async fn report(checks : Array[Check], notes : String, root : String) -> Unit {
       "\{checks.length() - passed} differential check(s) failed; see \{root}/report.json",
     )
   }
+}
+
+fn cors_origin_request(
+  origin : String,
+) -> Map[@http.CaseInsensitiveString, String] {
+  let headers : Map[@http.CaseInsensitiveString, String] = Map([])
+  headers["Origin"] = origin
+  headers
+}
+
+fn cors_preflight_request(
+  origin : String,
+  verb : String,
+  requested_headers : String,
+) -> Map[@http.CaseInsensitiveString, String] {
+  let headers : Map[@http.CaseInsensitiveString, String] = Map([])
+  headers["Origin"] = origin
+  headers["Access-Control-Request-Method"] = verb
+  headers["Access-Control-Request-Headers"] = requested_headers
+  headers
 }

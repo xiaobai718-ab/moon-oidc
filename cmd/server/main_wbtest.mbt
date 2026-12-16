@@ -921,3 +921,183 @@ test "interaction page renders login and consent forms with an abort link" {
   assert_true(consent_page.contains("允许此应用"))
   assert_true(consent_page.contains("href='/interaction/uid-1/abort'"))
 }
+
+///|
+test "CORS profiles follow upstream's endpoint table" {
+  let provider = @oidc.Provider::new("https://id.example.com", [logout_client()]).unwrap()
+  let open = match route_cors_profile(provider, "/jwks") {
+    Some(profile) => profile
+    None => fail("jwks has no CORS profile")
+  }
+  assert_eq(open.allow_methods, "GET")
+  assert_false(open.expose_dpop)
+  assert_false(open.expose_www)
+  assert_false(open.client_based)
+  let discovery = match
+    route_cors_profile(provider, "/.well-known/openid-configuration") {
+    Some(profile) => profile
+    None => fail("discovery has no CORS profile")
+  }
+  assert_eq(discovery.allow_methods, "GET")
+  let token = match route_cors_profile(provider, "/token") {
+    Some(profile) => profile
+    None => fail("token has no CORS profile")
+  }
+  assert_eq(token.allow_methods, "POST")
+  assert_true(token.expose_dpop && token.expose_www && token.client_based)
+  // CORS.client on the token-adjacent endpoints: POST, WWW-Authenticate only.
+  for path in ["/token/revocation", "/token/introspection", "/device/auth"] {
+    let profile = match route_cors_profile(provider, path) {
+      Some(profile) => profile
+      None => fail("missing CORS profile for " + path)
+    }
+    assert_eq(profile.allow_methods, "POST")
+    assert_false(profile.expose_dpop)
+    assert_true(profile.expose_www)
+    assert_true(profile.client_based)
+  }
+  let par = match route_cors_profile(provider, "/request") {
+    Some(profile) => profile
+    None => fail("PAR has no CORS profile")
+  }
+  assert_true(par.expose_dpop && par.expose_www && par.client_based)
+  let credential = match route_cors_profile(provider, "/credential") {
+    Some(profile) => profile
+    None => fail("credential has no CORS profile")
+  }
+  assert_true(credential.expose_dpop && credential.expose_www)
+  // Routes upstream mounts without the shared CORS middleware.
+  assert_true(route_cors_profile(provider, "/me") is None)
+  assert_true(route_cors_profile(provider, "/auth") is None)
+  assert_true(route_cors_profile(provider, "/backchannel") is None)
+  // A disabled feature does not mount its endpoint, so it has no profile either.
+  let features = @oidc.Features::new(
+    revocation=Some(false),
+    introspection=Some(false),
+    device_flow=Some(false),
+    pushed_authorization_requests=Some(false),
+  ).unwrap()
+  let limited = @oidc.Provider::new(
+    "https://id.example.com",
+    [logout_client()],
+    features~,
+  ).unwrap()
+  assert_true(route_cors_profile(limited, "/token/revocation") is None)
+  assert_true(route_cors_profile(limited, "/token/introspection") is None)
+  assert_true(route_cors_profile(limited, "/device/auth") is None)
+  assert_true(route_cors_profile(limited, "/request") is None)
+}
+
+///|
+test "CORS response and preflight headers follow upstream profiles" {
+  let open : CorsProfile = {
+    allow_methods: "GET",
+    expose_dpop: false,
+    expose_www: false,
+    client_based: false,
+  }
+  let token : CorsProfile = {
+    allow_methods: "POST",
+    expose_dpop: true,
+    expose_www: true,
+    client_based: true,
+  }
+  let client : CorsProfile = {
+    allow_methods: "POST",
+    expose_dpop: false,
+    expose_www: true,
+    client_based: true,
+  }
+  let open_headers = cors_response_headers(open, "https://rp.example.com", true)
+  assert_eq(
+    open_headers.get("Access-Control-Allow-Origin"),
+    Some("https://rp.example.com"),
+  )
+  assert_eq(open_headers.get("Vary"), Some("Origin"))
+  assert_eq(open_headers.get("Access-Control-Expose-Headers"), None)
+  // No Origin header echoes `*`, like upstream cors.js.
+  let wildcard = cors_response_headers(open, "", true)
+  assert_eq(wildcard.get("Access-Control-Allow-Origin"), Some("*"))
+  let token_headers = cors_response_headers(
+    token, "https://rp.example.com", false,
+  )
+  assert_eq(
+    token_headers.get("Access-Control-Expose-Headers"),
+    Some("WWW-Authenticate"),
+  )
+  let nonce_headers = cors_response_headers(
+    token, "https://rp.example.com", true,
+  )
+  assert_eq(
+    nonce_headers.get("Access-Control-Expose-Headers"),
+    Some("DPoP-Nonce,WWW-Authenticate"),
+  )
+  // The client profile does not expose DPoP-Nonce even when nonce enforcement is on.
+  let client_headers = cors_response_headers(
+    client, "https://rp.example.com", true,
+  )
+  assert_eq(
+    client_headers.get("Access-Control-Expose-Headers"),
+    Some("WWW-Authenticate"),
+  )
+  let preflight = cors_preflight_headers(
+    token,
+    "https://rp.example.com",
+    Some("POST"),
+    Some("authorization,dpop"),
+  )
+  assert_eq(
+    preflight.get("Access-Control-Allow-Origin"),
+    Some("https://rp.example.com"),
+  )
+  assert_eq(preflight.get("Access-Control-Max-Age"), Some("3600"))
+  assert_eq(preflight.get("Access-Control-Allow-Methods"), Some("POST"))
+  assert_eq(
+    preflight.get("Access-Control-Allow-Headers"),
+    Some("authorization,dpop"),
+  )
+  assert_eq(preflight.get("Vary"), Some("Origin"))
+  // Without Access-Control-Request-Method it is not a preflight.
+  let bare = cors_preflight_headers(open, "https://rp.example.com", None, None)
+  assert_eq(bare.get("Access-Control-Allow-Origin"), None)
+  assert_eq(bare.get("Vary"), Some("Origin"))
+}
+
+///|
+test "token CORS check is read-only and follows the client's redirect origins" {
+  let provider = @oidc.Provider::new("https://id.example.com", [logout_client()]).unwrap()
+  let fields = form_of({
+    "client_id": "demo-web",
+    "grant_type": "client_credentials",
+  })
+  let headers : Map[@http.CaseInsensitiveString, String] = Map([])
+  headers["Origin"] = "http://127.0.0.1:8080"
+  assert_eq(
+    token_cors_denied_client(
+      provider, headers, fields, true, "http://127.0.0.1:8080", 1000L,
+    ),
+    None,
+  )
+  assert_eq(
+    token_cors_denied_client(
+      provider, headers, fields, true, "https://evil.example", 1000L,
+    ),
+    Some("demo-web"),
+  )
+  // The opaque null origin is never one of the client's redirect origins.
+  assert_eq(
+    token_cors_denied_client(provider, headers, fields, true, "null", 1000L),
+    Some("demo-web"),
+  )
+  // Non-client-based routes and requests without Origin are never refused here.
+  assert_eq(
+    token_cors_denied_client(
+      provider, headers, fields, false, "https://evil.example", 1000L,
+    ),
+    None,
+  )
+  assert_eq(
+    token_cors_denied_client(provider, headers, fields, true, "", 1000L),
+    None,
+  )
+}

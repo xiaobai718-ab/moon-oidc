@@ -594,7 +594,7 @@ pub fn Provider::accept_query_param_access_tokens(Self) -> Bool
 pub fn Provider::accepts_resource(Self, String) -> Bool
 pub fn Provider::acr_values(Self) -> Array[String]
 pub fn Provider::allow_omitting_single_registered_redirect_uri(Self) -> Bool
-pub fn Provider::authenticate_client(Self, String, secret? : String?, assertion? : String?, assertion_type? : String?, tls_subject? : String?, audience? : String, now? : Int64) -> Result[Client, OAuthError]
+pub fn Provider::authenticate_client(Self, String, secret? : String?, assertion? : String?, assertion_type? : String?, tls_subject? : String?, audience? : String, now? : Int64, remember? : Bool) -> Result[Client, OAuthError]
 pub fn Provider::cert_bound_tokens(Self) -> Bool
 pub fn Provider::client(Self, String) -> Client?
 pub fn Provider::client_auth_methods(Self) -> Array[String]

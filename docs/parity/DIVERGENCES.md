@@ -25,6 +25,7 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 | D-013 | HTTP POST methods (`enableHttpPostMethods`) | fixed | medium |
 | D-014 | `responseTypes` default and configuration | fixed | high |
 | D-015 | discovery metadata members | fixed | medium |
+| D-016 | CORS on client endpoints, discovery and jwks | fixed | medium |
 
 ---
 
@@ -389,11 +390,57 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 
 ---
 
+## D-016 — CORS was only implemented on UserInfo
+
+- **Upstream** (`lib/shared/cors.js`, `lib/helpers/initialize_app.js`): a shared CORS
+  middleware wraps every CORS-enabled route. Non-preflight requests get `Vary: Origin`,
+  `Access-Control-Allow-Origin` echoing `Origin` (or `*` without one) and the profile's
+  `Access-Control-Expose-Headers`; preflights (`OPTIONS` with
+  `Access-Control-Request-Method`) answer 204 with `Access-Control-Max-Age: 3600`, the
+  profile's allowed methods and the requested header list echoed back. The profiles are
+  `open` (discovery, JWKS, credential issuer: GET, no exposed headers), `client`
+  (revocation, introspection, device authorization: POST, `WWW-Authenticate` exposed),
+  `clientWithDPoP` (token, PAR: POST, `DPoP-Nonce` when nonce enforcement is on plus
+  `WWW-Authenticate`), `credential` and `userinfo`. Client-based profiles check
+  `clientBasedCORS` as soon as a client is assigned: an Origin that is not one of the
+  client's redirect origins (`null` included) removes `Access-Control-Allow-Origin` and
+  fails with `invalid_request` (`origin <origin> not allowed for client: <client_id>`),
+  while errors before client assignment keep the CORS headers.
+- **MoonOIDC before the fix** (`cmd/server/main.mbt`): only `/me` had CORS. Discovery,
+  JWKS, token, PAR, revocation, introspection, device authorization and credential
+  answered without CORS headers and without `OPTIONS` preflights.
+- **Fixed** in the D-016 slice: the host computes the route's profile from the same
+  feature switches and route table that mount the endpoint, answers preflights, and
+  attaches the profile's headers to every JSON/JWT answer (including error responses).
+  The client-based check runs after client authentication on PAR, revocation,
+  introspection and device authorization, before any grant runs on the token endpoint
+  (`Provider::authenticate_client(remember=false)` learns the client without consuming
+  a JWT assertion id), and from the access token's client on the credential endpoint.
+- **Evidence**: `CORS profiles follow upstream's endpoint table`,
+  `CORS response and preflight headers follow upstream profiles`,
+  `token CORS check is read-only and follows the client's redirect origins`
+  (`cmd/server/main_wbtest.mbt`); `cors.discovery_open`, `cors.discovery_preflight`,
+  `cors.jwks_open`, `cors.jwks_preflight`, `cors.token_preflight`,
+  `cors.par_preflight`, `cors.revocation_preflight`, `cors.introspection_preflight`,
+  `cors.device_preflight`, `cors.credential_preflight`, `cors.token_error_open`,
+  `cors.token_allowed_origin`, `cors.token_disallowed_origin_closed`,
+  `cors.revocation_disallowed_origin_closed`,
+  `cors.introspection_disallowed_origin_closed` (`tests/differential/run.mbtx`,
+  expectations transcribed from `lib/shared/cors.js`, `test/cors/cors.test.js` and
+  `test/cors/cors_parity.test.js`).
+- **Still diverging**: `clientBasedCORS` is the fixed default rule and cannot be
+  replaced by a deployment callback, and an application-supplied CORS middleware
+  (`provider.use(cors(...))`, `test/cors/custom_cors.test.js`) is not modelled. The
+  attestation challenge header is absent because the attestation feature is not
+  implemented. The reference server cannot run in this environment, so these checks
+  remain source-derived.
+
+---
+
 ## Not yet classified
 
 These are known unknowns that need a measurement before they can become entries:
 
 - Token response member presence (`scope` echo rules, `authorization_details` echo).
 - Error `error_description` text where upstream tests treat it as a contract.
-- CORS preflight behaviour on token/introspection/revocation.
 - Interaction details shape returned to the host.

@@ -248,13 +248,67 @@ async fn main {
     same_site_label(session_cookie_options.same_site())
   server.run_forever(
     (req, conn) => {
+      let path = req.path.split("?").next().unwrap_or("")
+      let origin_header = req.headers.get("Origin").unwrap_or("")
+      let cors_profile = match route_cors_profile(provider, path) {
+        Some(profile) =>
+          // Upstream attaches the middleware to the endpoint's own methods plus
+          // OPTIONS; another method reaches the router's 404 without CORS headers.
+          if req.meth == Options ||
+            (profile.allow_methods == "GET" && req.meth == Get) ||
+            (profile.allow_methods == "POST" && req.meth == Post) {
+            Some(profile)
+          } else {
+            None
+          }
+        None => None
+      }
+      let cors_client_based = match cors_profile {
+        Some(profile) => profile.client_based
+        None => false
+      }
+      let cors_headers : Map[@http.CaseInsensitiveString, String] = match
+        cors_profile {
+        Some(profile) =>
+          cors_response_headers(
+            profile,
+            origin_header,
+            provider.require_dpop_nonce(),
+          )
+        None => Map([])
+      }
+      // Every JSON answer from this request goes through this closure so the
+      // endpoint's CORS headers travel with errors as well as successes, like
+      // upstream's shared cors middleware that runs before the error handler.
+      let respond = async fn(
+        c : @http.ServerConnection,
+        code : Int32,
+        body : Json,
+      ) -> Unit {
+        send_json_with_headers(c, code, body, cors_headers)
+      }
       try {
-        let path = req.path.split("?").next().unwrap_or("")
         // Endpoint paths come from the provider's route table, so a configured remap is
         // honoured by dispatch and by the discovery document alike.
         let routes = provider.routes()
         let features = provider.features()
-        if req.meth == Get && path == "/health" {
+        if req.meth == Options && cors_profile is Some(profile) {
+          // Upstream mounts an OPTIONS route beside every CORS-enabled endpoint; a
+          // preflight answers 204, while OPTIONS without a request-method header is
+          // not a preflight and falls through to the router's 404.
+          let headers = cors_preflight_headers(
+            profile,
+            origin_header,
+            req.headers.get("Access-Control-Request-Method"),
+            req.headers.get("Access-Control-Request-Headers"),
+          )
+          if req.headers.get("Access-Control-Request-Method") is Some(_) {
+            conn.send_response(204, "No Content", extra_headers=headers)
+          } else {
+            conn.send_response(404, "Not Found", extra_headers=headers)
+          }
+          conn.end_response()
+        } else if req.meth == Get && path == "/health" {
           respond(conn, 200, {
             "milestone": "M2",
             "token_issuance": true,
@@ -520,6 +574,17 @@ async fn main {
               now=now(),
             ) {
             Ok(client) => {
+              if cors_client_based &&
+                !origin_header.is_empty() &&
+                !cors_origin_allowed(origin_header, client.redirect_uris) {
+                cors_headers.remove("Access-Control-Allow-Origin")
+                respond(
+                  conn,
+                  400,
+                  origin_not_allowed_error(origin_header, client.client_id),
+                )
+                return
+              }
               let request = request_from_par_fields(
                 engine,
                 client,
@@ -533,6 +598,7 @@ async fn main {
                   respond_error(
                     conn,
                     e,
+                    cors_headers,
                     basic=req.headers.get("Authorization") is Some(_),
                   )
               }
@@ -541,6 +607,7 @@ async fn main {
               respond_error(
                 conn,
                 e,
+                cors_headers,
                 basic=req.headers.get("Authorization") is Some(_),
               )
           }
@@ -850,6 +917,29 @@ async fn main {
             raise BadInput("Expected form-encoded token request")
           }
           let fields = parse_form(read_body(conn))
+          // Upstream checks clientBasedCORS as soon as the client is assigned,
+          // before any grant runs: an Origin outside the client's redirect origins
+          // fails the request without consuming its code or refresh token.
+          match
+            token_cors_denied_client(
+              provider,
+              req.headers,
+              fields,
+              cors_client_based,
+              origin_header,
+              now(),
+            ) {
+            Some(client_id) => {
+              cors_headers.remove("Access-Control-Allow-Origin")
+              respond(
+                conn,
+                400,
+                origin_not_allowed_error(origin_header, client_id),
+              )
+              return
+            }
+            None => ()
+          }
           let grant_type = fields.get("grant_type").unwrap_or("")
           let mtls_cert = client_cert_thumbprint(
             provider.cert_bound_tokens(),
@@ -893,6 +983,7 @@ async fn main {
                       400,
                       dpop_nonce_value.unwrap_or(""),
                       message,
+                      extra_headers=Some(cors_headers),
                     )
                     return
                   }
@@ -954,6 +1045,7 @@ async fn main {
                     respond_error(
                       conn,
                       e,
+                      cors_headers,
                       basic=req.headers.get("Authorization") is Some(_),
                     )
                 }
@@ -992,6 +1084,7 @@ async fn main {
                 respond_error(
                   conn,
                   e,
+                  cors_headers,
                   basic=req.headers.get("Authorization") is Some(_),
                 )
             }
@@ -1026,6 +1119,7 @@ async fn main {
                 respond_error(
                   conn,
                   e,
+                  cors_headers,
                   basic=req.headers.get("Authorization") is Some(_),
                 )
             }
@@ -1059,6 +1153,7 @@ async fn main {
                 respond_error(
                   conn,
                   e,
+                  cors_headers,
                   basic=req.headers.get("Authorization") is Some(_),
                 )
             }
@@ -1093,6 +1188,7 @@ async fn main {
                 respond_error(
                   conn,
                   e,
+                  cors_headers,
                   basic=req.headers.get("Authorization") is Some(_),
                 )
             }
@@ -1132,6 +1228,7 @@ async fn main {
                 respond_error(
                   conn,
                   e,
+                  cors_headers,
                   basic=req.headers.get("Authorization") is Some(_),
                 )
             }
@@ -1166,6 +1263,7 @@ async fn main {
                 respond_error(
                   conn,
                   e,
+                  cors_headers,
                   basic=req.headers.get("Authorization") is Some(_),
                 )
             }
@@ -1204,7 +1302,18 @@ async fn main {
               audience=provider.issuer() + routes.device_authorization(),
               now=now(),
             ) {
-            Ok(client) =>
+            Ok(client) => {
+              if cors_client_based &&
+                !origin_header.is_empty() &&
+                !cors_origin_allowed(origin_header, client.redirect_uris) {
+                cors_headers.remove("Access-Control-Allow-Origin")
+                respond(
+                  conn,
+                  400,
+                  origin_not_allowed_error(origin_header, client.client_id),
+                )
+                return
+              }
               match
                 engine.device_authorize(
                   client.client_id,
@@ -1216,13 +1325,16 @@ async fn main {
                   respond_error(
                     conn,
                     e,
+                    cors_headers,
                     basic=req.headers.get("Authorization") is Some(_),
                   )
               }
+            }
             Err(e) =>
               respond_error(
                 conn,
                 e,
+                cors_headers,
                 basic=req.headers.get("Authorization") is Some(_),
               )
           }
@@ -1278,6 +1390,7 @@ async fn main {
                   respond_error(
                     conn,
                     e,
+                    cors_headers,
                     basic=req.headers.get("Authorization") is Some(_),
                   )
               }
@@ -1285,6 +1398,7 @@ async fn main {
               respond_error(
                 conn,
                 e,
+                cors_headers,
                 basic=req.headers.get("Authorization") is Some(_),
               )
           }
@@ -1622,7 +1736,7 @@ async fn main {
           let id = path[18:].to_owned()
           match engine.credential_offer_at(id) {
             Ok(offer) => respond(conn, 200, offer)
-            Err(e) => respond_error(conn, e, basic=false)
+            Err(e) => respond_error(conn, e, cors_headers, basic=false)
           }
         } else if req.meth == Post && path == routes.credential() {
           guard req.headers
@@ -1636,6 +1750,25 @@ async fn main {
             raise BadInput("A bearer access token is required")
           }
           let credential_token = auth[7:].to_owned()
+          if cors_client_based && !origin_header.is_empty() {
+            match engine.access_token_client_id(credential_token) {
+              Some(client_id) =>
+                match provider.client(client_id) {
+                  Some(client) =>
+                    if !cors_origin_allowed(origin_header, client.redirect_uris) {
+                      cors_headers.remove("Access-Control-Allow-Origin")
+                      respond(
+                        conn,
+                        400,
+                        origin_not_allowed_error(origin_header, client_id),
+                      )
+                      return
+                    }
+                  None => ()
+                }
+              None => ()
+            }
+          }
           let credential_nonce = match
             (req.headers.get("DPoP"), provider.require_dpop_nonce()) {
             (Some(_), true) =>
@@ -1702,6 +1835,7 @@ async fn main {
                   respond_error(
                     conn,
                     e,
+                    cors_headers,
                     basic=req.headers.get("Authorization") is Some(_),
                   )
               }
@@ -1718,6 +1852,7 @@ async fn main {
                   respond_error(
                     conn,
                     e,
+                    cors_headers,
                     basic=req.headers.get("Authorization") is Some(_),
                   )
               }
@@ -1748,20 +1883,31 @@ async fn main {
               audience=provider.issuer() + routes.revocation(),
               now=now(),
             ) {
-            Ok(_) => {
+            Ok(client) => {
+              if cors_client_based &&
+                !origin_header.is_empty() &&
+                !cors_origin_allowed(origin_header, client.redirect_uris) {
+                cors_headers.remove("Access-Control-Allow-Origin")
+                respond(
+                  conn,
+                  400,
+                  origin_not_allowed_error(origin_header, client.client_id),
+                )
+                return
+              }
               engine.revoke(fields.get("token").unwrap_or(""), client_id)
               persist_state(engine, state_path)
               // RFC 7009: an unknown token is not an error.
-              conn.send_response(200, "OK", extra_headers={
-                "Cache-Control": "no-store",
-                "Connection": "close",
-              })
+              cors_headers["Cache-Control"] = "no-store"
+              cors_headers["Connection"] = "close"
+              conn.send_response(200, "OK", extra_headers=cors_headers)
               conn.end_response()
             }
             Err(e) =>
               respond_error(
                 conn,
                 e,
+                cors_headers,
                 basic=req.headers.get("Authorization") is Some(_),
               )
           }
@@ -1791,7 +1937,18 @@ async fn main {
               audience=provider.issuer() + routes.introspection(),
               now=now(),
             ) {
-            Ok(client) =>
+            Ok(client) => {
+              if cors_client_based &&
+                !origin_header.is_empty() &&
+                !cors_origin_allowed(origin_header, client.redirect_uris) {
+                cors_headers.remove("Access-Control-Allow-Origin")
+                respond(
+                  conn,
+                  400,
+                  origin_not_allowed_error(origin_header, client.client_id),
+                )
+                return
+              }
               // Introspection reveals token metadata, so it requires a
               // confidential client rather than a bare public client_id.
               if client.auth_method == @oidc.client_auth_none {
@@ -1818,20 +1975,24 @@ async fn main {
                     respond_jwt(
                       conn,
                       jwt,
+                      cors_headers,
                       content_type="application/token-introspection+jwt; charset=utf-8",
                     )
                   Err(e) =>
                     respond_error(
                       conn,
                       e,
+                      cors_headers,
                       basic=req.headers.get("Authorization") is Some(_),
                     )
                 }
               }
+            }
             Err(e) =>
               respond_error(
                 conn,
                 e,
+                cors_headers,
                 basic=req.headers.get("Authorization") is Some(_),
               )
           }
@@ -2466,28 +2627,22 @@ fn resolve_client(
 async fn respond_error(
   conn : @http.ServerConnection,
   error : @oidc.OAuthError,
+  headers : Map[@http.CaseInsensitiveString, String],
   basic~ : Bool = false,
 ) -> Unit {
   metrics.record("oauth.error." + error.error)
   if error.error == "invalid_client" {
+    headers["Content-Type"] = "application/json; charset=utf-8"
+    headers["Cache-Control"] = "no-store"
+    headers["Connection"] = "close"
     if basic {
-      conn.send_response(401, "Unauthorized", extra_headers={
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-store",
-        "Connection": "close",
-        "WWW-Authenticate": "Basic realm=\"token\"",
-      })
-    } else {
-      conn.send_response(401, "Unauthorized", extra_headers={
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-store",
-        "Connection": "close",
-      })
+      headers["WWW-Authenticate"] = "Basic realm=\"token\""
     }
+    conn.send_response(401, "Unauthorized", extra_headers=headers)
     conn.write(@utf8.encode(@json.ToJson::to_json(error).stringify()))
     conn.end_response()
   } else {
-    respond(conn, 400, @json.ToJson::to_json(error))
+    send_json_with_headers(conn, 400, @json.ToJson::to_json(error), headers)
   }
 }
 
@@ -2665,14 +2820,14 @@ fn hex_digit(n : Int32) -> Int32 {
 async fn respond_jwt(
   conn : @http.ServerConnection,
   body : String,
+  headers : Map[@http.CaseInsensitiveString, String],
   content_type~ : String = "application/jwt",
 ) -> Unit {
-  conn.send_response(200, "OK", extra_headers={
-    "Content-Type": content_type,
-    "Cache-Control": "no-store",
-    "Connection": "close",
-    "X-Content-Type-Options": "nosniff",
-  })
+  headers["Content-Type"] = content_type
+  headers["Cache-Control"] = "no-store"
+  headers["Connection"] = "close"
+  headers["X-Content-Type-Options"] = "nosniff"
+  conn.send_response(200, "OK", extra_headers=headers)
   conn.write(@utf8.encode(body))
   conn.end_response()
 }
@@ -3075,4 +3230,205 @@ fn sign_jwt(
   input +
   "." +
   @base64.encode(key.sign(@utf8.encode(input)), padding=false, url_safe=true)
+}
+
+///|
+/// A route's CORS profile, from upstream `lib/helpers/initialize_app.js`'s `CORS`
+/// table: the methods a preflight may ask for, whether the route is client-based
+/// (a browser Origin must match one of the client's redirect origins), and which
+/// response headers are exposed to browser script.
+struct CorsProfile {
+  allow_methods : String
+  expose_dpop : Bool
+  expose_www : Bool
+  client_based : Bool
+}
+
+///|
+/// The profile of a path for the features this deployment has on. Routes upstream
+/// mounts without the shared CORS middleware (the authorization and logout pages,
+/// registration, CIBA, the device verification pages) have none.
+fn route_cors_profile(
+  provider : @oidc.Provider,
+  path : StringView,
+) -> CorsProfile? {
+  let routes = provider.routes()
+  let features = provider.features()
+  if path == "/.well-known/openid-configuration" ||
+    path == "/.well-known/oauth-authorization-server" ||
+    path == "/.well-known/openid-credential-issuer" ||
+    path == routes.jwks() {
+    Some({
+      allow_methods: "GET",
+      expose_dpop: false,
+      expose_www: false,
+      client_based: false,
+    })
+  } else if path == routes.token() {
+    // CORS.clientWithDPoP: Authorization, DPoP-Nonce, WWW-Authenticate exposed.
+    Some({
+      allow_methods: "POST",
+      expose_dpop: true,
+      expose_www: true,
+      client_based: true,
+    })
+  } else if path == routes.revocation() && features.revocation() {
+    // CORS.client: the DPoP nonce is not exposed on the revocation route.
+    Some({
+      allow_methods: "POST",
+      expose_dpop: false,
+      expose_www: true,
+      client_based: true,
+    })
+  } else if path == routes.introspection() && features.introspection() {
+    Some({
+      allow_methods: "POST",
+      expose_dpop: false,
+      expose_www: true,
+      client_based: true,
+    })
+  } else if path == routes.device_authorization() && features.device_flow() {
+    Some({
+      allow_methods: "POST",
+      expose_dpop: false,
+      expose_www: true,
+      client_based: true,
+    })
+  } else if path == routes.pushed_authorization_request() &&
+    features.pushed_authorization_requests() {
+    Some({
+      allow_methods: "POST",
+      expose_dpop: true,
+      expose_www: true,
+      client_based: true,
+    })
+  } else if path == routes.credential() {
+    // CORS.credential: DPoP-Nonce and WWW-Authenticate exposed.
+    Some({
+      allow_methods: "POST",
+      expose_dpop: true,
+      expose_www: true,
+      client_based: true,
+    })
+  } else {
+    None
+  }
+}
+
+///|
+/// The non-preflight CORS headers of a profile: `Vary: Origin`, the echoed Origin
+/// (or `*` when the request carries none), and the exposed response headers.
+fn cors_response_headers(
+  profile : CorsProfile,
+  origin : String,
+  dpop_nonce : Bool,
+) -> Map[@http.CaseInsensitiveString, String] {
+  let headers : Map[@http.CaseInsensitiveString, String] = Map([])
+  headers["Vary"] = "Origin"
+  headers["Access-Control-Allow-Origin"] = if origin.is_empty() {
+    "*"
+  } else {
+    origin
+  }
+  let exposed : Array[String] = []
+  if profile.expose_dpop && dpop_nonce {
+    exposed.push("DPoP-Nonce")
+  }
+  if profile.expose_www {
+    exposed.push("WWW-Authenticate")
+  }
+  if !exposed.is_empty() {
+    headers["Access-Control-Expose-Headers"] = exposed.join(",")
+  }
+  headers
+}
+
+///|
+/// The OPTIONS preflight answer: `Access-Control-Max-Age: 3600`, the profile's
+/// allowed methods and a requested header list echoed back. Without an
+/// `Access-Control-Request-Method` header this is not a preflight, so only
+/// `Vary: Origin` is set.
+fn cors_preflight_headers(
+  profile : CorsProfile,
+  origin : String,
+  request_method : String?,
+  request_headers : String?,
+) -> Map[@http.CaseInsensitiveString, String] {
+  let headers : Map[@http.CaseInsensitiveString, String] = Map([])
+  headers["Vary"] = "Origin"
+  match request_method {
+    Some(_) => {
+      headers["Access-Control-Allow-Origin"] = if origin.is_empty() {
+        "*"
+      } else {
+        origin
+      }
+      headers["Access-Control-Max-Age"] = "3600"
+      headers["Access-Control-Allow-Methods"] = profile.allow_methods
+      match request_headers {
+        Some(value) => headers["Access-Control-Allow-Headers"] = value
+        None => ()
+      }
+    }
+    None => ()
+  }
+  headers
+}
+
+///|
+/// Upstream's clientBasedCORS refusal: `InvalidRequest` naming the refused origin
+/// and the client it was checked against.
+fn origin_not_allowed_error(origin : String, client_id : String) -> Json {
+  {
+    "error": "invalid_request",
+    "error_description": "origin " +
+    origin +
+    " not allowed for client: " +
+    client_id,
+  }
+}
+
+///|
+/// The client a token-endpoint request authenticates as, when its Origin is not
+/// one of that client's redirect origins; None otherwise. `remember=false` keeps
+/// this read-only so the endpoint's real client authentication is the one that
+/// records JWT assertion ids.
+fn token_cors_denied_client(
+  provider : @oidc.Provider,
+  headers : Map[@http.CaseInsensitiveString, String],
+  fields : Form,
+  enabled : Bool,
+  origin : String,
+  now_value : Int64,
+) -> String? {
+  if !enabled || origin.is_empty() {
+    return None
+  }
+  let credentials = resolve_client(
+    headers.get("Authorization").unwrap_or(""),
+    fields,
+    headers.get("X-Client-Cert-Subject"),
+  ) catch {
+    _ => return None
+  }
+  let (client_id, secret, assertion, assertion_type, tls_subject) = credentials
+  match
+    provider.authenticate_client(
+      client_id,
+      secret~,
+      assertion~,
+      assertion_type~,
+      tls_subject~,
+      audience=provider.issuer() + "/token",
+      now=now_value,
+      remember=false,
+    ) {
+    Ok(client) =>
+      if cors_origin_allowed(origin, client.redirect_uris) {
+        None
+      } else {
+        Some(client.client_id)
+      }
+    Err(_) => None
+  }
 }

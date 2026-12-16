@@ -829,6 +829,7 @@ pub fn Provider::authenticate_client(
   tls_subject~ : String? = None,
   audience~ : String = "",
   now~ : Int64 = 0,
+  remember~ : Bool = true,
 ) -> Result[Client, OAuthError] {
   let client = match self.client(client_id) {
     Some(client) => client
@@ -867,10 +868,16 @@ pub fn Provider::authenticate_client(
               now,
             ) {
             Some(claims) =>
-              if self.remember_assertion(client_id, claims, now) {
-                Ok(client)
-              } else {
+              if remember {
+                if self.remember_assertion(client_id, claims, now) {
+                  Ok(client)
+                } else {
+                  failed
+                }
+              } else if self.assertion_replayed(client_id, claims.jti, now) {
                 failed
+              } else {
+                Ok(client)
               }
             None => failed
           }
@@ -883,6 +890,20 @@ pub fn Provider::authenticate_client(
         _ => failed
       }
     _ => failed
+  }
+}
+
+///|
+/// Whether this assertion id was already recorded and has not expired yet.
+fn Provider::assertion_replayed(
+  self : Provider,
+  client_id : String,
+  jti : String,
+  now : Int64,
+) -> Bool {
+  match self.assertion_replays.get(client_id + "|" + jti) {
+    Some(expires) if expires > now => true
+    _ => false
   }
 }
 

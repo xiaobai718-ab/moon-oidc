@@ -9,6 +9,8 @@ type BadClient
 type BadInput
 
 // Types and methods
+type CorsProfile
+
 type Form
 
 type PendingLogout

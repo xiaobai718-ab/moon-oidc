@@ -122,8 +122,8 @@
       "upstream": { "ref": "lib/helpers/features.js#introspection; lib/actions/introspection.js" },
       "moonoidc": { "source": ["flow.mbt"], "entry": "AuthorizationServer::introspect" },
       "status": "implemented-unverified",
-      "evidence": ["s43 tests: answers only the owning client and reports inactive tokens"],
-      "remaining": ["response member parity (token_type, cnf, aud shapes)", "POST-only and CORS behaviour"]
+      "evidence": ["s43 tests: answers only the owning client and reports inactive tokens", "tests/differential/run.mbtx: introspection CORS preflight and disallowed-origin checks"],
+      "remaining": ["response member parity (token_type, cnf, aud shapes)"]
     },
     {
       "id": "feature.jwtResponseModes",
@@ -344,6 +344,8 @@
       "upstream": { "ref": "lib/actions/token.js" },
       "moonoidc": { "source": ["flow.mbt", "cmd/server/main.mbt"], "entry": "POST /token" },
       "status": "implemented-unverified",
+      "evidence": ["tests/differential/run.mbtx: cors.token_preflight, cors.token_error_open, cors.token_allowed_origin, cors.token_disallowed_origin_closed"],
+      "note": "The endpoint applies upstream's clientWithDPoP CORS profile, including the clientBasedCORS check before any grant consumes a code or refresh token.",
       "remaining": ["Content-Type handling", "WWW-Authenticate challenges", "per-grant error mapping"]
     },
     {
@@ -363,6 +365,7 @@
       "upstream": { "ref": "lib/actions/jwks.js" },
       "moonoidc": { "source": ["keystore.mbt", "cmd/server/main.mbt"], "entry": "GET /jwks" },
       "status": "implemented-unverified",
+      "evidence": ["tests/differential/run.mbtx: cors.jwks_open, cors.jwks_preflight"],
       "remaining": ["Cache-Control parity", "key ordering/kid stability comparison"]
     },
     {
@@ -372,7 +375,7 @@
       "upstream": { "ref": "lib/actions/discovery.js; /.well-known/openid-configuration" },
       "moonoidc": { "source": ["config.mbt"], "entry": "GET /.well-known/openid-configuration" },
       "status": "implemented-unverified",
-      "evidence": ["s51_wbtest.mbt: discovery publishes upstream boolean and endpoint-auth members", "provider_wbtest.mbt: metadata reports configured issuer scopes and only supported grants", "tests/differential/run.mbtx: discovery.claims_and_iss_metadata, discovery.request_uri_parameter_supported_false, discovery.no_unsupported_members, discovery.response_modes_order"],
+      "evidence": ["s51_wbtest.mbt: discovery publishes upstream boolean and endpoint-auth members", "provider_wbtest.mbt: metadata reports configured issuer scopes and only supported grants", "tests/differential/run.mbtx: discovery.claims_and_iss_metadata, discovery.request_uri_parameter_supported_false, discovery.no_unsupported_members, discovery.response_modes_order, cors.discovery_open, cors.discovery_preflight"],
       "note": "Member-for-member alignment with lib/actions/discovery.js for the implemented feature set; remaining differences are recorded in DIVERGENCES D-015.",
       "remaining": ["run the reference upstream server process for a recorded differential comparison"]
     },
@@ -383,7 +386,8 @@
       "upstream": { "ref": "lib/actions/discovery.js; /.well-known/oauth-authorization-server" },
       "moonoidc": { "source": ["cmd/server/main.mbt"], "entry": "GET /.well-known/oauth-authorization-server (same handler as openid-configuration)" },
       "status": "implemented-unverified",
-      "note": "RFC 8414 metadata route served by the reference host from the same metadata document upstream uses.",
+      "evidence": ["tests/differential/run.mbtx: discovery.oauth_metadata_route, cors.discovery_open, cors.discovery_preflight"],
+      "note": "RFC 8414 metadata route served by the reference host from the same metadata document upstream uses, with the Open CORS profile shared with openid-configuration.",
       "remaining": ["differential run against the reference server"]
     },
     {
@@ -402,7 +406,9 @@
       "upstream": { "ref": "lib/actions/revocation.js" },
       "moonoidc": { "source": ["flow.mbt", "cmd/server/main.mbt"], "entry": "POST /revoke" },
       "status": "implemented-unverified",
-      "remaining": ["CORS behaviour", "error status parity"]
+      "evidence": ["tests/differential/run.mbtx: cors.revocation_preflight, cors.revocation_disallowed_origin_closed"],
+      "note": "The endpoint applies upstream's client CORS profile: POST preflight, WWW-Authenticate exposed, and the Origin checked against the client's redirect origins.",
+      "remaining": ["error status parity"]
     },
     {
       "id": "endpoint.introspection",
@@ -411,8 +417,7 @@
       "upstream": { "ref": "lib/actions/introspection.js" },
       "moonoidc": { "source": ["flow.mbt", "introspection.mbt", "cmd/server/main.mbt"], "entry": "POST /introspect with Accept-negotiated RFC 9701 JWT responses" },
       "status": "implemented-unverified",
-      "evidence": ["s43_wbtest.mbt: JWT introspection shape and encryption", "s46_wbtest.mbt: introspection metadata registration"],
-      "remaining": ["CORS behaviour"]
+      "evidence": ["s43_wbtest.mbt: JWT introspection shape and encryption", "s46_wbtest.mbt: introspection metadata registration", "tests/differential/run.mbtx: cors.introspection_preflight, cors.introspection_disallowed_origin_closed"]
     },
     {
       "id": "endpoint.par",
@@ -421,6 +426,7 @@
       "upstream": { "ref": "lib/actions/authorization/pushed_authorization_requests.js" },
       "moonoidc": { "source": ["par.mbt", "cmd/server/main.mbt"], "entry": "POST /par" },
       "status": "implemented-unverified",
+      "evidence": ["tests/differential/run.mbtx: cors.par_preflight"],
       "remaining": ["request_uri TTL and error shapes"]
     },
     {
@@ -430,6 +436,7 @@
       "upstream": { "ref": "lib/actions/authorization/device.js" },
       "moonoidc": { "source": ["device.mbt", "cmd/server/main.mbt"], "entry": "POST /device_authorization, GET/POST /device" },
       "status": "implemented-unverified",
+      "evidence": ["tests/differential/run.mbtx: cors.device_preflight"],
       "remaining": ["HTML verification page parity", "user_code normalisation rules"]
     },
     {
@@ -459,6 +466,7 @@
       "upstream": { "ref": "lib/actions/credential.js; /.well-known/openid-credential-issuer" },
       "moonoidc": { "source": ["vci.mbt", "cmd/server/main.mbt"], "entry": "POST /credential, /.well-known/openid-credential-issuer" },
       "status": "implemented-unverified",
+      "evidence": ["tests/differential/run.mbtx: cors.credential_preflight"],
       "remaining": ["metadata member parity with the fixed upstream experiment"]
     },
     {
@@ -830,6 +838,17 @@
       "status": "implemented-unverified",
       "note": "The default policy now matches upstream (public clients and FAPI must use PKCE, confidential clients may omit it) and a deployment can replace it with a `(Client) -> Bool` callback. Codes issued without a challenge are exchanged without a verifier.",
       "remaining": ["expose the policy in the configuration file", "differential run against the reference server"]
+    },
+    {
+      "id": "config.clientBasedCORS",
+      "dimension": "config",
+      "classification": "stable",
+      "upstream": { "ref": "lib/helpers/defaults.js#clientBasedCORS; lib/shared/cors.js" },
+      "moonoidc": { "source": ["cmd/server/main.mbt"], "entry": "cors_origin_allowed + per-endpoint CORS profiles" },
+      "status": "partial",
+      "evidence": ["cmd/server/main_wbtest.mbt: CORS profiles, response/preflight headers and the read-only token CORS check", "tests/differential/run.mbtx: 15 CORS checks over discovery, jwks, token, par, revocation, introspection, device authorization and credential"],
+      "note": "The reference host applies upstream's CORS table and the default clientBasedCORS rule (Origin must match one of the client's redirect origins; null refused) on every client-based endpoint, before grant side effects.",
+      "remaining": ["replace the default clientBasedCORS rule with a deployment callback", "an application-supplied CORS middleware override"]
     },
     {
       "id": "config.acrValues",
