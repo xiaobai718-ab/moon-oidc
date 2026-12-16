@@ -238,7 +238,10 @@ test "metadata reports configured issuer scopes and only supported grants" {
   )
   assert_eq(fields["registration_endpoint"], "https://id.example.com/reg")
   assert_true(fields["request_parameter_supported"] is True)
-  assert_true(fields["request_uri_parameter_supported"] is True)
+  assert_true(fields["request_uri_parameter_supported"] is False)
+  assert_true(fields["claims_parameter_supported"] is True)
+  assert_true(fields["authorization_response_iss_parameter_supported"] is True)
+  assert_false(fields.contains("require_pushed_authorization_requests"))
   assert_eq(fields["request_object_signing_alg_values_supported"], [
     "RS256", "HS256",
   ])
@@ -250,7 +253,7 @@ test "metadata reports configured issuer scopes and only supported grants" {
     "code id_token", "code", "id_token", "none",
   ])
   assert_eq(fields["response_modes_supported"], [
-    "query", "fragment", "form_post", "web_message", "jwt", "query.jwt", "fragment.jwt",
+    "form_post", "fragment", "query", "web_message", "jwt", "query.jwt", "fragment.jwt",
     "form_post.jwt", "web_message.jwt",
   ])
   assert_eq(fields["authorization_signing_alg_values_supported"], ["RS256"])
@@ -282,6 +285,10 @@ test "metadata reports configured issuer scopes and only supported grants" {
     fields["end_session_endpoint"],
     "https://id.example.com/session/end",
   )
+  assert_true(fields["backchannel_logout_supported"] is True)
+  assert_true(fields["backchannel_logout_session_supported"] is True)
+  assert_false(fields.contains("revocation_endpoint_auth_methods_supported"))
+  assert_false(fields.contains("introspection_endpoint_auth_methods_supported"))
 }
 
 ///|

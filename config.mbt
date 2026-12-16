@@ -513,7 +513,7 @@ pub fn Provider::metadata(self : Provider) -> Json {
   let methods = self.client_auth_methods()
   let routes = self.routes
   let features = self.features
-  let response_modes : Array[String] = ["query", "fragment", "form_post"]
+  let response_modes : Array[String] = ["form_post", "fragment", "query"]
   if features.web_message_response_mode() {
     response_modes.push("web_message")
   }
@@ -527,9 +527,10 @@ pub fn Provider::metadata(self : Provider) -> Json {
   let fields : Map[String, Json] = {
     "issuer": self.issuer,
     "authorization_endpoint": self.issuer + routes.authorization(),
-    "require_pushed_authorization_requests": false,
+    "claims_parameter_supported": true,
+    "authorization_response_iss_parameter_supported": true,
     "request_parameter_supported": true,
-    "request_uri_parameter_supported": true,
+    "request_uri_parameter_supported": false,
     "request_object_signing_alg_values_supported": ["RS256", "HS256"],
     "token_endpoint": self.issuer + routes.token(),
     "jwks_uri": self.issuer + routes.jwks(),
@@ -619,16 +620,10 @@ pub fn Provider::metadata(self : Provider) -> Json {
     fields["revocation_endpoint"] = Json::string(
       self.issuer + routes.revocation(),
     )
-    fields["revocation_endpoint_auth_methods_supported"] = Json::array(
-      methods.map(Json::string),
-    )
   }
   if features.introspection() {
     fields["introspection_endpoint"] = Json::string(
       self.issuer + routes.introspection(),
-    )
-    fields["introspection_endpoint_auth_methods_supported"] = Json::array(
-      methods.map(Json::string),
     )
     if features.jwt_introspection() {
       // RFC 7662 §2.1: the algorithms a client may name when it wants the answer
@@ -649,6 +644,12 @@ pub fn Provider::metadata(self : Provider) -> Json {
       self.issuer + routes.end_session(),
     )
   }
+  // Upstream discovery.js publishes both back-channel logout members, and only
+  // while the feature is enabled.
+  if features.backchannel_logout() {
+    fields["backchannel_logout_supported"] = Json::boolean(true)
+    fields["backchannel_logout_session_supported"] = Json::boolean(true)
+  }
   if self.request_object_encryption {
     // RFC 9101 §5.3: a client may encrypt the request object to this deployment,
     // either with the RSA encryption key or by agreeing a key (RFC 7518 §4.6).
@@ -663,12 +664,20 @@ pub fn Provider::metadata(self : Provider) -> Json {
       Json::string("A256GCM"),
     ])
   }
-  if methods.contains(client_auth_secret_jwt) ||
-    methods.contains(client_auth_private_key_jwt) {
-    fields["token_endpoint_auth_signing_alg_values_supported"] = Json::array([
-      Json::string("HS256"),
-      Json::string("RS256"),
-    ])
+  // Upstream configuration.js#checkClientAuthMethods filters
+  // enabledJWA.clientAuthSigningAlgValues by the JWT client authentication
+  // methods actually in use, and drops the member when none are.
+  let client_auth_signing_algs : Array[String] = []
+  if methods.contains(client_auth_secret_jwt) {
+    client_auth_signing_algs.push("HS256")
+  }
+  if methods.contains(client_auth_private_key_jwt) {
+    client_auth_signing_algs.push("RS256")
+  }
+  if !client_auth_signing_algs.is_empty() {
+    fields["token_endpoint_auth_signing_alg_values_supported"] = Json::array(
+      client_auth_signing_algs.map(Json::string),
+    )
   }
   // RFC 8705 §3.3: publish the sender constraint only when it is enforced.
   if self.certificate_bound_access_tokens {

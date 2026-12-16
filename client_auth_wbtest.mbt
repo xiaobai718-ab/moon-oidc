@@ -509,7 +509,29 @@ test "client_secret_jwt accepts HS256 and rejects invalid assertions" {
   )
   assert_eq(
     fields["token_endpoint_auth_signing_alg_values_supported"],
+    Json::array([Json::string("HS256")]),
+  )
+}
+
+///|
+test "metadata lists only the signing algorithms of the JWT auth methods in use" {
+  let (_, jwk) = test_rsa()
+  let both = Provider::new("https://id.example.com", [
+    client_secret_jwt_client(),
+    private_key_jwt_client(jwk),
+  ]).unwrap()
+  guard both.metadata() is Object(fields) else { fail("expected metadata") }
+  assert_eq(
+    fields["token_endpoint_auth_signing_alg_values_supported"],
     Json::array([Json::string("HS256"), Json::string("RS256")]),
+  )
+  let only_key = Provider::new("https://id.example.com", [
+    private_key_jwt_client(jwk),
+  ]).unwrap()
+  guard only_key.metadata() is Object(fields) else { fail("expected metadata") }
+  assert_eq(
+    fields["token_endpoint_auth_signing_alg_values_supported"],
+    Json::array([Json::string("RS256")]),
   )
 }
 

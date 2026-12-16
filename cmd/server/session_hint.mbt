@@ -95,6 +95,10 @@ async fn send_backchannel_logouts(
   subject : String,
   only_client_id~ : String? = None,
 ) -> Unit {
+  // Upstream features.backchannelLogout gates the tokens as well as discovery.
+  if !provider.features().backchannel_logout() {
+    return
+  }
   for client_id in provider.client_ids() {
     if only_client_id is Some(wanted) && client_id != wanted {
       continue

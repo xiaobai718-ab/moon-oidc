@@ -24,6 +24,7 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 | D-011 | dynamic TTL / per-client policy hooks | in-progress | high |
 | D-013 | HTTP POST methods (`enableHttpPostMethods`) | fixed | medium |
 | D-014 | `responseTypes` default and configuration | fixed | high |
+| D-015 | discovery metadata members | fixed | medium |
 
 ---
 
@@ -337,13 +338,61 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
   client-credentials and device grants in `grant_types`, so a dynamic client cannot
   register the `implicit` grant that a configured token response type implies.
 
+## D-015 — Discovery metadata members differed from upstream `discovery.js`
+
+- **Upstream** (`lib/actions/discovery.js`): for the implemented features enabled, the
+  document carries `claims_parameter_supported` (from `features.claimsParameter`),
+  `authorization_response_iss_parameter_supported: true`, `request_parameter_supported: true`
+  and `request_uri_parameter_supported: false`; it emits
+  `backchannel_logout_supported: true` and `backchannel_logout_session_supported: true`
+  only while `features.backchannelLogout` is on; `require_pushed_authorization_requests`
+  only when PAR is enabled and required; and it never emits
+  `revocation_endpoint_auth_methods_supported` or
+  `introspection_endpoint_auth_methods_supported`. The base `response_modes_supported`
+  order is `['form_post', 'fragment', 'query']` before the `web_message` and `.jwt`
+  aliases. `token_endpoint_auth_signing_alg_values_supported` is filtered by the JWT
+  client authentication methods actually configured (HS algorithms only for
+  `client_secret_jwt`, asymmetric only for `private_key_jwt`, and the member is omitted
+  when neither is in use; `configuration.js#checkClientAuthMethods`).
+- **MoonOIDC before the fix** (`config.mbt#Provider::metadata`):
+  `request_uri_parameter_supported` was `true`; `claims_parameter_supported` and
+  `authorization_response_iss_parameter_supported` were absent;
+  `require_pushed_authorization_requests: false` was always emitted; the revocation and
+  introspection endpoint auth-method members were emitted; the `backchannel_logout_*`
+  metadata was absent and the `backchannelLogout` switch gated neither discovery nor
+  `AuthorizationServer::logout_token`; `response_modes_supported` started with `query`;
+  and `token_endpoint_auth_signing_alg_values_supported` listed both HS256 and RS256
+  whenever either JWT method was configured.
+- **Fixed** in the D-015 slice: `Provider::metadata()` follows
+  `lib/actions/discovery.js` member-for-member on those points; the `backchannelLogout`
+  switch now also removes the logout metadata, makes `logout_token` return
+  `invalid_request`, and stops the host from delivering back-channel logout tokens;
+  `token_endpoint_auth_signing_alg_values_supported` follows
+  `configuration.js#checkClientAuthMethods` per method in use.
+- **Evidence**: `metadata reports configured issuer scopes and only supported grants`,
+  `metadata lists only the signing algorithms of the JWT auth methods in use`
+  (`provider_wbtest.mbt`, `client_auth_wbtest.mbt`);
+  `discovery publishes upstream boolean and endpoint-auth members`,
+  `disabled backchannel logout leaves discovery and refuses logout tokens`
+  (`s51_wbtest.mbt`); `discovery.claims_and_iss_metadata`,
+  `discovery.request_uri_parameter_supported_false`,
+  `discovery.backchannel_logout_members`, `discovery.no_unsupported_members`,
+  `discovery.response_modes_order` (`tests/differential/run.mbtx`).
+- **Still diverging**: `backchannel_user_code_parameter_supported` and
+  `backchannel_authentication_request_signing_alg_values_supported` are not published
+  because this CIBA endpoint supports neither `user_code` nor signed request objects;
+  `authorization_details_types_supported` is absent because only the fixed
+  `openid_credential` type is accepted; `claims_supported` and `scopes_supported` are
+  derived from what MoonOIDC can actually release and serve rather than upstream's full
+  `claims`/`scopes` configuration; `check_session_iframe` is an extra member for the
+  Session Management 1.0 support upstream v9.16.1 does not implement.
+
 ---
 
 ## Not yet classified
 
 These are known unknowns that need a measurement before they can become entries:
 
-- Discovery member-by-member parity for the same logical configuration.
 - Token response member presence (`scope` echo rules, `authorization_details` echo).
 - Error `error_description` text where upstream tests treat it as a contract.
 - CORS preflight behaviour on token/introspection/revocation.

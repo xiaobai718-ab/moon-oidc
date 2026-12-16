@@ -97,6 +97,9 @@
 | RFC 8705 §3.3 | 只在启用时发布 `tls_client_certificate_bound_access_tokens` | `metadata publishes certificate-bound tokens only when enforced`（`s11_wbtest.mbt`） | ✅ |
 | JARM §5 | `response_modes_supported` 含 `.jwt` 模式，`authorization_signing_alg_values_supported` 发布 | `metadata reports configured issuer scopes and only supported grants`（含该断言） | ✅ |
 | RFC 8414 | `dpop_signing_alg_values_supported` | `metadata reports configured issuer scopes and only supported grants`（含该断言） | ✅ |
+| OIDC Discovery §3 | 发布 `claims_parameter_supported` 与 `authorization_response_iss_parameter_supported`（均为 true），`request_parameter_supported` 为 true、`request_uri_parameter_supported` 为 false | `discovery publishes upstream boolean and endpoint-auth members`（`s51_wbtest.mbt`）；`discovery.claims_and_iss_metadata`、`discovery.request_uri_parameter_supported_false`（`tests/differential/run.mbtx`） | ✅ |
+| Back-Channel Logout 1.0 §3 | 仅在 `backchannelLogout` 开启时发布 `backchannel_logout_supported`/`backchannel_logout_session_supported`；关闭时同时拒绝 logout token | `disabled backchannel logout leaves discovery and refuses logout tokens`（`s51_wbtest.mbt`）；`discovery.backchannel_logout_members`（`tests/differential/run.mbtx`） | ✅ |
+| 上游 discovery.js 成员集 | 不发布上游没有的 `require_pushed_authorization_requests: false`、`revocation_endpoint_auth_methods_supported`、`introspection_endpoint_auth_methods_supported`；`response_modes_supported` 顺序与上游一致；`token_endpoint_auth_signing_alg_values_supported` 只列当前 JWT 认证方法对应算法 | `metadata reports configured issuer scopes and only supported grants`、`metadata lists only the signing algorithms of the JWT auth methods in use`；`discovery.no_unsupported_members`、`discovery.response_modes_order`（`tests/differential/run.mbtx`） | ✅ |
 | OIDC Discovery §3 | issuer 为 https 且无歧义 | `issuer rejects insecure and ambiguous origins`、`HTTP development requires explicit loopback opt in` | ✅ |
 
 ### 2.5 撤销与内省（RFC 7009 / RFC 7662）

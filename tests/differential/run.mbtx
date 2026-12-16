@@ -162,6 +162,47 @@ fn has_string(items : Array[Json], wanted : String) -> Bool {
   false
 }
 
+///| Read a boolean metadata member, None when absent or not a boolean.
+fn bool_member(json : Json, name : String) -> Bool? {
+  match json {
+    Object(fields) =>
+      match fields.get(name) {
+        Some(True) => Some(true)
+        Some(False) => Some(false)
+        _ => None
+      }
+    _ => None
+  }
+}
+
+///| Whether a metadata object carries a member at all.
+fn has_member(json : Json, name : String) -> Bool {
+  match json {
+    Object(fields) => fields.contains(name)
+    _ => false
+  }
+}
+
+///| A string-array metadata member joined with |, for order comparisons.
+fn list_member(json : Json, name : String) -> String {
+  match json {
+    Object(fields) =>
+      match fields.get(name) {
+        Some(Array(items)) =>
+          items
+          .map(item => {
+            match item {
+              String(value) => value
+              _ => "?"
+            }
+          })
+          .join("|")
+        _ => ""
+      }
+    _ => ""
+  }
+}
+
 fn parse_json(body : String) -> Json {
   if body.is_empty() {
     Json::empty_object()
@@ -519,6 +560,50 @@ fn main {
         discovery_response_types == "code id_token|code|id_token|none",
         "response_types_supported is upstream's default set, observed \{discovery_response_types}",
         "lib/helpers/defaults.js#responseTypes; lib/actions/discovery.js",
+      )
+      push(
+        checks,
+        "discovery.claims_and_iss_metadata",
+        bool_member(metadata, "claims_parameter_supported") == Some(true) &&
+        bool_member(metadata, "authorization_response_iss_parameter_supported") ==
+        Some(true),
+        "claims_parameter_supported and authorization_response_iss_parameter_supported are true",
+        "lib/actions/discovery.js",
+      )
+      push(
+        checks,
+        "discovery.request_uri_parameter_supported_false",
+        bool_member(metadata, "request_uri_parameter_supported") == Some(false) &&
+        bool_member(metadata, "request_parameter_supported") == Some(true),
+        "request_parameter_supported is true and request_uri_parameter_supported is false",
+        "lib/actions/discovery.js",
+      )
+      push(
+        checks,
+        "discovery.backchannel_logout_members",
+        bool_member(metadata, "backchannel_logout_supported") == Some(true) &&
+        bool_member(metadata, "backchannel_logout_session_supported") ==
+        Some(true),
+        "backchannel_logout_supported and backchannel_logout_session_supported are true",
+        "lib/actions/discovery.js",
+      )
+      push(
+        checks,
+        "discovery.no_unsupported_members",
+        !has_member(metadata, "require_pushed_authorization_requests") &&
+        !has_member(metadata, "revocation_endpoint_auth_methods_supported") &&
+        !has_member(metadata, "introspection_endpoint_auth_methods_supported"),
+        "members upstream discovery.js does not emit are absent",
+        "lib/actions/discovery.js",
+      )
+      push(
+        checks,
+        "discovery.response_modes_order",
+        list_member(metadata, "response_modes_supported") ==
+        "form_post|fragment|query|web_message|jwt|query.jwt|fragment.jwt|form_post.jwt|web_message.jwt",
+        "response_modes_supported uses upstream order, observed " +
+        list_member(metadata, "response_modes_supported"),
+        "lib/actions/discovery.js",
       )
       // Upstream checkResponseType: a response type the deployment did not
       // configure is unsupported_response_type, delivered to the trusted client.

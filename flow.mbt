@@ -1190,6 +1190,9 @@ pub fn AuthorizationServer::logout_token(
   sid : String,
   subject : String,
 ) -> Result[String, OAuthError] {
+  guard self.provider.features().backchannel_logout() else {
+    return Err(oauth_error("invalid_request", "Backchannel logout is disabled"))
+  }
   let client = match self.provider.client(client_id) {
     Some(client) => client
     None => return Err(oauth_error("invalid_client", "Unknown client"))

@@ -29,8 +29,8 @@
       "upstream": { "ref": "lib/helpers/features.js#backchannelLogout; lib/actions/end_session.js" },
       "moonoidc": { "source": ["flow.mbt", "cmd/server/main.mbt"], "entry": "AuthorizationServer::logout_token, backchannel delivery" },
       "status": "implemented-unverified",
-      "evidence": ["s6_wbtest.mbt: backchannel logout token carries the session and ends it"],
-      "note": "Signed logout token with iss/aud/sub/sid/events; delivery happens in the host.",
+      "evidence": ["s6_wbtest.mbt: backchannel logout token carries the session and ends it", "s51_wbtest.mbt: backchannelLogout switch removes discovery members and refuses logout tokens", "tests/differential/run.mbtx: discovery.backchannel_logout_members"],
+      "note": "Signed logout token with iss/aud/sub/sid/events; delivery happens in the host. The feature switch gates delivery, logout_token and the backchannel_logout_supported/backchannel_logout_session_supported discovery members.",
       "remaining": ["compare the exact token profile and delivery retry semantics with upstream in a differential run"]
     },
     {
@@ -51,8 +51,8 @@
       "upstream": { "ref": "lib/helpers/features.js#claimsParameter; lib/actions/authorization/claims.js; lib/models/claims.js" },
       "moonoidc": { "source": ["claims.mbt", "flow.mbt"], "entry": "parse_claims_parameter, select_claims, merge_id_token_claims" },
       "status": "partial",
-      "evidence": ["s40_wbtest.mbt", "s44_wbtest.mbt"],
-      "note": "id_token/userinfo members, essential treated as hard requirement; value/values and acr/amr semantics are absent.",
+      "evidence": ["s40_wbtest.mbt", "s44_wbtest.mbt", "s51_wbtest.mbt: claims_parameter_supported is published in discovery"],
+      "note": "id_token/userinfo members, essential treated as hard requirement; value/values and acr/amr semantics are absent; discovery publishes claims_parameter_supported: true.",
       "remaining": ["value/values support", "upstream's rejection-vs-omission rules per claim type", "claims from interactions.results"]
     },
     {
@@ -372,7 +372,9 @@
       "upstream": { "ref": "lib/actions/discovery.js; /.well-known/openid-configuration" },
       "moonoidc": { "source": ["config.mbt"], "entry": "GET /.well-known/openid-configuration" },
       "status": "implemented-unverified",
-      "remaining": ["member-by-member metadata comparison against upstream for the same configuration"]
+      "evidence": ["s51_wbtest.mbt: discovery publishes upstream boolean and endpoint-auth members", "provider_wbtest.mbt: metadata reports configured issuer scopes and only supported grants", "tests/differential/run.mbtx: discovery.claims_and_iss_metadata, discovery.request_uri_parameter_supported_false, discovery.no_unsupported_members, discovery.response_modes_order"],
+      "note": "Member-for-member alignment with lib/actions/discovery.js for the implemented feature set; remaining differences are recorded in DIVERGENCES D-015.",
+      "remaining": ["run the reference upstream server process for a recorded differential comparison"]
     },
     {
       "id": "endpoint.discovery_oauth",
@@ -958,7 +960,7 @@
       "upstream": { "ref": "defaults.js#clientAuthMethods" },
       "moonoidc": { "source": ["client_auth.mbt"], "entry": "6 methods incl. tls_client_auth" },
       "status": "partial",
-      "note": "tls_client_auth is proxy-header only; the set is not configurable."
+      "note": "tls_client_auth is proxy-header only; the set is not configurable. Discovery lists token_endpoint_auth_signing_alg_values_supported only for the JWT methods in use (HS256 with client_secret_jwt, RS256 with private_key_jwt), matching configuration.js#checkClientAuthMethods."
     },
     {
       "id": "config.extraClientMetadata",
