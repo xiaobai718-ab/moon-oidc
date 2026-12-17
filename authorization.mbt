@@ -13,10 +13,17 @@ pub(all) struct AuthorizationRequest {
   nonce : String?
   prompt : String?
   max_age : Int64?
+  /// `acr_values` authentication context request (OIDC Core 3.1.2.1).
+  acr_values : String?
+  /// The raw `claims` request parameter (OIDC Core 5.5).
+  claims : String?
   resources : Array[String]
   /// RFC 9396 authorization details. This profile understands the one type OID4VCI
   /// defines: `openid_credential` naming a configuration this issuer publishes.
   authorization_details : Array[Json]
+  /// Recognized extra request parameters (upstream `extraParams`), keyed by
+  /// parameter name. Only names configured by the deployment survive validation.
+  extra : Map[String, Json]
 }
 
 ///|
@@ -38,6 +45,8 @@ pub(all) struct ValidatedAuthorization {
   /// The raw `claims` parameter (OIDC Core 5.5), validated when the request is accepted
   /// and applied when the ID Token is minted.
   claims : String?
+  /// Recognized deployment-specific parameters carried through the interaction.
+  extra : Map[String, Json]
 }
 
 ///|
@@ -130,6 +139,7 @@ priv struct AuthorizedClient {
   response_mode : String?
   state : String?
   web_message_enabled : Bool
+  custom_response_modes : Array[String]
 }
 
 ///|
@@ -182,6 +192,7 @@ fn Provider::validate_client_and_redirect(
     response_mode: request.response_mode,
     state: request.state,
     web_message_enabled: self.features().web_message_response_mode(),
+    custom_response_modes: self.custom_response_modes(),
   })
 }
 
@@ -263,6 +274,7 @@ fn Provider::validate_authorization_params(
       request.response_mode,
       response_type,
       web_message_enabled=self.features().web_message_response_mode(),
+      custom_modes=self.custom_response_modes(),
     ) {
     Some(response_mode) => response_mode
     None =>
@@ -271,6 +283,15 @@ fn Provider::validate_authorization_params(
           "invalid_request", "response_mode is not valid for this response_type",
         ),
       )
+  }
+  guard client.response_modes.is_empty() ||
+    client.response_modes.contains(response_mode) ||
+    client.response_modes.contains(delivery_mode(response_mode)) else {
+    return Err(
+      oauth_error(
+        "invalid_request", "response_mode is not allowed for this client",
+      ),
+    )
   }
   guard (!response_type.id_token && !response_type.token) ||
     (request.nonce is Some(nonce) && !nonce.is_empty()) else {
@@ -295,7 +316,7 @@ fn Provider::validate_authorization_params(
     Some(value) if value >= 0L => Some(value)
     Some(_) =>
       return Err(oauth_error("invalid_request", "max_age must not be negative"))
-    None => None
+    None => client.default_max_age
   }
   if has_challenge {
     guard request.code_challenge_method == "S256" &&
@@ -332,6 +353,13 @@ fn Provider::validate_authorization_params(
     Ok(details) => details
     Err(error) => return Err(error)
   }
+  let extra : Map[String, Json] = Map([])
+  for name in self.extra_params {
+    match request.extra.get(name) {
+      Some(value) => extra[name] = value
+      None => ()
+    }
+  }
   Ok({
     client_id: request.client_id,
     redirect_uri: trusted.redirect_uri,
@@ -346,7 +374,88 @@ fn Provider::validate_authorization_params(
     resources,
     authorization_details,
     claims: None,
+    extra,
   })
+}
+
+///|
+/// Merge `acr_values` (or the client's `default_acr_values` when the request
+/// names none and the claims parameter does not already select an ACR) into the
+/// requested ID Token claims, as upstream `assignDefaults`/`assignClaims` do.
+fn apply_acr_values(
+  client : Client,
+  request_acr_values : String?,
+  raw_claims : String?,
+) -> Result[String?, OAuthError] {
+  let mut acr_values : Array[String] = []
+  let mut from_parameter = false
+  match request_acr_values {
+    Some(raw) if !raw.is_blank() => {
+      from_parameter = true
+      for part in raw.split(" ") {
+        if part.length() > 0 {
+          acr_values.push(part.to_owned())
+        }
+      }
+    }
+    _ => ()
+  }
+  if !from_parameter && !client.default_acr_values.is_empty() {
+    let overridden = match raw_claims {
+      Some(raw) =>
+        match parse_claims_parameter(raw) {
+          Ok(parsed) =>
+            parsed.id_token.any(claim => {
+              claim.name == "acr" &&
+              (claim.value is Some(_) || !claim.values.is_empty())
+            })
+          Err(_) => false
+        }
+      None => false
+    }
+    if !overridden {
+      acr_values = client.default_acr_values.copy()
+    }
+  }
+  guard !acr_values.is_empty() else { return Ok(raw_claims) }
+  let root_json = match raw_claims {
+    Some(raw) =>
+      @json.parse(raw) catch {
+        _ =>
+          return Err(oauth_error("invalid_request", "claims is not valid JSON"))
+      }
+    None => Json::object(Map([]))
+  }
+  let root_fields : Map[String, Json] = match root_json {
+    Object(fields) => {
+      let copy : Map[String, Json] = Map([])
+      for name, value in fields {
+        copy[name] = value
+      }
+      copy
+    }
+    _ =>
+      return Err(oauth_error("invalid_request", "claims must be a JSON object"))
+  }
+  let id_token_fields : Map[String, Json] = match root_fields.get("id_token") {
+    Some(Object(fields)) => {
+      let copy : Map[String, Json] = Map([])
+      for name, value in fields {
+        copy[name] = value
+      }
+      copy
+    }
+    Some(_) =>
+      return Err(
+        oauth_error("invalid_request", "claims members must be JSON objects"),
+      )
+    None => Map([])
+  }
+  let acr : Map[String, Json] = Map([])
+  acr["values"] = Json::array(acr_values.map(Json::string))
+  id_token_fields["acr"] = Json::object(acr)
+  root_fields["id_token"] = Json::object(id_token_fields)
+  Ok(Some(Json::object(root_fields).stringify()))
 }
 
 ///|
@@ -360,31 +469,43 @@ fn Provider::validate_authorization_details(
 ) -> Result[Array[Json], OAuthError] {
   let accepted : Array[Json] = []
   for detail in details {
-    let (kind, configuration) = match detail {
-      { "type": String(kind), "credential_configuration_id": String(id), .. } =>
-        (kind, id)
+    let kind = match detail {
+      { "type": String(kind), .. } => kind
       _ =>
         return Err(
           oauth_error(
-            "invalid_authorization_details", "Each authorization detail needs a type and a credential_configuration_id",
+            "invalid_authorization_details", "Each authorization detail needs a type",
           ),
         )
     }
-    guard kind == "openid_credential" else {
+    if kind == "openid_credential" {
+      let configuration = match detail {
+        { "credential_configuration_id": String(id), .. } => id
+        _ =>
+          return Err(
+            oauth_error(
+              "invalid_authorization_details", "Each authorization detail needs a type and a credential_configuration_id",
+            ),
+          )
+      }
+      guard self.credential(configuration) is Some(_) else {
+        return Err(
+          oauth_error(
+            "invalid_authorization_details", "Unknown credential configuration",
+          ),
+        )
+      }
+      accepted.push(detail)
+    } else if self.allows_authorization_detail(kind, detail) {
+      accepted.push(detail)
+    } else {
       return Err(
         oauth_error(
-          "invalid_authorization_details", "Only openid_credential authorization details are supported here",
+          "invalid_authorization_details",
+          "Unsupported authorization detail type: " + kind,
         ),
       )
     }
-    guard self.credential(configuration) is Some(_) else {
-      return Err(
-        oauth_error(
-          "invalid_authorization_details", "Unknown credential configuration",
-        ),
-      )
-    }
-    accepted.push(detail)
   }
   Ok(accepted)
 }
@@ -459,6 +580,7 @@ fn resolve_response_mode(
   requested : String?,
   response_type : ResponseTypeSpec,
   web_message_enabled~ : Bool = true,
+  custom_modes~ : Array[String] = [],
 ) -> String? {
   let hybrid = response_type.id_token || response_type.token
   let mode = match requested {
@@ -471,12 +593,16 @@ fn resolve_response_mode(
     Some(mode) => mode
     None => if hybrid { response_mode_fragment } else { response_mode_query }
   }
-  guard response_mode_kind(mode) is Some(plain) else { return None }
-  guard !(plain == response_mode_web_message && !web_message_enabled) else {
-    return None
+  match response_mode_kind(mode) {
+    Some(plain) => {
+      guard !(plain == response_mode_web_message && !web_message_enabled) else {
+        return None
+      }
+      guard plain != response_mode_query || !hybrid else { return None }
+      Some(mode)
+    }
+    None => if custom_modes.contains(mode) { Some(mode) } else { None }
   }
-  guard plain != response_mode_query || !hybrid else { return None }
-  Some(mode)
 }
 
 ///|
@@ -570,6 +696,7 @@ fn AuthorizedClient::error_mode(self : AuthorizedClient) -> String {
       self.response_mode,
       spec,
       web_message_enabled=self.web_message_enabled,
+      custom_modes=self.custom_response_modes,
     ) {
     Some(mode) => mode
     None =>
