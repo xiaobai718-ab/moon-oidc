@@ -35,11 +35,34 @@ port. The report format is `moonoidc.differential-report/1`; comparing two repor
 member-by-member comparison of `checks[].ok` and `checks[].detail`, so it never compares
 random bytes, signature bytes or HTML.
 
-**Current environment**: this sandbox has no Node.js on the process allowlist and the
-upstream clone has no `node_modules`, so the upstream side is not executed here. Each
-check is therefore marked `source-derived`: the expected value was read from upstream
-source, and the MoonOIDC observation is what a later real run will be compared against.
-That is weaker than a recorded run and is reported as such — never as "verified".
+**Bilateral run (the current state)**: a machine with Node.js runs both sides. `upstream/`
+holds the reference host and a driver that knows nothing about which implementation it is
+talking to:
+
+```sh
+# once, in the repository root (gitignored)
+git clone https://github.com/panva/node-oidc-provider .reference/node-oidc-provider
+git -C .reference/node-oidc-provider checkout 6b5d64a4028a641e0f372bea4338394dc506cddc
+(cd .reference/node-oidc-provider && npm ci)
+
+node tests/differential/upstream/server.mjs &                    # reference server, :43202
+MOON_OIDC_PORT=43181 MOON_OIDC_CONFIG=<same logical config>   MOON_OIDC_ISSUER=http://127.0.0.1:43181   ./_build/native/debug/build/cmd/server/server.exe &
+
+node tests/differential/upstream/drive.mjs --base http://127.0.0.1:43202 --out _build/differential/upstream.json
+node tests/differential/upstream/drive.mjs --base http://127.0.0.1:43181 --out _build/differential/moonoidc.json
+node tests/differential/upstream/drive.mjs --compare   _build/differential/upstream.json _build/differential/moonoidc.json
+```
+
+`--compare` normalizes the issuer (the two servers run on different ports) and reports every
+observation whose value differs — which is exactly a divergence. The first bilateral run
+agreed on 42/58 observations and found seven real divergences, recorded as D-026 through
+D-032; after fixing them the run agrees on 47/58, and the rest are deployment-configuration
+differences (key inventory, RAR types, encryption members) rather than behaviour.
+
+`run.mbtx` remains the MoonOIDC-only HTTP harness: it records the MoonOIDC side against
+expectations read from upstream source and is what CI runs where no Node is available.
+Those checks are marked `source-derived` and are never counted as `verified`; only the
+bilateral comparison is.
 
 ## Adding a scenario
 

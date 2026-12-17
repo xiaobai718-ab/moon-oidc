@@ -3,7 +3,7 @@
 fn issue_token_pair(
   engine : AuthorizationServer,
 ) -> (String, String, String) raise {
-  let code = issue_code(engine)
+  let code = issue_refreshable_code(engine)
   let tokens = engine
     .exchange(code, "demo-web", valid_request().redirect_uri, verifier)
     .unwrap()
@@ -30,7 +30,7 @@ test "refresh rotates the token and keeps the original scope" {
     fail("expected a rotated token pair")
   }
   assert_true(rotated != refresh)
-  assert_eq(scope, "openid profile")
+  assert_eq(scope, "openid profile offline_access")
   assert_true(engine.userinfo(access) is Ok(_))
   // The rotated-out token is spent.
   assert_true(
@@ -139,7 +139,7 @@ test "introspection answers only the owning client and reports inactive tokens" 
   }
   assert_eq(client, "demo-web")
   assert_eq(subject, "demo-user")
-  assert_eq(scope, "openid profile")
+  assert_eq(scope, "openid profile offline_access")
   // A different client sees an inactive answer, even for a live token.
   assert_true(engine.introspect(access, "other") is { "active": False, .. })
   // The refresh token introspects as a refresh token while still unused.

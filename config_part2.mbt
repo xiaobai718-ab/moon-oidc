@@ -13,6 +13,15 @@ pub fn Provider::client(self : Provider, client_id : String) -> Client? {
 }
 
 ///|
+/// Upstream `Client#includeSid()`: a `sid` claim belongs in this client's ID
+/// Tokens only when it registered a backchannel logout URI *and* asked for the
+/// session identifier (`backchannel_logout_session_required`).
+pub fn Client::include_sid(self : Client) -> Bool {
+  self.backchannel_logout_uri is Some(_) &&
+  self.backchannel_logout_session_required
+}
+
+///|
 /// Supported client authentication methods. Public clients use `none`;
 /// confidential clients use a shared secret (HTTP Basic, form field or HS256
 /// assertion), a registered private key (RS256 assertion), or a trusted-proxy

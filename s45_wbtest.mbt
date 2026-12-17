@@ -10,13 +10,14 @@ fn refresh_pair(
   engine : AuthorizationServer,
   claims : String?,
 ) -> (String, String) raise {
-  let id = engine.begin(valid_request(), "browser", claims~).unwrap()
+  let request = { ..refresh_request(), claims, }
+  let id = engine.begin(request, "browser").unwrap()
   let response = engine
     .login(id, "browser", Some("demo-user"), consent=true)
     .unwrap()
   let code = response.parameter("code").unwrap()
   let tokens = engine
-    .exchange(code, "demo-web", valid_request().redirect_uri, verifier)
+    .exchange(code, "demo-web", request.redirect_uri, verifier)
     .unwrap()
   guard tokens
     is { "refresh_token": String(refresh), "id_token": String(id_token), .. } else {

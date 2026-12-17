@@ -175,7 +175,10 @@ async fn main {
     accounts~,
     clock=now,
     random=random_id,
-    sign=claims => sign_jwt(signing_key, active_key.kid, "JWT", claims),
+    // Upstream signs ID Tokens with only `alg` and `kid` in the header
+    // (lib/models/id_token.js), and JWT access tokens with `typ: at+jwt`
+    // (lib/models/formats/jwt.js).
+    sign=claims => sign_jwt(signing_key, active_key.kid, "", claims),
     // OID4VCI mdoc: the same credential key signs the COSE Sig_structure, so an
     // issued document verifies against the key this deployment already publishes.
     mdoc_sign=Some(bytes => signing_key.sign(bytes)),
@@ -190,6 +193,9 @@ async fn main {
     // the host gave, so the two together cover successes and failures.
     observe=Some(event => metrics.record(event)),
   )
+  engine.set_access_token_signer(claims => {
+    sign_jwt(signing_key, active_key.kid, "at+jwt", claims)
+  })
   engine.set_response_signer(claims => {
     sign_jwt(signing_key, active_key.kid, "oauth-authz-resp+jwt", claims)
   })

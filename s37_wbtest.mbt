@@ -7,7 +7,7 @@
 test "a refreshed token keeps the authorization details" {
   let engine = detail_engine(Ref(1000L))
   let request = {
-    ..valid_request(),
+    ..refresh_request(),
     authorization_details: [credential_detail("score")],
   }
   let session = engine.open_session("demo-user")
@@ -71,7 +71,7 @@ test "a refreshed token keeps the authorization details" {
 ///|
 test "a token without details refreshes without them" {
   let engine = detail_engine(Ref(1000L))
-  let request = { ..valid_request(), authorization_details: [], }
+  let request = { ..refresh_request(), authorization_details: [], }
   let session = engine.open_session("demo-user")
   let outcome = engine
     .begin_session(request, "browser", Some(session.sid))

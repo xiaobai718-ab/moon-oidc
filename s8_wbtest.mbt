@@ -55,7 +55,12 @@ test "the ID Token carries the claim set OIDC Core 3.1.3.6 requires" {
   let now = Ref(1000L)
   let captured = Ref(Json::null())
   let engine = s2_engine(now, captured)
-  let code = issue_code(engine)
+  // Upstream assignClaims only puts auth_time in the ID Token when the request
+  // asks for it; this scenario asks through prompt=login.
+  let code = issue_code_for(engine, {
+    ..valid_request(),
+    prompt: Some("login"),
+  })
   engine
   .exchange(code, "demo-web", valid_request().redirect_uri, verifier)
   .unwrap()

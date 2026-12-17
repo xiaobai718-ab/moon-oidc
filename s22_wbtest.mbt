@@ -43,7 +43,7 @@ fn ciba_start(engine : AuthorizationServer, scope : String) -> String raise {
 test "an approved backchannel request yields tokens when the client polls" {
   let now = Ref(1000L)
   let engine = ciba_engine(now)
-  let id = ciba_start(engine, "openid profile")
+  let id = ciba_start(engine, "openid profile offline_access")
   // The host can show what it is asking the user to approve.
   assert_true(
     engine.ciba_info(id)

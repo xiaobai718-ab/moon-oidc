@@ -11,6 +11,9 @@ pub struct AuthorizationServer {
   /// Signs an introspection JWT with its own JOSE type
   /// (`token-introspection+jwt`), which a signer that only sees the claims cannot do.
   priv mut sign_introspection : JwtSigner
+  /// Signs a JWT access token with its own JOSE type (`at+jwt`, upstream
+  /// lib/models/formats/jwt.js). The ID Token uses `sign` and carries no `typ`.
+  priv mut sign_access_token : JwtSigner
   /// Opens an encrypted request object (a JWE compact value) into the signed JWT
   /// it wraps. Absent when the deployment publishes no encryption key.
   priv request_decrypt : ((String) -> Result[String, String])?
@@ -270,6 +273,7 @@ pub fn AuthorizationServer::new(
     sign,
     sign_response: sign,
     sign_introspection: sign,
+    sign_access_token: sign,
     request_decrypt,
     observe,
     mdoc_sign,
@@ -299,6 +303,17 @@ pub fn AuthorizationServer::set_introspection_signer(
   sign : JwtSigner,
 ) -> Unit {
   self.sign_introspection = sign
+}
+
+///|
+/// JWT access tokens announce their own JOSE type (`at+jwt`, upstream
+/// lib/models/formats/jwt.js). A deployment that needs that header supplies a
+/// dedicated signer here; the default keeps using `sign`.
+pub fn AuthorizationServer::set_access_token_signer(
+  self : AuthorizationServer,
+  sign : JwtSigner,
+) -> Unit {
+  self.sign_access_token = sign
 }
 
 ///|
@@ -899,7 +914,7 @@ fn AuthorizationServer::issue_access_token(
       builder.to_string()[:needed].to_owned()
     }
   } else {
-    (self.sign)(Json::object(claims))
+    (self.sign_access_token)(Json::object(claims))
   }
   let grant = {
     request,

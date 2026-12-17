@@ -4,7 +4,7 @@
   "purpose": "The single frozen comparison baseline: which upstream commit MoonOIDC is compared against, which upstream facts were read from source, and which MoonOIDC commit the registry describes. Every capability entry in capabilities.json cites this file.",
   "moonoidc": {
     "repository": "https://github.com/xiaobai718-ab/moon-oidc",
-    "commit": "02aec7372a2a11c5d69a86d0a2f5546ef25ed73a",
+    "commit": "HEAD (this branch; see git log)",
     "reviewed_baseline": {
       "commit": "29f58a1b0bbf777e0ea51701ea34c5df652a28b2",
       "test_count": 253,
@@ -14,13 +14,16 @@
     "language": "MoonBit",
     "preferred_target": "native",
     "test_command": "moon test --target native --deny-warn",
-    "test_count": 340,
-    "test_breakdown": "324 package tests + 16 differential scenarios (tests/differential)",
-    "reproduced_at": "2026-12-18: moon fmt --check, moon check --target native --deny-warn, moon test --target native --deny-warn (340 passed), moon build --target native --deny-warn all exit 0",
+    "test_count": 381,
+    "test_breakdown": "381 package tests (includes the engine-boundary differential corpus in tests/differential/differential_test.mbt)",
+    "reproduced_at": "2026-12-17: moon fmt, moon check --target native --deny-warn, moon test --target native --deny-warn (381 passed), moon build --target native --deny-warn all exit 0",
     "last_green_ci": {
       "run": 49224385064,
       "url": "https://github.com/xiaobai718-ab/moon-oidc/actions/runs/49224385064",
-      "platforms": ["ubuntu-latest", "windows-latest"],
+      "platforms": [
+        "ubuntu-latest",
+        "windows-latest"
+      ],
       "status": "success"
     },
     "dependencies": [
@@ -198,9 +201,13 @@
     ],
     "values": {
       "clientDefaults": {
-        "grant_types": ["authorization_code"],
+        "grant_types": [
+          "authorization_code"
+        ],
         "id_token_signed_response_alg": "RS256",
-        "response_types": ["code"],
+        "response_types": [
+          "code"
+        ],
         "token_endpoint_auth_method": "client_secret_basic"
       },
       "clockTolerance": 15,
@@ -209,9 +216,19 @@
       "acceptQueryParamAccessTokens": false,
       "enableHttpPostMethods": false,
       "rotateRefreshToken": "function: public sender-unconstrained tokens rotate on every use; chains older than one year stop rotating; otherwise rotate once 70% of the lifetime passed",
-      "responseTypes": ["code id_token", "code", "id_token", "none"],
-      "scopes": ["openid", "offline_access"],
-      "subjectTypes": ["public"],
+      "responseTypes": [
+        "code id_token",
+        "code",
+        "id_token",
+        "none"
+      ],
+      "scopes": [
+        "openid",
+        "offline_access"
+      ],
+      "subjectTypes": [
+        "public"
+      ],
       "clientAuthMethods": [
         "client_secret_basic",
         "client_secret_jwt",
@@ -234,15 +251,23 @@
   },
   "response_modes": {
     "source": "lib/helpers/initialize_app.js lines 139-157",
-    "always": ["query", "fragment", "form_post"],
+    "always": [
+      "query",
+      "fragment",
+      "form_post"
+    ],
     "with_jwtResponseModes": [
       "jwt",
       "query.jwt",
       "fragment.jwt",
       "form_post.jwt"
     ],
-    "with_webMessageResponseMode": ["web_message"],
-    "with_both": ["web_message.jwt"]
+    "with_webMessageResponseMode": [
+      "web_message"
+    ],
+    "with_both": [
+      "web_message.jwt"
+    ]
   },
   "models": {
     "source": "lib/models/*.js",
@@ -354,8 +379,8 @@
     ]
   },
   "environment_constraints": {
-    "node_reference_server": "not runnable in this sandbox: node is not on the process allowlist and the clone has no node_modules (npm ci needs network). The differential harness therefore records the MoonOIDC side and compares against source-derived expectations; upstream recordings are added where a Node environment exists.",
-    "python_integration_scripts": "not runnable locally for the same reason; they remain CI gates.",
+    "node_reference_server": "runnable here: oidc-provider@9.16.1 (commit 6b5d64a) is installed from npm into .reference/node-oidc-provider (gitignored) and started by tests/differential/upstream/server.mjs. tests/differential/upstream/drive.mjs records the same logical scenarios against both servers and --compare reports member-by-member agreement; that comparison is what moves a capability to `verified`.",
+    "python_integration_scripts": "remain CI gates and are not required by the differential corpus.",
     "ci": "moon fmt --check, moon check/build/test --deny-warn on ubuntu-latest and windows-latest."
   }
 }

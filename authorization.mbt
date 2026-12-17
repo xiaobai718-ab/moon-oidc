@@ -301,7 +301,7 @@ fn Provider::validate_authorization_params(
       ),
     )
   }
-  let scopes = request.scope.split(" ").map(s => s.to_owned()).collect()
+  let mut scopes = request.scope.split(" ").map(s => s.to_owned()).collect()
   guard scopes.contains("openid") &&
     scopes.all(scope => {
       valid_scope_token(scope) && client.scopes.contains(scope)
@@ -311,6 +311,18 @@ fn Provider::validate_authorization_params(
   let prompt = match parse_prompt(request.prompt) {
     Ok(prompt) => prompt
     Err(error) => return Err(error)
+  }
+  // Upstream lib/actions/authorization/scopes.js: a request for `offline_access` is
+  // ignored unless the response type returns a code, the request prompts for
+  // consent, and the client is allowed the refresh_token grant.
+  if scopes.contains("offline_access") {
+    let response_type_value = response_type.value()
+    let keeps_offline = response_type_requests(response_type_value, "code") &&
+      prompt.contains("consent") &&
+      client.grant_types.contains("refresh_token")
+    if !keeps_offline {
+      scopes = scopes.filter(scope => scope != "offline_access")
+    }
   }
   let max_age = match request.max_age {
     Some(value) if value >= 0L => Some(value)

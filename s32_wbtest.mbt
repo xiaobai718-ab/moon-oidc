@@ -7,7 +7,12 @@
 ///|
 /// Run the code flow for one request scope and return the token response.
 fn code_flow_tokens(engine : AuthorizationServer, scope : String) -> Json raise {
-  let request = { ..valid_request(), scope, }
+  // An offline-access grant is what upstream issues a refresh token for.
+  let request = {
+    ..valid_request(),
+    scope: scope + " offline_access",
+    prompt: Some("consent"),
+  }
   let session = engine.open_session("demo-user")
   let outcome = engine
     .begin_session(request, "browser", Some(session.sid))

@@ -28,7 +28,7 @@ fn session_bound_engine(now : Ref[Int64], bound : Bool) -> AuthorizationServer {
 /// tokens the code earned.
 fn session_bound_flow(engine : AuthorizationServer) -> (String, Json) {
   let session = engine.open_session("demo-user")
-  let id = engine.begin(valid_request(), "browser").unwrap()
+  let id = engine.begin(refresh_request(), "browser").unwrap()
   let response = engine
     .login(
       id,
@@ -40,7 +40,7 @@ fn session_bound_flow(engine : AuthorizationServer) -> (String, Json) {
     .unwrap()
   let code = response.parameter("code").unwrap()
   let tokens = engine
-    .exchange(code, "demo-web", valid_request().redirect_uri, verifier)
+    .exchange(code, "demo-web", refresh_request().redirect_uri, verifier)
     .unwrap()
   (session.sid, tokens)
 }

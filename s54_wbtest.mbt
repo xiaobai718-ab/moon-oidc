@@ -15,10 +15,11 @@ fn pairwise_test_client() -> Client {
     ..demo_client(),
     client_id: "pair-client",
     redirect_uris: ["https://pair.example/cb"],
-    scopes: ["openid", "profile"],
+    scopes: ["openid", "profile", "offline_access"],
     subject_type: "pairwise",
     sector_identifier_uri: Some("https://pair.example/sector"),
     backchannel_logout_uri: Some("https://pair.example/backchannel-logout"),
+    backchannel_logout_session_required: false,
   }
 }
 
@@ -53,7 +54,8 @@ fn pairwise_request() -> AuthorizationRequest {
     ..valid_request(),
     client_id: "pair-client",
     redirect_uri: "https://pair.example/cb",
-    scope: "openid profile",
+    scope: "openid profile offline_access",
+    prompt: Some("consent"),
   }
 }
 

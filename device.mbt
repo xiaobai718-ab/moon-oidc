@@ -416,7 +416,22 @@ fn AuthorizationServer::issue_grant_tokens(
     cert~,
   )
   let family = (self.random)()
-  let refresh_token = (self.random)()
+  let candidate = (self.random)()
+  // Upstream `issueRefreshToken`: a device grant gets a refresh token only when
+  // it carries `offline_access` and the client may use the refresh_token grant.
+  let wants_refresh = match self.provider.client(client_id) {
+    Some(client) =>
+      self.provider.issue_refresh_token({
+        client_id,
+        scopes: scopes.copy(),
+        refresh_token_grant_allowed: client.grant_types.contains(
+          "refresh_token",
+        ),
+        has_resource_audience: !resources.is_empty(),
+      })
+    None => false
+  }
+  let refresh_token = if wants_refresh { Some(candidate) } else { None }
   let refresh_grant = {
     family,
     client_id,
@@ -440,15 +455,20 @@ fn AuthorizationServer::issue_grant_tokens(
     used: false,
   }
   (self.store.put)(store_key("family", access_token), Json::string(family))
-  (self.store.put)(
-    store_key("refresh", refresh_token),
-    refresh_entry(refresh_token, refresh_grant),
-  )
-  self.tell("refresh_token.saved", data={
-    "client_id": Json::string(client_id),
-    "subject": Json::string(subject),
-    "grant_id": Json::string(family),
-  })
+  match refresh_token {
+    Some(token) => {
+      (self.store.put)(
+        store_key("refresh", token),
+        refresh_entry(token, refresh_grant),
+      )
+      self.tell("refresh_token.saved", data={
+        "client_id": Json::string(client_id),
+        "subject": Json::string(subject),
+        "grant_id": Json::string(family),
+      })
+    }
+    None => ()
+  }
   self.tell("grant.saved", data={
     "client_id": Json::string(client_id),
     "subject": Json::string(subject),
@@ -459,11 +479,14 @@ fn AuthorizationServer::issue_grant_tokens(
     "access_token": Json::string(access_token),
     "token_type": Json::string(token_type),
     "expires_in": Json::number(self.ttl().access_token.to_double()),
-    "refresh_token": Json::string(refresh_token),
     "scope": Json::string(scopes.join(" ")),
   }
   if !rar.is_empty() {
     fields["authorization_details"] = Json::array(rar.copy())
+  }
+  match refresh_token {
+    Some(token) => fields["refresh_token"] = Json::string(token)
+    None => ()
   }
   if scopes.contains("openid") {
     let claims : Map[String, Json] = {
@@ -641,10 +664,12 @@ pub fn AuthorizationServer::client_credentials(
     Ok(client) => client
     Err(error) => return Err(error)
   }
-  guard client.auth_method != client_auth_none else {
+  // Upstream lib/actions/token.js#allowedGrantTypeCheck gates client_credentials
+  // only on the client's `grant_types`; it does not require a confidential client.
+  guard client.grant_types.contains("client_credentials") else {
     return Err(
       oauth_error(
-        "unauthorized_client", "client_credentials requires a confidential client",
+        "unauthorized_client", "requested grant type is not allowed for this client",
       ),
     )
   }

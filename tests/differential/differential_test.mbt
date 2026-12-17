@@ -20,12 +20,14 @@ fn differential_config() -> @oidc.AppConfig raise {
     #|    {
     #|      "client_id": "diff-web",
     #|      "redirect_uris": ["http://127.0.0.1:8099/callback"],
-    #|      "scopes": ["openid", "profile", "email"]
+    #|      "grant_types": ["authorization_code", "refresh_token"],
+    #|      "scopes": ["openid", "profile", "email", "offline_access"]
     #|    },
     #|    {
     #|      "client_id": "diff-confidential",
     #|      "redirect_uris": ["http://127.0.0.1:8099/confidential"],
-    #|      "scopes": ["openid", "profile"],
+    #|      "grant_types": ["authorization_code", "refresh_token"],
+    #|      "scopes": ["openid", "profile", "offline_access"],
     #|      "token_endpoint_auth_method": "client_secret_basic",
     #|      "client_secret_hash": "pbkdf2-sha256$210000$8hfazXp1T3pSVQhza-zjSg$fnrjCcWkll_YjmoHofHXsWlz8kGhQOT8NRNgenYjkMQ"
     #|    }
@@ -113,6 +115,34 @@ fn diff_code(
     "http://127.0.0.1:8099/callback",
     Some(challenge),
   )
+  let id = match engine.begin(request, "browser") {
+    Ok(id) => id
+    Err(error) => fail("authorization refused: " + error.error)
+  }
+  let response = engine
+    .login(id, "browser", Some("diff-user"), consent=true)
+    .unwrap()
+  match response.parameter("code") {
+    Some(code) => code
+    None => fail("no authorization code")
+  }
+}
+
+///|
+/// Drive a code flow that is eligible for a refresh token: upstream's
+/// `issueRefreshToken` default requires an `offline_access` grant that prompted
+/// for consent (lib/helpers/defaults.js, lib/actions/authorization/scopes.js).
+fn diff_offline_code(
+  engine : @oidc.AuthorizationServer,
+  client_id : String,
+  redirect_uri : String,
+  challenge : String?,
+) -> String raise {
+  let request = {
+    ..diff_request(client_id, redirect_uri, challenge),
+    scope: "openid profile offline_access",
+    prompt: Some("consent"),
+  }
   let id = match engine.begin(request, "browser") {
     Ok(id) => id
     Err(error) => fail("authorization refused: " + error.error)
@@ -229,7 +259,12 @@ test "a wrong verifier is invalid_grant and burns the code" {
 test "refresh rotates, revokes on replay and refuses to widen the scope" {
   // grants/refresh_token.js: rotation, family revocation on reuse, scope narrowing only.
   let engine = differential_engine()
-  let code = diff_code(engine, diff_challenge)
+  let code = diff_offline_code(
+    engine,
+    "diff-web",
+    "http://127.0.0.1:8099/callback",
+    Some(diff_challenge),
+  )
   let tokens = engine
     .exchange(code, "diff-web", "http://127.0.0.1:8099/callback", diff_verifier)
     .unwrap()
@@ -255,7 +290,12 @@ test "refresh rotates, revokes on replay and refuses to widen the scope" {
 ///|
 test "refresh cannot widen the granted scope" {
   let engine = differential_engine()
-  let code = diff_code(engine, diff_challenge)
+  let code = diff_offline_code(
+    engine,
+    "diff-web",
+    "http://127.0.0.1:8099/callback",
+    Some(diff_challenge),
+  )
   let tokens = engine
     .exchange(code, "diff-web", "http://127.0.0.1:8099/callback", diff_verifier)
     .unwrap()
@@ -514,11 +554,11 @@ fn diff_confidential_client() -> @oidc.Client {
     client_id: "diff-conf",
     application_type: "web",
     client_name: None,
-    grant_types: ["authorization_code"],
+    grant_types: ["authorization_code", "refresh_token"],
     response_modes: [],
     default_max_age: None,
     redirect_uris: ["http://127.0.0.1:8099/confidential"],
-    scopes: ["openid", "profile"],
+    scopes: ["openid", "profile", "offline_access"],
     response_types: [],
     subject_type: "public",
     sector_identifier_uri: None,
@@ -531,6 +571,7 @@ fn diff_confidential_client() -> @oidc.Client {
     jwks: [],
     tls_client_subject: None,
     backchannel_logout_uri: None,
+    backchannel_logout_session_required: false,
     client_notification_endpoint: None,
     post_logout_redirect_uris: [],
     id_token_encrypted_response_alg: None,
@@ -578,16 +619,12 @@ fn diff_rotation_engine(now : Ref[Int64]) -> @oidc.AuthorizationServer raise {
 test "confidential refresh tokens rotate only once 70% of their lifetime passed" {
   let now = Ref(1000L)
   let engine = diff_rotation_engine(now)
-  let request = diff_request(
+  let code = diff_offline_code(
+    engine,
     "diff-conf",
     "http://127.0.0.1:8099/confidential",
     None,
   )
-  let id = engine.begin(request, "browser").unwrap()
-  let response = engine
-    .login(id, "browser", Some("diff-user"), consent=true)
-    .unwrap()
-  let code = response.parameter("code").unwrap()
   let tokens = engine
     .exchange(
       code,
@@ -641,7 +678,12 @@ test "confidential refresh tokens rotate only once 70% of their lifetime passed"
 test "public refresh rotation keeps the chain expiry upstream's ttl preserves" {
   let now = Ref(1000L)
   let engine = differential_clock_engine(now)
-  let code = diff_code(engine, diff_challenge)
+  let code = diff_offline_code(
+    engine,
+    "diff-web",
+    "http://127.0.0.1:8099/callback",
+    Some(diff_challenge),
+  )
   let tokens = engine
     .exchange(code, "diff-web", "http://127.0.0.1:8099/callback", diff_verifier)
     .unwrap()

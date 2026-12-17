@@ -12,6 +12,10 @@ fn resource_engine(
     "https://id.example.com",
     [demo_client(), confidential_client()],
     resources=["https://api.example.com"],
+    // This suite exercises resource binding across rotation. Upstream's default
+    // issueRefreshToken skips refresh tokens for audience-bound grants, so the
+    // deployment opts in explicitly (lib/helpers/defaults.js#issueRefreshToken).
+    issue_refresh_token=Some(_facts => true),
   ).unwrap()
   AuthorizationServer::new(
     provider,
@@ -255,6 +259,7 @@ fn two_resource_engine(
     "https://id.example.com",
     [demo_client(), confidential_client()],
     resources=["https://api.example.com", "https://b.example.com"],
+    issue_refresh_token=Some(_facts => true),
   ).unwrap()
   AuthorizationServer::new(
     provider,

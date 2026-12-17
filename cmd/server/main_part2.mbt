@@ -107,7 +107,8 @@ async fn send_authorization_response(
           match handler(response.redirect_uri, response.parameters) {
             @oidc.Redirect(uri) => {
               headers["Location"] = uri
-              conn.send_response(302, "Found", extra_headers=headers)
+              // Upstream response_modes/query.js and fragment.js answer 303.
+              conn.send_response(303, "See Other", extra_headers=headers)
             }
             @oidc.Html(body) => {
               headers["Content-Type"] = "text/html; charset=utf-8"
@@ -152,7 +153,8 @@ async fn send_authorization_response(
     conn.write(@utf8.encode(web_message_page(response)))
   } else {
     headers["Location"] = authorization_location(response)
-    conn.send_response(302, "Found", extra_headers=headers)
+    // Upstream response_modes/query.js and fragment.js answer 303, not 302.
+    conn.send_response(303, "See Other", extra_headers=headers)
   }
   conn.end_response()
 }
@@ -1108,7 +1110,8 @@ async fn respond_userinfo_json_error(
   description : String,
   headers : Map[@http.CaseInsensitiveString, String],
 ) -> Unit {
-  headers["Content-Type"] = "application/json"
+  // Koa (upstream's host framework) answers JSON errors with an explicit charset.
+  headers["Content-Type"] = "application/json; charset=utf-8"
   headers["Cache-Control"] = "no-store"
   headers["Connection"] = "close"
   headers["X-Content-Type-Options"] = "nosniff"
@@ -1241,10 +1244,15 @@ fn sign_jwt(
   typ : String,
   claims : Json,
 ) -> String {
+  // Upstream omits `typ` for an ID Token and sets it for the other JOSE types;
+  // an empty `typ` means the header carries only alg and kid.
+  let header_fields = if typ.is_empty() {
+    "{\"alg\":\"RS256\",\"kid\":\"" + kid + "\"}"
+  } else {
+    "{\"alg\":\"RS256\",\"typ\":\"" + typ + "\",\"kid\":\"" + kid + "\"}"
+  }
   let header = @base64.encode(
-    @utf8.encode(
-      "{\"alg\":\"RS256\",\"typ\":\"" + typ + "\",\"kid\":\"" + kid + "\"}",
-    ),
+    @utf8.encode(header_fields),
     padding=false,
     url_safe=true,
   )

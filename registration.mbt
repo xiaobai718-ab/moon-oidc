@@ -280,6 +280,9 @@ fn client_restore(json : Json) -> Client? {
     backchannel_logout_uri: optional_string_field(
       json, "backchannel_logout_uri",
     ),
+    backchannel_logout_session_required: optional_bool_field(
+      json, "backchannel_logout_session_required",
+    ),
     client_notification_endpoint: optional_string_field(
       json, "client_notification_endpoint",
     ),
@@ -898,6 +901,11 @@ pub fn parse_client_registration(
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  let backchannel_logout_session_required = match
+    fields.get("backchannel_logout_session_required") {
+    Some(True) => true
+    _ => false
+  }
   let jwks = match registration_jwks(fields, documents) {
     Ok(keys) => keys
     Err(error) => return Err(error)
@@ -1181,6 +1189,7 @@ pub fn parse_client_registration(
     request_object_signing_alg,
     default_acr_values: default_acr_values.copy(),
     require_auth_time,
+    backchannel_logout_session_required,
     extra_metadata,
   }
   guard valid_id_token_encryption(client, enabled=enabled_jwa) else {

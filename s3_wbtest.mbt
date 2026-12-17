@@ -51,8 +51,9 @@ test "client_credentials issues an access token only for confidential clients" {
 test "device authorization polls pending, slow_down and then issues tokens" {
   let now = Ref(1000L)
   let engine = test_engine(now)
+  // Upstream issues a device-grant refresh token only for offline_access.
   let start = engine
-    .device_authorize("demo-web", Some("openid profile"))
+    .device_authorize("demo-web", Some("openid profile offline_access"))
     .unwrap()
   guard start
     is {
@@ -61,7 +62,7 @@ test "device authorization polls pending, slow_down and then issues tokens" {
       "verification_uri": String(uri),
       "expires_in": Number(expires, ..),
       "interval": Number(interval, ..),
-      "scope": String("openid profile"),
+      "scope": String("openid profile offline_access"),
       ..
     } else {
     fail("expected a device authorization")
@@ -161,7 +162,7 @@ test "device scopes default to the client scopes and profile-only omits ID Token
     is {
       "device_code": String(device_code),
       "user_code": String(user_code),
-      "scope": String("openid profile email"),
+      "scope": String("openid profile email offline_access"),
       ..
     } else {
     fail("expected default scopes")

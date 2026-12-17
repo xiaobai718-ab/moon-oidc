@@ -1,8 +1,13 @@
 ///|
 fn s6_engine(now : Ref[Int64], captured : Ref[Json]) -> AuthorizationServer {
   let count = Ref(0)
+  // Upstream Client#includeSid(): a sid claim needs both a backchannel logout URI
+  // and backchannel_logout_session_required, so this client asks for the session id.
+  let provider = Provider::new("https://id.example.com", [
+    { ..demo_client(), backchannel_logout_session_required: true, },
+  ]).unwrap()
   AuthorizationServer::new(
-    provider(),
+    provider,
     accounts=test_accounts(),
     clock=() => now.val,
     random=() => {
@@ -22,14 +27,15 @@ test "session sid is bound into code and refresh ID tokens" {
   let captured = Ref(Json::null())
   let engine = s6_engine(now, captured)
   let session = engine.open_session("demo-user")
+  let request = refresh_request()
   let outcome = engine
-    .begin_session(valid_request(), "browser", Some(session.sid))
+    .begin_session(request, "browser", Some(session.sid))
     .unwrap()
   guard outcome is NeedsConsent(id) else { fail("expected consent") }
   let response = engine.approve(id, "browser", consent=true).unwrap()
   let code = response.parameter("code").unwrap()
   let tokens = engine
-    .exchange(code, "demo-web", valid_request().redirect_uri, verifier)
+    .exchange(code, "demo-web", request.redirect_uri, verifier)
     .unwrap()
   guard tokens is { "refresh_token": String(refresh), .. } else {
     fail("expected a refresh token")

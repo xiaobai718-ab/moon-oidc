@@ -152,7 +152,7 @@ test "interactionResult merges submissions and interactionFinished completes" {
     },
     sign=claims => claims.stringify(),
   )
-  let id = engine.begin(valid_request(), "browser").unwrap()
+  let id = engine.begin(refresh_request(), "browser").unwrap()
   let return_to = engine
     .interaction_result(
       id,
@@ -250,9 +250,10 @@ test "lifecycle events cover authorization, interaction saved and grants" {
     sign=claims => claims.stringify(),
   )
   let session = engine.open_session("demo-user")
-  let code = s65_code(engine, valid_request(), session.sid)
+  let request = refresh_request()
+  let code = s65_code(engine, request, session.sid)
   let tokens = engine
-    .exchange(code, "demo-web", valid_request().redirect_uri, verifier)
+    .exchange(code, "demo-web", request.redirect_uri, verifier)
     .unwrap()
   guard tokens is { "refresh_token": String(refresh), .. } else {
     fail("expected tokens")
@@ -270,6 +271,8 @@ test "lifecycle events cover authorization, interaction saved and grants" {
 test "opaque access tokens report access_token.saved" {
   let client = {
     ..demo_client(),
+    // Upstream gates client_credentials on grant_types alone.
+    grant_types: ["authorization_code", "refresh_token", "client_credentials"],
     auth_method: client_auth_basic,
     secret_hash: Some(
       hash_password("client-secret", b"0123456789abcdef", iterations=10_000),

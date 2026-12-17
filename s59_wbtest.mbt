@@ -114,7 +114,7 @@ test "entity views find issued codes tokens refresh tokens and grants" {
     },
     sign=claims => claims.stringify(),
   )
-  let id = engine.begin(valid_request(), "browser").unwrap()
+  let id = engine.begin(refresh_request(), "browser").unwrap()
   let response = engine
     .login(id, "browser", Some("demo-user"), consent=true)
     .unwrap()
@@ -138,7 +138,7 @@ test "entity views find issued codes tokens refresh tokens and grants" {
   let access_entity = engine.find_access_token(access_token).unwrap()
   assert_eq(access_entity.client_id, "demo-web")
   assert_eq(access_entity.subject, "demo-user")
-  assert_eq(access_entity.scopes, ["openid", "profile"])
+  assert_eq(access_entity.scopes, ["openid", "profile", "offline_access"])
   let refresh_entity = engine.find_refresh_token(refresh_token).unwrap()
   assert_eq(refresh_entity.client_id, "demo-web")
   assert_eq(refresh_entity.subject, "demo-user")
@@ -147,7 +147,7 @@ test "entity views find issued codes tokens refresh tokens and grants" {
   assert_eq(grant_entity.id, refresh_entity.family)
   assert_eq(grant_entity.client_id, "demo-web")
   assert_eq(grant_entity.subject, "demo-user")
-  assert_eq(grant_entity.scopes, ["openid", "profile"])
+  assert_eq(grant_entity.scopes, ["openid", "profile", "offline_access"])
   assert_true(engine.find_access_token("missing") is None)
   assert_true(engine.find_authorization_code("missing") is None)
   assert_true(engine.find_refresh_token("missing") is None)

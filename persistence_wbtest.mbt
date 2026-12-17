@@ -209,7 +209,7 @@ test "the engine runs unchanged on another store implementation" {
   let calls : Array[String] = []
   let store = tracing_store(memory_store(), calls)
   let engine = shared_store_engine(now, store, "traced-")
-  let code = issue_code(engine)
+  let code = issue_refreshable_code(engine)
   let tokens = engine
     .exchange(code, "demo-web", valid_request().redirect_uri, verifier)
     .unwrap()
