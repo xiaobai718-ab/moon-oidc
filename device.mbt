@@ -453,7 +453,7 @@ fn AuthorizationServer::issue_grant_tokens(
   if scopes.contains("openid") {
     let claims : Map[String, Json] = {
       "iss": Json::string(self.provider.issuer),
-      "sub": Json::string(subject),
+      "sub": Json::string(self.subject_for(client_id, subject)),
       "aud": Json::string(client_id),
       "iat": Json::number(now.to_double()),
       "exp": Json::number((now + self.ttl().id_token).to_double()),
@@ -639,6 +639,7 @@ pub fn AuthorizationServer::client_credentials(
     None,
     dpop_jkt,
     cert=self.bound_cert(mtls_cert),
+    subject_is_account=false,
   )
   let token_type = if dpop_jkt is Some(_) { "DPoP" } else { "Bearer" }
   Ok({

@@ -12,9 +12,9 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | status | count |
 | --- | --- |
 | verified | 0 |
-| implemented-unverified | 72 |
+| implemented-unverified | 73 |
 | partial | 40 |
-| missing | 10 |
+| missing | 9 |
 | blocked | 0 |
 | **total** | **122** |
 
@@ -29,7 +29,7 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | response_type | 4 | 0 | 4 | 0 | 0 | 0 |
 | model | 17 | 0 | 11 | 6 | 0 | 0 |
 | adapter | 2 | 0 | 0 | 2 | 0 | 0 |
-| config | 29 | 0 | 14 | 11 | 4 | 0 |
+| config | 29 | 0 | 15 | 11 | 3 | 0 |
 | api | 10 | 0 | 2 | 5 | 3 | 0 |
 | event | 3 | 0 | 2 | 1 | 0 | 0 |
 
@@ -123,7 +123,7 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 
 | id | class | status | upstream | MoonOIDC | gap |
 | --- | --- | --- | --- | --- | --- |
-| `model.Client` | stable | **partial** | lib/models/client.js | Client struct + Provider registry + Client::extra_metadata (config.mbt, registration.mbt, extra_client_metadata.mbt) | A typed Client covers the metadata this implementation uses; deployment-listed extra properties live in Client::extra_metadata (extraClientMetadata, D-018). The full upstream metadata surface (subject_type, sector_identifier_uri, request_object_signing_alg, userinfo_*, tls_*, etc.) is not modelled. |
+| `model.Client` | stable | **partial** | lib/models/client.js | Client struct + Provider registry + Client::extra_metadata + subject_type/sector_identifier_uri/sector_identifier (config.mbt, registration.mbt, extra_client_metadata.mbt, pairwise.mbt) | A typed Client covers the metadata this implementation uses; deployment-listed extra properties live in Client::extra_metadata (extraClientMetadata, D-018), and subject_type, sector_identifier_uri and the derived sector_identifier implement pairwise subjects (D-019). The full upstream metadata surface (request_object_signing_alg, userinfo_*, tls_*, etc.) is not modelled. |
 | `model.Session` | stable | **implemented-unverified** | lib/models/session.js | Session record + session store keys (flow.mbt, store.mbt) |  |
 | `model.Grant` | stable | **partial** | lib/models/grant.js | CodeGrant/RefreshGrant records (flow.mbt) | Per-artefact records instead of a generic Grant model; no grant-level token inventory or revoke-by-grant API. |
 | `model.Interaction` | stable | **implemented-unverified** | lib/models/interaction.js | pending interaction record (flow.mbt) |  |
@@ -169,7 +169,7 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | `config.formats` | stable | **missing** | defaults.js#formats (jwt/opaque per token type) | JWT access tokens only (flow.mbt) |  |
 | `config.jwks` | stable | **partial** | defaults.js#jwks (inline keys or {keys:...} path) | data/keys.json, data/enc.json, data/enc-ec.json (keystore.mbt, cmd/server/main.mbt) | Keys are loaded from host-managed files with rotation; upstream takes jwks in configuration. |
 | `config.scopes` | stable | **partial** | defaults.js#scopes (global scope registry) | union of client scopes (config.mbt) | Scopes are derived from clients; there is no global registry or per-scope claim mapping in configuration. |
-| `config.subjectTypes` | stable | **missing** | defaults.js#subjectTypes (public, pairwise) | subject_types_supported: [public] (config.mbt) | Only public subjects are supported; pairwise identifiers and sector_identifier_uri derivation are absent. |
+| `config.subjectTypes` | stable | **implemented-unverified** | defaults.js#subjectTypes, #pairwiseIdentifier; configuration.js#checkSubjectTypes; helpers/sector_identifier.js | Provider::new(subject_types~, pairwise_identifier~), config keys subject_types / pairwise_identifier, Client::subject_type/sector_identifier_uri/sector_identifier, parse_client_registration(subject_types~) (config.mbt, config_file.mbt, registration.mbt, pairwise.mbt, flow.mbt) | subjectTypes defaults to public and accepts non-empty public/pairwise sets; pairwiseIdentifier is a PairwiseIdentifier callback (loaded from config as a salted SHA-256 derivation); pairwise clients derive a sector identifier and see the derived sub in ID Tokens, UserInfo, introspection, AccessToken JWT, logout and credentials; registration validates subject_type, sector docs and backend-grant restrictions. |
 | `config.responseTypes` | stable | **implemented-unverified** | defaults.js#responseTypes; configuration.js#checkResponseTypes; lib/actions/authorization/response_parameters.js#checkResponseType | Provider::new(response_types~), response_types configuration key, per-client response_types metadata (config.mbt, config_file.mbt, authorization.mbt, registration.mbt) | Defaults to upstream's four (code id_token, code, id_token, none); values are canonicalized like checkResponseTypes; implicit-token response types are opt-in, add the implicit grant to discovery and are accepted by authorize only when configured. Client metadata response_types is a subset of the configured set and is enforced at authorize and registration. |
 | `config.clientAuthMethods` | stable | **partial** | defaults.js#clientAuthMethods | 6 methods incl. tls_client_auth (client_auth.mbt) | tls_client_auth is proxy-header only; the set is not configurable. Discovery lists token_endpoint_auth_signing_alg_values_supported only for the JWT methods in use (HS256 with client_secret_jwt, RS256 with private_key_jwt), matching configuration.js#checkClientAuthMethods. |
 | `config.extraClientMetadata` | stable | **implemented-unverified** | defaults.js#extraClientMetadata (properties + validator); lib/helpers/client_schema.js#processCustomMetadata, ensureStripUnrecognized | ExtraClientMetadata, ClientMetadataSource, ClientMetadataValidator, Provider::new(extra_client_metadata~), config key "extra_client_metadata", Client::extra_metadata (extra_client_metadata.mbt, config.mbt, config_file.mbt, registration.mbt, cmd/server/registration.mbt) | Listed properties are kept verbatim on the client and echoed by registration responses; the validator runs once per listed property for configured, registered and updated clients; unlisted properties are stripped. |

@@ -11,6 +11,9 @@ fn fapi_client(client_id : String, auth_method : String) -> Client {
     redirect_uris: ["http://127.0.0.1:8080/callback"],
     scopes: ["openid", "profile"],
     response_types: [],
+    subject_type: "public",
+    sector_identifier_uri: None,
+    sector_identifier: None,
     auth_method,
     secret_hash: match auth_method {
       "client_secret_basic" | "client_secret_post" =>

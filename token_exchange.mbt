@@ -143,7 +143,9 @@ pub fn AuthorizationServer::token_exchange(
       }
       // The new hop names the actor; anything the actor was already acting for
       // sits underneath it, so a chain of exchanges reads as one nested claim.
-      let hop : Map[String, Json] = { "sub": Json::string(actor.subject) }
+      let hop : Map[String, Json] = {
+        "sub": Json::string(self.subject_for(client_id, actor.subject)),
+      }
       let previous = match actor.act {
         Some(chain) => Some(chain)
         None => grant.act

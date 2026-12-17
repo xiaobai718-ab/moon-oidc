@@ -223,6 +223,7 @@ async fn handle_register(
       documents~,
       extra_client_metadata=provider.extra_client_metadata(),
       source=@oidc.ClientMetadataSource::Registration,
+      subject_types=provider.subject_types(),
     ) {
     Ok(parsed) => parsed
     Err(message) => {
@@ -327,6 +328,7 @@ async fn handle_registration_put(
       None,
       extra_client_metadata=provider.extra_client_metadata(),
       source=@oidc.ClientMetadataSource::Update,
+      subject_types=provider.subject_types(),
     ) {
     Ok(parsed) => parsed
     Err(message) => {

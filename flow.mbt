@@ -99,6 +99,20 @@ fn AuthorizationServer::ttl(self : AuthorizationServer) -> Ttl {
 }
 
 ///|
+/// The `sub` this client sees for an account: the pairwise identifier for a
+/// pairwise client (OIDC Core 8), the account identifier otherwise.
+fn AuthorizationServer::subject_for(
+  self : AuthorizationServer,
+  client_id : String,
+  subject : String,
+) -> String {
+  match self.provider.client(client_id) {
+    Some(client) => self.provider.subject_identifier(client, subject)
+    None => subject
+  }
+}
+
+///|
 /// Report one observable event. The engine emits at the points where it makes a
 /// decision an operator counts; failures are counted by the host, which is where the
 /// HTTP outcome is known.
@@ -576,13 +590,20 @@ fn AuthorizationServer::issue_access_token(
   jkt : String?,
   cert~ : String? = None,
   act~ : Json? = None,
+  subject_is_account~ : Bool = true,
 ) -> String {
   let now = (self.clock)()
   // RFC 8707: a token minted for resource servers names them, otherwise the
   // client itself is the only audience.
   let claims : Map[String, Json] = {
     "iss": Json::string(self.provider.issuer),
-    "sub": Json::string(subject),
+    "sub": Json::string(
+      if subject_is_account {
+        self.subject_for(request.client_id, subject)
+      } else {
+        subject
+      },
+    ),
     "aud": audience_claim(request.resources, request.client_id),
     "client_id": Json::string(request.client_id),
     "scope": Json::string(request.scopes.join(" ")),
@@ -803,7 +824,7 @@ fn AuthorizationServer::id_token_for(
   let now = (self.clock)()
   let claims : Map[String, Json] = {
     "iss": Json::string(self.provider.issuer),
-    "sub": Json::string(subject),
+    "sub": Json::string(self.subject_for(request.client_id, subject)),
     "aud": Json::string(request.client_id),
     "iat": Json::number(now.to_double()),
     "exp": Json::number((now + self.ttl().id_token).to_double()),
@@ -1215,7 +1236,7 @@ pub fn AuthorizationServer::logout_token(
     "iat": Json::number(now.to_double()),
     "exp": Json::number((now + 120).to_double()),
     "jti": Json::string((self.random)()),
-    "sub": Json::string(subject),
+    "sub": Json::string(self.subject_for(client_id, subject)),
     "sid": Json::string(sid),
     "events": Json::object({
       "http://schemas.openid.net/event/backchannel-logout": Json::object(
@@ -1937,7 +1958,7 @@ pub fn AuthorizationServer::redeem(
   }
   let claims : Map[String, Json] = {
     "iss": Json::string(self.provider.issuer),
-    "sub": Json::string(ticket.subject),
+    "sub": Json::string(self.subject_for(client_id, ticket.subject)),
     "aud": Json::string(client_id),
     "iat": Json::number(now.to_double()),
     "exp": Json::number((now + self.ttl().access_token).to_double()),
@@ -2262,7 +2283,7 @@ pub fn AuthorizationServer::refresh(
   let id_token = if scopes.contains("openid") {
     let id_claims : Map[String, Json] = {
       "iss": Json::string(self.provider.issuer),
-      "sub": Json::string(grant.subject),
+      "sub": Json::string(self.subject_for(client_id, grant.subject)),
       "aud": Json::string(client_id),
       "iat": Json::number(now.to_double()),
       "exp": Json::number((now + self.ttl().id_token).to_double()),
@@ -2499,7 +2520,7 @@ pub fn AuthorizationServer::introspect(
               "active": Json::boolean(true),
               "token_type": Json::string("Bearer"),
               "client_id": Json::string(client_id),
-              "sub": Json::string(grant.subject),
+              "sub": Json::string(self.subject_for(client_id, grant.subject)),
               "scope": Json::string(grant.request.scopes.join(" ")),
               "exp": Json::number(grant.expires.to_double()),
               "iss": Json::string(self.provider.issuer),
@@ -2534,7 +2555,7 @@ pub fn AuthorizationServer::introspect(
               "active": Json::boolean(true),
               "token_type": Json::string("refresh_token"),
               "client_id": Json::string(client_id),
-              "sub": Json::string(grant.subject),
+              "sub": Json::string(self.subject_for(client_id, grant.subject)),
               "scope": Json::string(grant.scopes.join(" ")),
               "exp": Json::number(grant.expires.to_double()),
               "iss": Json::string(self.provider.issuer),
@@ -2743,7 +2764,13 @@ fn AuthorizationServer::userinfo_claims(
   match self.accounts.claims(grant.subject, requested) {
     Some(available) =>
       match select_claims(available, wanted) {
-        Ok(selected) => Ok((selected, grant.expires, grant.request.client_id))
+        Ok(selected) => {
+          // OIDC Core 8: a pairwise client always sees its pairwise `sub`.
+          selected["sub"] = Json::string(
+            self.subject_for(grant.request.client_id, grant.subject),
+          )
+          Ok((selected, grant.expires, grant.request.client_id))
+        }
         Err(error) => Err(error)
       }
     None =>

@@ -41,11 +41,18 @@ fn client_entry(client : Client) -> Json {
     "redirect_uris": Json::array(client.redirect_uris.map(Json::string)),
     "scopes": Json::array(client.scopes.map(Json::string)),
     "response_types": Json::array(client.response_types.map(Json::string)),
+    "subject_type": Json::string(client.subject_type),
     "auth_method": Json::string(client.auth_method),
     "jwks": Json::array(client.jwks.map(jwk_entry)),
     "post_logout_redirect_uris": Json::array(
       client.post_logout_redirect_uris.map(Json::string),
     ),
+  }
+  if client.sector_identifier_uri is Some(uri) {
+    fields["sector_identifier_uri"] = Json::string(uri)
+  }
+  if client.sector_identifier is Some(sector) {
+    fields["sector_identifier"] = Json::string(sector)
   }
   if client.secret_hash is Some(secret_hash) {
     fields["secret_hash"] = Json::string(secret_hash)
@@ -179,6 +186,11 @@ fn client_restore(json : Json) -> Client? {
     redirect_uris,
     scopes,
     response_types,
+    subject_type: optional_string_field(json, "subject_type").unwrap_or(
+      "public",
+    ),
+    sector_identifier_uri: optional_string_field(json, "sector_identifier_uri"),
+    sector_identifier: optional_string_field(json, "sector_identifier"),
     auth_method,
     secret_hash: optional_string_field(json, "secret_hash"),
     jwt_secret: optional_string_field(json, "jwt_secret"),
@@ -319,6 +331,10 @@ pub fn Provider::register_dynamic_client(
   guard client.response_types.all(item => self.response_types.contains(item)) else {
     return Err(InvalidClient(client.client_id))
   }
+  guard self.subject_types.contains(client.subject_type) &&
+    (client.subject_type != "pairwise" || self.pairwise_identifier is Some(_)) else {
+    return Err(InvalidClient(client.client_id))
+  }
   guard valid_dynamic_client(client, self.trust_proxy_client_cert) else {
     return Err(InvalidClient(client.client_id))
   }
@@ -359,7 +375,12 @@ pub fn Provider::update_dynamic_client(
     None => return Err(InvalidClient(client_id))
   }
   guard registration.client.client_id == client_id &&
-    valid_dynamic_client(registration.client, self.trust_proxy_client_cert) else {
+    valid_dynamic_client(registration.client, self.trust_proxy_client_cert) &&
+    self.subject_types.contains(registration.client.subject_type) &&
+    (
+      registration.client.subject_type != "pairwise" ||
+      self.pairwise_identifier is Some(_)
+    ) else {
     return Err(InvalidClient(client_id))
   }
   match
@@ -548,17 +569,24 @@ fn registration_jwks(
 fn check_sector_identifier(
   fields : Map[String, Json],
   redirect_uris : Array[String],
+  response_types : Array[String],
+  grant_types : Array[String],
+  jwks_uri : String?,
   documents : Map[String, String],
-) -> Result[Unit, String] {
+) -> Result[String?, String] {
   let sector = match
     registration_optional_string(fields, "sector_identifier_uri") {
     Ok(value) => value
     Err(error) => return Err(error)
   }
   match sector {
-    None => Ok(())
+    None => Ok(None)
     Some(uri) => {
-      guard valid_fetch_url(uri) else {
+      guard valid_fetch_url(uri) &&
+        (match uri_host(uri) {
+          Some(_) => true
+          None => false
+        }) else {
         return Err(
           "sector_identifier_uri must be an https URL without a fragment",
         )
@@ -578,10 +606,26 @@ fn check_sector_identifier(
           }
         _ => return Err("sector_identifier_uri must return a JSON array")
       }
-      guard redirect_uris.all(uri => allowed.contains(uri)) else {
-        return Err("a redirect_uri is not listed by sector_identifier_uri")
+      // Upstream sector_validate.js only checks the redirect list when the
+      // client has response types.
+      if !response_types.is_empty() {
+        guard redirect_uris.all(uri => allowed.contains(uri)) else {
+          return Err("a redirect_uri is not listed by sector_identifier_uri")
+        }
       }
-      Ok(())
+      if grant_types.contains(grant_type_ciba) ||
+        grant_types.contains(grant_type_device_code) {
+        match jwks_uri {
+          Some(uri) =>
+            if !allowed.contains(uri) {
+              return Err(
+                "client's jwks_uri must be included in the sector_identifier_uri response",
+              )
+            }
+          None => ()
+        }
+      }
+      Ok(Some(uri))
     }
   }
 }
@@ -605,6 +649,7 @@ pub fn parse_client_registration(
   ],
   extra_client_metadata~ : ExtraClientMetadata = ExtraClientMetadata::default(),
   source~ : ClientMetadataSource = ClientMetadataSource::Registration,
+  subject_types~ : Array[String] = ["public"],
 ) -> Result[ClientRegistration, String] {
   let raw_fields = match json {
     Object(fields) => fields
@@ -638,6 +683,24 @@ pub fn parse_client_registration(
     Ok(None) => client_auth_none
     Err(error) => return Err(error)
   }
+  let subject_type = match
+    registration_optional_string(fields, "subject_type") {
+    Ok(Some(value)) => value
+    Ok(None) =>
+      if subject_types.length() == 1 && subject_types[0] == "pairwise" {
+        "pairwise"
+      } else {
+        "public"
+      }
+    Err(error) => return Err(error)
+  }
+  guard subject_types.contains(subject_type) else {
+    return Err("unsupported subject_type")
+  }
+  let jwks_uri = match registration_optional_string(fields, "jwks_uri") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
   let scopes_text = match registration_optional_string(fields, "scope") {
     Ok(Some(value)) => value
     Ok(None) => "openid"
@@ -656,12 +719,6 @@ pub fn parse_client_registration(
   }
   let jwks = match registration_jwks(fields, documents) {
     Ok(keys) => keys
-    Err(error) => return Err(error)
-  }
-  // RFC 7591 §2: with a sector identifier, every redirect_uri must be one the
-  // sector document lists.
-  match check_sector_identifier(fields, redirect_uris, documents) {
-    Ok(_) => ()
     Err(error) => return Err(error)
   }
   let tls_client_subject = match
@@ -774,6 +831,55 @@ pub fn parse_client_registration(
     response_shape_ok else {
     return Err("response_types are inconsistent with grant_types")
   }
+  // RFC 7591 §2 + upstream client_schema.js/sector_validate.js: validate the
+  // sector identifier document, then the pairwise-client requirements (sector
+  // derivation, multi-host redirects, and backend grants).
+  let sector_identifier_uri = match
+    check_sector_identifier(
+      fields, redirect_uris, response_types, grant_types, jwks_uri, documents,
+    ) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let pairwise = subject_type == "pairwise"
+  if pairwise {
+    if grant_types.contains(grant_type_device_code) ||
+      grant_types.contains(grant_type_ciba) {
+      for grant in [grant_type_device_code, grant_type_ciba] {
+        if grant_types.contains(grant) {
+          guard auth_method == client_auth_private_key_jwt ||
+            auth_method == "self_signed_tls_client_auth" else {
+            return Err(
+              "pairwise " +
+              grant +
+              " clients must utilize private_key_jwt or self_signed_tls_client_auth token endpoint authentication methods",
+            )
+          }
+        }
+      }
+      guard jwks_uri is Some(_) else {
+        return Err("jwks_uri is mandatory property")
+      }
+      if !response_types.is_empty() {
+        guard sector_identifier_uri is Some(_) else {
+          return Err("sector_identifier_uri is mandatory property")
+        }
+      }
+    }
+    if !response_types.is_empty() &&
+      distinct_redirect_hosts(redirect_uris) > 1 &&
+      sector_identifier_uri is None {
+      return Err("sector_identifier_uri is mandatory property")
+    }
+  }
+  let sector_identifier = match
+    determine_sector_identifier(
+      subject_type, sector_identifier_uri, redirect_uris, response_types, grant_types,
+      jwks_uri,
+    ) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
   guard !scopes.is_empty() &&
     scopes.all(valid_scope_token) &&
     redirect_uris.all(valid_redirect_uri) &&
@@ -806,6 +912,9 @@ pub fn parse_client_registration(
     redirect_uris: redirect_uris.copy(),
     scopes: scopes.copy(),
     response_types: response_types.copy(),
+    subject_type,
+    sector_identifier_uri,
+    sector_identifier,
     auth_method,
     secret_hash,
     jwt_secret,
@@ -843,6 +952,10 @@ pub fn parse_client_registration(
     "response_types": Json::array(response_types.map(Json::string)),
     "token_endpoint_auth_method": Json::string(auth_method),
     "scope": Json::string(scopes.join(" ")),
+    "subject_type": Json::string(subject_type),
+  }
+  if sector_identifier_uri is Some(uri) {
+    metadata["sector_identifier_uri"] = Json::string(uri)
   }
   if !jwks.is_empty() {
     metadata["jwks"] = Json::array(jwks.map(jwk_entry))

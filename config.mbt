@@ -24,6 +24,16 @@ pub(all) struct Client {
   /// `response_types`). Empty means the configured set itself, which is
   /// upstream's default for a client that does not name its own.
   response_types : Array[String]
+  /// OIDC Core 8: `public` (the default) or `pairwise`. A pairwise client
+  /// receives a sector-derived subject identifier (upstream client metadata
+  /// `subject_type`).
+  subject_type : String
+  /// The sector identifier document the client registered, if any (upstream
+  /// client metadata `sector_identifier_uri`).
+  sector_identifier_uri : String?
+  /// The sector identifier host derived from the URI or redirect/jwks host
+  /// (upstream `Client#sectorIdentifier`); computed by provider validation.
+  sector_identifier : String?
   auth_method : String
   secret_hash : String?
   jwt_secret : String?
@@ -108,6 +118,12 @@ pub struct Provider {
   /// `code`, `id_token` and `none` — response types that issue an access token
   /// from the authorization endpoint are opt-in, as RFC 9700 recommends.
   priv response_types : Array[String]
+  /// Supported subject identifier types (upstream `configuration.subjectTypes`):
+  /// `public`, `pairwise`, or both.
+  priv subject_types : Array[String]
+  /// Derives pairwise identifiers (upstream `configuration.pairwiseIdentifier`).
+  /// Required whenever a client uses `subject_type: pairwise`.
+  priv pairwise_identifier : PairwiseIdentifier?
   /// Extra discovery members supplied by the deployment (upstream `discovery`).
   priv discovery : Map[String, Json]
   /// Upstream default true: a client with one registered redirect URI may omit
@@ -184,6 +200,8 @@ pub fn Provider::new(
   response_types~ : Array[String] = [
     "code id_token", "code", "id_token", "none",
   ],
+  subject_types~ : Array[String] = ["public"],
+  pairwise_identifier~ : PairwiseIdentifier? = None,
   discovery~ : Map[String, Json] = Map([]),
   allow_omitting_single_registered_redirect_uri~ : Bool = true,
   accept_query_param_access_tokens~ : Bool = false,
@@ -204,6 +222,22 @@ pub fn Provider::new(
   }
   guard acr_values.all(value => !value.is_empty()) else {
     return Err(InvalidConfig("acr_values must contain non-empty strings"))
+  }
+  // Upstream configuration.js#checkSubjectTypes: at least one identifier type,
+  // and only the two OIDC Core 8 types this profile implements.
+  guard !subject_types.is_empty() else {
+    return Err(InvalidConfig("subjectTypes must not be empty"))
+  }
+  let normalized_subject_types : Array[String] = []
+  for subject_type in subject_types {
+    guard subject_type == "public" || subject_type == "pairwise" else {
+      return Err(
+        InvalidConfig("only public and pairwise subjectTypes are supported"),
+      )
+    }
+    if !normalized_subject_types.contains(subject_type) {
+      normalized_subject_types.push(subject_type)
+    }
   }
   guard extra_client_metadata.properties.all(property => !property.is_empty()) else {
     return Err(
@@ -278,6 +312,57 @@ pub fn Provider::new(
     guard !registry.contains(client.client_id) else {
       return Err(DuplicateClient(client.client_id))
     }
+    // A client may only request response types the deployment configured.
+    let client_response_types = match
+      restrict_client_response_types(client, configured_response_types) {
+      Ok(values) => values
+      Err(_) => return Err(InvalidClient(client.client_id))
+    }
+    guard normalized_subject_types.contains(client.subject_type) else {
+      return Err(InvalidClient(client.client_id))
+    }
+    match client.sector_identifier_uri {
+      Some(uri) =>
+        if !valid_sector_identifier_uri(uri) {
+          return Err(InvalidClient(client.client_id))
+        }
+      None => ()
+    }
+    // Upstream helpers/sector_identifier.js: every client (pairwise or not)
+    // with a sector_identifier_uri has a sector host; a pairwise client without
+    // one derives it from its first redirect URI (or jwks_uri for backend-only
+    // grants), and cannot be configured when no sector can be determined.
+    let sector_identifier = match
+      determine_sector_identifier(
+        client.subject_type,
+        client.sector_identifier_uri,
+        client.redirect_uris,
+        client_response_types,
+        [],
+        None,
+      ) {
+      Ok(value) => value
+      Err(_) => return Err(InvalidClient(client.client_id))
+    }
+    if client.subject_type == "pairwise" {
+      guard pairwise_identifier is Some(_) else {
+        return Err(
+          InvalidConfig(
+            "pairwise clients require a pairwise_identifier implementation",
+          ),
+        )
+      }
+      // Upstream client_schema.js: multiple redirect hosts require an explicit
+      // sector identifier document.
+      if !client_response_types.is_empty() &&
+        distinct_redirect_hosts(client.redirect_uris) > 1 &&
+        client.sector_identifier_uri is None {
+        return Err(InvalidClient(client.client_id))
+      }
+      guard sector_identifier is Some(_) else {
+        return Err(InvalidClient(client.client_id))
+      }
+    }
     // Upstream extraClientMetadata: a configured client's custom properties go
     // through the deployment's validator as well, and any property the
     // deployment did not list is dropped.
@@ -330,17 +415,14 @@ pub fn Provider::new(
       }) else {
       return Err(InvalidClient(client.client_id))
     }
-    // A client may only request response types the deployment configured.
-    let client_response_types = match
-      restrict_client_response_types(client, configured_response_types) {
-      Ok(values) => values
-      Err(_) => return Err(InvalidClient(client.client_id))
-    }
     registry[client.client_id] = {
       client_id: client.client_id,
       redirect_uris: client.redirect_uris.copy(),
       scopes: client.scopes.copy(),
       response_types: client_response_types,
+      subject_type: client.subject_type,
+      sector_identifier_uri: client.sector_identifier_uri,
+      sector_identifier,
       auth_method: client.auth_method,
       secret_hash: client.secret_hash,
       jwt_secret: client.jwt_secret,
@@ -381,6 +463,8 @@ pub fn Provider::new(
     features,
     acr_values: acr_values.copy(),
     response_types: configured_response_types,
+    subject_types: normalized_subject_types,
+    pairwise_identifier,
     discovery,
     allow_omitting_single_registered_redirect_uri,
     accept_query_param_access_tokens,
@@ -593,7 +677,7 @@ pub fn Provider::metadata(self : Provider) -> Json {
     ),
     "response_modes_supported": response_modes,
     "authorization_signing_alg_values_supported": ["RS256"],
-    "subject_types_supported": ["public"],
+    "subject_types_supported": self.subject_types,
     "id_token_signing_alg_values_supported": ["RS256"],
     "id_token_encryption_alg_values_supported": ["RSA-OAEP", "RSA-OAEP-256"],
     "id_token_encryption_enc_values_supported": id_token_encryption_enc_values(),
@@ -1497,6 +1581,40 @@ pub fn default_response_types() -> Array[String] {
 /// `configuration.responseTypes`).
 pub fn Provider::response_types(self : Provider) -> Array[String] {
   self.response_types.copy()
+}
+
+///|
+/// The subject identifier types this deployment supports (upstream
+/// `configuration.subjectTypes`).
+pub fn Provider::subject_types(self : Provider) -> Array[String] {
+  self.subject_types.copy()
+}
+
+///|
+/// The pairwise identifier implementation, when the deployment supplied one.
+pub fn Provider::pairwise_identifier(self : Provider) -> PairwiseIdentifier? {
+  self.pairwise_identifier
+}
+
+///|
+/// The `sub` a client sees for an account: unchanged for a public client, and
+/// the configured `pairwiseIdentifier(subject, client)` for a pairwise one.
+/// Provider validation guarantees a pairwise client has an implementation.
+pub fn Provider::subject_identifier(
+  self : Provider,
+  client : Client,
+  subject : String,
+) -> String {
+  if client.subject_type == "pairwise" {
+    match self.pairwise_identifier {
+      Some(identifier) => identifier(subject, client)
+      // Validation refuses a pairwise client without an implementation; keep
+      // the account identifier rather than failing at token issue time.
+      None => subject
+    }
+  } else {
+    subject
+  }
 }
 
 ///|

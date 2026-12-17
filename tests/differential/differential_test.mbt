@@ -512,6 +512,9 @@ fn diff_confidential_client() -> @oidc.Client {
     redirect_uris: ["http://127.0.0.1:8099/confidential"],
     scopes: ["openid", "profile"],
     response_types: [],
+    subject_type: "public",
+    sector_identifier_uri: None,
+    sector_identifier: None,
     auth_method: @oidc.client_auth_basic,
     secret_hash: Some(
       @oidc.hash_password("diff-secret", b"0123456789abcdef", iterations=10_000),
@@ -712,4 +715,213 @@ test "extraClientMetadata keeps listed properties from configuration and registr
     Some(Json::string("corporate")),
   )
   assert_eq(fields.get("urn:example:client:other"), None)
+}
+
+///|
+/// Upstream defaults.js#subjectTypes / pairwiseIdentifier, helpers/sector_identifier.js,
+/// client_schema.js#subject_type and individual pairwise call sites (ID Token,
+/// UserInfo, introspection, AccessToken): a pairwise client gets a stable
+/// per-sector identifier everywhere, a public client keeps the account id, and
+/// registration requires a sector identifier when redirect hosts differ.
+test "subjectTypes pairwise derives and applies per-sector identifiers" {
+  let json =
+    #|{
+    #|  "issuer": "https://id.example.com",
+    #|  "subject_types": ["public", "pairwise"],
+    #|  "pairwise_identifier": { "salt": "diff-pepper" },
+    #|  "clients": [
+    #|    {
+    #|      "client_id": "diff-public",
+    #|      "redirect_uris": ["http://127.0.0.1:8099/callback"],
+    #|      "scopes": ["openid", "profile"]
+    #|    },
+    #|    {
+    #|      "client_id": "diff-pairwise",
+    #|      "redirect_uris": ["https://pair.example/cb"],
+    #|      "scopes": ["openid", "profile"],
+    #|      "subject_type": "pairwise"
+    #|    },
+    #|    {
+    #|      "client_id": "diff-pairwise-same-sector",
+    #|      "redirect_uris": ["https://pair.example/second"],
+    #|      "scopes": ["openid"],
+    #|      "subject_type": "pairwise"
+    #|    },
+    #|    {
+    #|      "client_id": "diff-pairwise-other-sector",
+    #|      "redirect_uris": ["https://other.example/cb"],
+    #|      "scopes": ["openid"],
+    #|      "subject_type": "pairwise"
+    #|    }
+    #|  ],
+    #|  "users": [
+    #|    {
+    #|      "sub": "diff-user",
+    #|      "username": "alice",
+    #|      "password_hash": "pbkdf2-sha256$210000$VvsmiNFfFNET1MybwhGVfQ$oz4W3KXATMUMs9NUScuynDkGBkpwleLyB_f_r0-_PT8",
+    #|      "name": "Alice (diff)",
+    #|      "email": "alice@example.test",
+    #|      "email_verified": true
+    #|    }
+    #|  ]
+    #|}
+  let config = match @oidc.load_config(json, Some("https://id.example.com")) {
+    Ok(config) => config
+    Err(error) => fail("configuration refused: " + error.message())
+  }
+  let provider = config.provider()
+  assert_eq(provider.subject_types(), ["public", "pairwise"])
+  guard provider.metadata() is Object(metadata) else {
+    fail("expected discovery object")
+  }
+  assert_eq(
+    metadata.get("subject_types_supported"),
+    Some(Json::array([Json::string("public"), Json::string("pairwise")])),
+  )
+  let count = Ref(0)
+  let engine = @oidc.AuthorizationServer::new(
+    provider,
+    accounts=config.accounts(),
+    clock=() => 1000L,
+    random=() => {
+      count.val += 1
+      "diff-pairwise-id-" + count.val.to_string()
+    },
+    sign=claims => claims.stringify(),
+  )
+  let request : @oidc.AuthorizationRequest = {
+    client_id: "diff-pairwise",
+    redirect_uri: "https://pair.example/cb",
+    response_type: "code",
+    response_mode: None,
+    scope: "openid profile",
+    code_challenge: diff_challenge,
+    code_challenge_method: "S256",
+    state: Some("diff-state"),
+    nonce: Some("diff-nonce"),
+    prompt: None,
+    max_age: None,
+    resources: [],
+    authorization_details: [],
+  }
+  let interaction = engine.begin(request, "browser").unwrap()
+  let response = engine
+    .login(interaction, "browser", Some("diff-user"), consent=true)
+    .unwrap()
+  let code = response.parameter("code").unwrap()
+  let tokens = engine
+    .exchange(code, "diff-pairwise", "https://pair.example/cb", diff_verifier)
+    .unwrap()
+  let id_token = match tokens {
+    { "id_token": String(value), .. } => value
+    _ => fail("expected an ID token")
+  }
+  let id_claims = match
+    (@json.parse(id_token) catch { _ => fail("bad ID token") }) {
+    Object(fields) => fields
+    _ => fail("expected ID token claims")
+  }
+  let pairwise_sub = match id_claims.get("sub") {
+    Some(String(value)) => value
+    _ => fail("expected ID token sub")
+  }
+  let expected_sub = provider.subject_identifier(
+    provider.client("diff-pairwise").unwrap(),
+    "diff-user",
+  )
+  assert_eq(pairwise_sub, expected_sub)
+  assert_true(pairwise_sub != "diff-user")
+  assert_eq(pairwise_sub.length(), 64)
+  let same_sector = provider.subject_identifier(
+    provider.client("diff-pairwise-same-sector").unwrap(),
+    "diff-user",
+  )
+  let other_sector = provider.subject_identifier(
+    provider.client("diff-pairwise-other-sector").unwrap(),
+    "diff-user",
+  )
+  assert_eq(same_sector, pairwise_sub)
+  assert_true(other_sector != pairwise_sub)
+  let access_token = match tokens {
+    { "access_token": String(value), .. } => value
+    _ => fail("expected an access token")
+  }
+  let access_claims = match
+    (@json.parse(access_token) catch { _ => fail("bad access token") }) {
+    Object(fields) => fields
+    _ => fail("expected access token claims")
+  }
+  assert_eq(access_claims.get("sub"), Some(Json::string(pairwise_sub)))
+  guard engine.userinfo(access_token) is Ok(userinfo) else {
+    fail("userinfo refused the token")
+  }
+  guard userinfo is Object(userinfo_fields) else {
+    fail("expected userinfo object")
+  }
+  assert_eq(userinfo_fields.get("sub"), Some(Json::string(pairwise_sub)))
+  guard engine.introspect(access_token, "diff-pairwise")
+    is { "active": True, "sub": String(introspected), .. } else {
+    fail("expected active introspection")
+  }
+  assert_eq(introspected, pairwise_sub)
+  // The public client still sees the account id.
+  let public_client = provider.client("diff-public").unwrap()
+  assert_eq(
+    provider.subject_identifier(public_client, "diff-user"),
+    "diff-user",
+  )
+  // Registration: a sector document satisfies the pairwise requirement, and
+  // the parsed client carries the derived sector.
+  let registration : Json = {
+    "redirect_uris": ["https://pair.example/cb"],
+    "grant_types": ["authorization_code"],
+    "response_types": ["code"],
+    "token_endpoint_auth_method": "none",
+    "scope": "openid profile",
+    "subject_type": "pairwise",
+    "sector_identifier_uri": "https://pair.example/sector",
+  }
+  let documents : Map[String, String] = {
+    "https://pair.example/sector": "[\"https://pair.example/cb\"]",
+  }
+  let parsed = match
+    @oidc.parse_client_registration(
+      registration,
+      "diff-pairwise-registered",
+      None,
+      None,
+      documents~,
+      subject_types=provider.subject_types(),
+    ) {
+    Ok(parsed) => parsed
+    Err(error) => fail("registration refused: " + error)
+  }
+  assert_eq(parsed.client.subject_type, "pairwise")
+  assert_eq(parsed.client.sector_identifier, Some("pair.example"))
+  guard parsed.metadata is Object(registration_fields) else {
+    fail("expected registration metadata object")
+  }
+  assert_eq(
+    registration_fields.get("subject_type"),
+    Some(Json::string("pairwise")),
+  )
+  assert_eq(
+    registration_fields.get("sector_identifier_uri"),
+    Some(Json::string("https://pair.example/sector")),
+  )
+  let no_sector : Json = {
+    "redirect_uris": ["https://one.example/cb", "https://two.example/cb"],
+    "scope": "openid",
+    "subject_type": "pairwise",
+  }
+  assert_true(
+    @oidc.parse_client_registration(
+      no_sector,
+      "diff-pairwise-no-sector",
+      None,
+      None,
+      subject_types=["public", "pairwise"],
+    )
+    is Err("sector_identifier_uri is mandatory property"),
+  )
 }

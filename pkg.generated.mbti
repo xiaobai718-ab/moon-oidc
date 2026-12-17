@@ -136,7 +136,7 @@ pub let par_lifetime : Int64
 
 pub fn parse_claims_parameter(String) -> Result[RequestedClaims, OAuthError]
 
-pub fn parse_client_registration(@json.Json, String, String?, String?, documents? : Map[String, String], supported_response_types? : Array[String], extra_client_metadata? : ExtraClientMetadata, source? : ClientMetadataSource) -> Result[ClientRegistration, String]
+pub fn parse_client_registration(@json.Json, String, String?, String?, documents? : Map[String, String], supported_response_types? : Array[String], extra_client_metadata? : ExtraClientMetadata, source? : ClientMetadataSource, subject_types? : Array[String]) -> Result[ClientRegistration, String]
 
 pub let password_iterations : Int32
 
@@ -380,6 +380,9 @@ pub(all) struct Client {
   redirect_uris : Array[String]
   scopes : Array[String]
   response_types : Array[String]
+  subject_type : String
+  sector_identifier_uri : String?
+  sector_identifier : String?
   auth_method : String
   secret_hash : String?
   jwt_secret : String?
@@ -632,9 +635,10 @@ pub fn Provider::fapi(Self) -> Bool
 pub fn Provider::features(Self) -> Features
 pub fn Provider::issuer(Self) -> String
 pub fn Provider::metadata(Self) -> @json.Json
-pub fn Provider::new(String, Array[Client], allow_loopback_http? : Bool, trust_proxy_client_cert? : Bool, certificate_bound_access_tokens? : Bool, require_dpop_nonce? : Bool, session_bound_tokens? : Bool, fapi? : Bool, request_object_encryption? : Bool, ciba_delivery_modes? : Array[String], credentials? : Array[CredentialConfiguration], resources? : Array[String], registration_rules? : Array[RegistrationRule], pkce_required? : ((Client) -> Bool)?, ttl? : Ttl, rotate_refresh_token? : ((RefreshTokenFacts) -> Bool)?, routes? : Routes, features? : Features, acr_values? : Array[String], response_types? : Array[String], discovery? : Map[String, @json.Json], allow_omitting_single_registered_redirect_uri? : Bool, accept_query_param_access_tokens? : Bool, conform_id_token_claims? : Bool, cookies? : Cookies, enable_http_post_methods? : Bool, extra_client_metadata? : ExtraClientMetadata) -> Result[Self, ConfigError]
+pub fn Provider::new(String, Array[Client], allow_loopback_http? : Bool, trust_proxy_client_cert? : Bool, certificate_bound_access_tokens? : Bool, require_dpop_nonce? : Bool, session_bound_tokens? : Bool, fapi? : Bool, request_object_encryption? : Bool, ciba_delivery_modes? : Array[String], credentials? : Array[CredentialConfiguration], resources? : Array[String], registration_rules? : Array[RegistrationRule], pkce_required? : ((Client) -> Bool)?, ttl? : Ttl, rotate_refresh_token? : ((RefreshTokenFacts) -> Bool)?, routes? : Routes, features? : Features, acr_values? : Array[String], response_types? : Array[String], subject_types? : Array[String], pairwise_identifier? : ((String, Client) -> String)?, discovery? : Map[String, @json.Json], allow_omitting_single_registered_redirect_uri? : Bool, accept_query_param_access_tokens? : Bool, conform_id_token_claims? : Bool, cookies? : Cookies, enable_http_post_methods? : Bool, extra_client_metadata? : ExtraClientMetadata) -> Result[Self, ConfigError]
 pub fn Provider::off(Self, String) -> Unit
 pub fn Provider::on(Self, String, (@json.Json) -> Unit) -> Self
+pub fn Provider::pairwise_identifier(Self) -> ((String, Client) -> String)?
 pub fn Provider::path_for(Self, String, uid? : String?) -> String?
 pub fn Provider::register_dynamic_client(Self, ClientRegistration, String) -> Result[Unit, ConfigError]
 pub fn Provider::registration_metadata(Self, String) -> @json.Json?
@@ -643,6 +647,8 @@ pub fn Provider::requires_pkce(Self, Client) -> Bool
 pub fn Provider::response_types(Self) -> Array[String]
 pub fn Provider::rotate_refresh_token(Self, RefreshTokenFacts) -> Bool
 pub fn Provider::routes(Self) -> Routes
+pub fn Provider::subject_identifier(Self, Client, String) -> String
+pub fn Provider::subject_types(Self) -> Array[String]
 pub fn Provider::ttl(Self) -> Ttl
 pub fn Provider::update_dynamic_client(Self, String, ClientRegistration) -> Result[Unit, ConfigError]
 pub fn Provider::url_for(Self, String, uid? : String?) -> String?
@@ -782,5 +788,7 @@ pub type ClientMetadataValidator = (ClientMetadataSource, String, @json.Json?, M
 pub type EventListener = (@json.Json) -> Unit
 
 pub type JwtSigner = (@json.Json) -> String
+
+pub type PairwiseIdentifier = (String, Client) -> String
 
 // Traits

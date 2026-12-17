@@ -507,6 +507,7 @@ fn parse_extra_client_metadata(
 fn parse_clients(
   fields : Map[String, Json],
   extra_properties~ : Array[String] = [],
+  subject_types~ : Array[String] = ["public"],
 ) -> Result[Array[Client], ConfigError] {
   let clients : Array[Client] = []
   match fields.get("clients") {
@@ -539,6 +540,23 @@ fn parse_clients(
           optional_string(entry, "token_endpoint_auth_method") {
           Ok(Some(auth_method_value)) => auth_method_value
           Ok(None) => client_auth_none
+          Err(error) => return Err(error)
+        }
+        // Upstream client metadata subject_type: its default is pairwise only
+        // when pairwise is the sole configured subject type.
+        let subject_type = match optional_string(entry, "subject_type") {
+          Ok(Some(value)) => value
+          Ok(None) =>
+            if subject_types.length() == 1 && subject_types[0] == "pairwise" {
+              "pairwise"
+            } else {
+              "public"
+            }
+          Err(error) => return Err(error)
+        }
+        let sector_identifier_uri = match
+          optional_string(entry, "sector_identifier_uri") {
+          Ok(value) => value
           Err(error) => return Err(error)
         }
         let secret_hash = match optional_string(entry, "client_secret_hash") {
@@ -628,6 +646,9 @@ fn parse_clients(
           redirect_uris,
           scopes,
           response_types: client_response_types,
+          subject_type,
+          sector_identifier_uri,
+          sector_identifier: None,
           auth_method,
           secret_hash,
           jwt_secret,
@@ -791,6 +812,42 @@ pub fn load_config(
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  // Upstream subjectTypes: an absent key keeps the public-only default; an
+  // explicit empty or invalid array is refused by Provider::new.
+  let subject_types = match fields.get("subject_types") {
+    None => ["public"]
+    Some(_) =>
+      match require_string_array(fields, "subject_types") {
+        Ok(value) => value
+        Err(error) => return Err(error)
+      }
+  }
+  // Upstream pairwiseIdentifier is a function; the JSON configuration file
+  // expresses the same idea with a deployment secret salt over
+  // sha256(sector + accountId + salt), as in upstream's test configuration.
+  let pairwise_identifier : PairwiseIdentifier? = match
+    fields.get("pairwise_identifier") {
+    None => None
+    Some(Object(table)) => {
+      for key, _ in table {
+        if key != "salt" {
+          return Err(InvalidConfig("unknown pairwise_identifier key: " + key))
+        }
+      }
+      let salt = match table.get("salt") {
+        Some(String(value)) if !value.is_empty() => value
+        _ =>
+          return Err(
+            InvalidConfig("pairwise_identifier.salt must be a non-empty string"),
+          )
+      }
+      Some(salted_pairwise_identifier(salt))
+    }
+    Some(_) =>
+      return Err(
+        InvalidConfig("pairwise_identifier must be an object with a salt"),
+      )
+  }
   // Upstream responseTypes: absent keeps the upstream default set.
   let response_types = match fields.get("response_types") {
     None => default_response_types()
@@ -885,7 +942,11 @@ pub fn load_config(
     Err(error) => return Err(error)
   }
   let clients = match
-    parse_clients(fields, extra_properties=extra_client_metadata.properties) {
+    parse_clients(
+      fields,
+      extra_properties=extra_client_metadata.properties,
+      subject_types~,
+    ) {
     Ok(clients) => clients
     Err(error) => return Err(error)
   }
@@ -925,6 +986,8 @@ pub fn load_config(
       features~,
       acr_values~,
       response_types~,
+      subject_types~,
+      pairwise_identifier~,
       discovery~,
       allow_omitting_single_registered_redirect_uri~,
       accept_query_param_access_tokens~,

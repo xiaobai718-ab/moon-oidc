@@ -28,6 +28,7 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 | D-016 | CORS on client endpoints, discovery and jwks | fixed | medium |
 | D-017 | refresh token rotation policy and chain expiry | fixed | high |
 | D-018 | extra client metadata properties and validator | fixed | medium |
+| D-019 | `subjectTypes` and pairwise subject identifiers | fixed | high |
 
 ---
 
@@ -272,6 +273,10 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 - **Progress in D-018**: `extraClientMetadata` properties and validator are now a
   configuration surface (`ExtraClientMetadata`) applied to configured, registered and
   updated clients; see D-018.
+- **Progress in D-019**: `subjectTypes` and `pairwiseIdentifier` are now configuration
+  members (`subject_types`, `pairwise_identifier~: PairwiseIdentifier?`) with the
+  upstream `public` default, and pairwise clients derive per-sector identifiers; see
+  D-019.
 - **Decision**: introduce the remaining callback ports so the engine stops hardcoding
   decisions that upstream leaves to the deployment.
 
@@ -532,6 +537,69 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
   client a validator mutation of recognised metadata is not re-applied to the already
   built `Client` (only the listed properties are taken back). The reference server has
   not been executed in this environment, so these checks remain source-derived.
+
+---
+
+## D-019 — `subjectTypes` and pairwise subject identifiers were missing
+
+- **Upstream** (`defaults.js#subjectTypes` at 3204, `#pairwiseIdentifier` at 3207-3223,
+  `configuration.js#checkSubjectTypes` at 682-692, `client_schema.js` at 51-53, 187,
+  191-197 and 460-487, `helpers/sector_identifier.js`, `helpers/claims.js` at 92-94,
+  `actions/introspection.js` at 154-158, `models/formats/jwt.js` at 109-112 and
+  `helpers/interaction_policy/prompts/login.js` at 65-100): `subjectTypes` defaults to
+  `['public']`, accepts non-empty sets drawn from `public`/`pairwise`, and when only
+  `pairwise` is configured a client's default `subject_type` becomes `pairwise`. A
+  pairwise client's subject identifier is derived per sector: a `sector_identifier_uri`
+  names the sector host (for any client), otherwise a pairwise client's first redirect
+  URI host is used when it has response types, or its `jwks_uri` host for device/CIBA
+  grants; no derivable sector is invalid client metadata. Pairwise clients with multiple
+  redirect hosts, or with device/CIBA grants, need a sector document, and those backend
+  grants must authenticate with `private_key_jwt` or `self_signed_tls_client_auth`.
+  `pairwiseIdentifier(ctx, accountId, client)` supplies the identifier used in ID
+  Tokens, UserInfo, introspection, structured Access Tokens, logout tokens and the
+  login prompt's `id_token_hint`/`claims` checks.
+- **MoonOIDC before the fix**: discovery always advertised
+  `subject_types_supported: ["public"]`; `Client` had no `subject_type`,
+  `sector_identifier_uri` or `sector_identifier`; every client-facing `sub` was the raw
+  account identifier; registration rejected `subject_type` as an unrecognised metadata
+  name (it was stripped), and pairwise identifiers/sector derivation were absent.
+- **Reproduction**: `GET /.well-known/openid-configuration` returned
+  `subject_types_supported: ["public"]` and could not be configured otherwise; a
+  pairwise client received the account `sub` in its ID Token and UserInfo.
+- **Fixed** in the D-019 slice: `Provider::new(subject_types~, pairwise_identifier~)`
+  validates the subject types, stores them, publishes `subject_types_supported`, and
+  refuses a pairwise client unless an identifier implementation is supplied; `Client`
+  carries `subject_type`, `sector_identifier_uri` and the derived
+  `sector_identifier`; `Provider::subject_identifier(client, subject)` produces the
+  pairwise identifier, and the engine uses it for every client-facing `sub` (ID Token
+  at authorization, token endpoint and refresh, access token JWT, UserInfo,
+  introspection, back-channel logout, device/CIBA ID Tokens and issued credentials);
+  `parse_client_registration(subject_types~)` parses and validates `subject_type`,
+  keeps `sector_identifier_uri`, derives the sector, enforces the multi-host and
+  device/CIBA rules, validates the sector document's `jwks_uri` member for backend
+  grants, echoes `subject_type`/`sector_identifier_uri` in metadata, and persists the
+  new fields across the dynamic client store round trip; the configuration file
+  accepts `"subject_types"`, per-client `"subject_type"`/`"sector_identifier_uri"`, and
+  `"pairwise_identifier": {"salt": "..."}` (SHA-256 hex of sector + account id + salt,
+  matching upstream's test configuration); extraClientMetadata sees `subject_type` and
+  `sector_identifier_uri` as recognised metadata.
+- **Evidence**: `subjectTypes defaults to public and validates its members`,
+  `pairwise sector identifiers derive from the URI or redirect host`,
+  `pairwise clients see their pairwise sub in every client-facing artifact`,
+  `registration parses subject_type and validates pairwise clients`,
+  `the configuration file reads subject_types and a salted pairwise identifier`
+  (`s54_wbtest.mbt`); `subjectTypes pairwise derives and applies per-sector
+  identifiers` (`tests/differential/differential_test.mbt`); `pairwise.id_token_sub`,
+  `pairwise.userinfo_sub`, `registration.subject_type` (`tests/differential/run.mbtx`).
+- **Still diverging**: the JSON configuration file cannot carry a function, so it uses
+  a salted SHA-256 derivation under `pairwise_identifier.salt` while library deployments
+  supply `PairwiseIdentifier`; configured clients are not modelled with `grant_types`,
+  so the device/CIBA-specific pairwise restrictions apply to dynamic registration; the
+  host's no-session RP-initiated logout fallback passes an `id_token_hint` subject to
+  back-channel logout, which for a pairwise hint means the already-derived value is not
+  mapped back; interaction login-prompt `id_token_hint`/claims-subject checks are not
+  modelled in this implementation; the reference server could not be run in this
+  environment, so these checks remain source-derived.
 
 ---
 

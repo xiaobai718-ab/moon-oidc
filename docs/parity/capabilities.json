@@ -626,9 +626,9 @@
       "dimension": "model",
       "classification": "stable",
       "upstream": { "ref": "lib/models/client.js" },
-      "moonoidc": { "source": ["config.mbt", "registration.mbt", "extra_client_metadata.mbt"], "entry": "Client struct + Provider registry + Client::extra_metadata" },
+      "moonoidc": { "source": ["config.mbt", "registration.mbt", "extra_client_metadata.mbt", "pairwise.mbt"], "entry": "Client struct + Provider registry + Client::extra_metadata + subject_type/sector_identifier_uri/sector_identifier" },
       "status": "partial",
-      "note": "A typed Client covers the metadata this implementation uses; deployment-listed extra properties live in Client::extra_metadata (extraClientMetadata, D-018). The full upstream metadata surface (subject_type, sector_identifier_uri, request_object_signing_alg, userinfo_*, tls_*, etc.) is not modelled.",
+      "note": "A typed Client covers the metadata this implementation uses; deployment-listed extra properties live in Client::extra_metadata (extraClientMetadata, D-018), and subject_type, sector_identifier_uri and the derived sector_identifier implement pairwise subjects (D-019). The full upstream metadata surface (request_object_signing_alg, userinfo_*, tls_*, etc.) is not modelled.",
       "remaining": ["complete client metadata model", "client static methods (find/validate)"]
     },
     {
@@ -962,10 +962,12 @@
       "id": "config.subjectTypes",
       "dimension": "config",
       "classification": "stable",
-      "upstream": { "ref": "defaults.js#subjectTypes (public, pairwise)" },
-      "moonoidc": { "source": ["config.mbt"], "entry": "subject_types_supported: [public]" },
-      "status": "missing",
-      "note": "Only public subjects are supported; pairwise identifiers and sector_identifier_uri derivation are absent."
+      "upstream": { "ref": "defaults.js#subjectTypes, #pairwiseIdentifier; configuration.js#checkSubjectTypes; helpers/sector_identifier.js" },
+      "moonoidc": { "source": ["config.mbt", "config_file.mbt", "registration.mbt", "pairwise.mbt", "flow.mbt"], "entry": "Provider::new(subject_types~, pairwise_identifier~), config keys subject_types / pairwise_identifier, Client::subject_type/sector_identifier_uri/sector_identifier, parse_client_registration(subject_types~)" },
+      "status": "implemented-unverified",
+      "note": "subjectTypes defaults to public and accepts non-empty public/pairwise sets; pairwiseIdentifier is a PairwiseIdentifier callback (loaded from config as a salted SHA-256 derivation); pairwise clients derive a sector identifier and see the derived sub in ID Tokens, UserInfo, introspection, AccessToken JWT, logout and credentials; registration validates subject_type, sector docs and backend-grant restrictions.",
+      "evidence": ["s54_wbtest.mbt: subjectTypes validation, sector derivation, pairwise sub across artifacts, registration and config file", "tests/differential/differential_test.mbt: subjectTypes pairwise derives and applies per-sector identifiers", "tests/differential/run.mbtx: pairwise.id_token_sub, pairwise.userinfo_sub, registration.subject_type"],
+      "remaining": ["the configuration file expresses pairwise_identifier as a salt object (a function is code)", "configured clients are not modelled with grant_types, so device/CIBA pairwise restrictions apply to registration", "record against a running reference server"]
     },
     {
       "id": "config.responseTypes",

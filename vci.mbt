@@ -621,7 +621,11 @@ pub fn AuthorizationServer::issue_credential(
       subject_claims[entry.0] = entry.1
     }
   }
-  subject_claims["id"] = Json::string(grant.subject)
+  let pairwise_subject = self.subject_for(
+    grant.request.client_id,
+    grant.subject,
+  )
+  subject_claims["id"] = Json::string(pairwise_subject)
   let now = (self.clock)()
   let types : Array[Json] = [
     Json::string("VerifiableCredential"),
@@ -633,7 +637,7 @@ pub fn AuthorizationServer::issue_credential(
   }
   let document : Map[String, Json] = {
     "iss": Json::string(self.provider.issuer),
-    "sub": Json::string(grant.subject),
+    "sub": Json::string(pairwise_subject),
     "iat": Json::number(now.to_double()),
     "jti": Json::string((self.random)()),
     "vc": Json::object(vc),
