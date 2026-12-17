@@ -28,6 +28,9 @@ pub fn AuthorizationServer::token_exchange(
   client_assertion~ : String? = None,
   client_assertion_type~ : String? = None,
   tls_client_subject~ : String? = None,
+  attestation~ : String? = None,
+  attestation_pop~ : String? = None,
+  dpop_proof~ : String? = None,
   dpop_jkt~ : String? = None,
   mtls_cert~ : String? = None,
 ) -> Result[Json, OAuthError] {
@@ -38,6 +41,10 @@ pub fn AuthorizationServer::token_exchange(
       assertion=client_assertion,
       assertion_type=client_assertion_type,
       tls_subject=tls_client_subject,
+      attestation~,
+      attestation_pop~,
+      dpop_jkt~,
+      dpop_proof~,
       audience=self.provider.issuer() + "/token",
       now=(self.clock)(),
     ) {
@@ -170,6 +177,7 @@ pub fn AuthorizationServer::token_exchange(
     resources,
     authorization_details: [],
     claims: None,
+    extra: Map([]),
   }
   match self.require_sender_constraint(dpop_jkt, self.bound_cert(mtls_cert)) {
     Ok(_) => ()
