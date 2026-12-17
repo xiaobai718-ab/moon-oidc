@@ -44,7 +44,7 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 | D-032 | JSON error responses lacked the `charset` parameter | fixed | low |
 | D-033 | device authorization echoed `interval`/`scope`, upstream echoes neither | fixed | medium |
 | D-034 | introspection refused a public client instead of answering `active: false` | fixed | medium |
-| D-035 | the interaction page is rendered instead of redirecting to `/interaction/:uid` | open | high |
+| D-035 | the interaction page is rendered instead of redirecting to `/interaction/:uid` | fixed | high |
 
 ---
 
@@ -1005,12 +1005,13 @@ rather than by reading source alone.
   run — upstream `303`, MoonOIDC `200` with the rendered page.
 - **Reproduction**: `POST /auth` with valid parameters, or
   `GET /auth?request_uri=<pushed request>`, on both servers.
-- **Status**: **open**. The protocol decisions (which interaction is needed, and the checks
-  behind it) already match; what differs is the host's rendering step. Moving the page
-  behind `/interaction/:uid` changes the host's routing, cookie handling and the demo RP,
-  so it is a separate slice with its own end-to-end verification rather than a quick edit.
-  `Provider::url_for`/`path_for` already resolve the interaction route, so the engine side
-  is ready.
-- **Impact**: a client that follows redirects reaches the same page either way, which is why
-  the existing end-to-end scripts pass; a client that asserts on the status code or the
-  `Location` header sees the difference.
+- **Fixed**: `/auth` (and a pushed authorization request used through `/auth`) now answers
+  `303 See Other` with `Location: /interaction/<uid>` when an interaction is needed, and
+  binds that interaction to the browser through the short-lived resume cookie
+  (`<uid>:<browser>`), exactly as upstream stores it. The page is served by the existing
+  `/interaction/:uid` route, which accepts either the session cookie (a signed-in browser)
+  or the resume cookie (a browser that has not signed in yet).
+- **Evidence**: the bilateral run's `authorization.http_post` and `par.use_request_uri`
+  observations now agree (both `303`), and a full manual walk — `/auth` → 303 →
+  `/interaction/:uid` 200 → POST → 303 to the client with a code — completes. The suite is
+  388/388.

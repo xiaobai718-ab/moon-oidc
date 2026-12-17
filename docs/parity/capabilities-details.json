@@ -282,7 +282,8 @@
   },
   "endpoint.authorization_resume": {
     "evidence": [
-      "s61_wbtest.mbt: authorization resume route path is exposed"
+      "s61_wbtest.mbt: authorization resume route path is exposed",
+      "tests/differential/upstream/drive.mjs (bilateral run): /auth answers 303 to /interaction/:uid and the page is served there (D-035)."
     ],
     "note": "GET /auth/:uid resolves the pending interaction for the browser cookie (session or resume cookie) and renders the interaction page, matching the upstream resume route shape.",
     "remaining": [
@@ -427,7 +428,8 @@
   "endpoint.interaction_dev": {
     "evidence": [
       "s46_wbtest.mbt: interaction details/abort and browser binding",
-      "cmd/server/main_wbtest.mbt: interaction page login/consent forms"
+      "cmd/server/main_wbtest.mbt: interaction page login/consent forms",
+      "tests/differential/upstream/drive.mjs (bilateral run): /auth answers 303 to /interaction/:uid and the page is served there (D-035)."
     ],
     "note": "Supports render, submit (login or consent) and abort for browser-bound interactions; the login step asks for the local account password.",
     "remaining": [

@@ -541,7 +541,7 @@
         ],
         "entry": "GET /auth/:uid resume route plus path_for/url_for resume alias"
       },
-      "status": "implemented-unverified"
+      "status": "verified"
     },
     {
       "id": "endpoint.token",
@@ -780,7 +780,7 @@
         ],
         "entry": "GET/POST /interaction/:uid, GET /interaction/:uid/abort"
       },
-      "status": "implemented-unverified"
+      "status": "verified"
     },
     {
       "id": "grant.authorization_code",

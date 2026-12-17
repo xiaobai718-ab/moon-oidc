@@ -31,19 +31,29 @@ class Jar {
   constructor() { this.cookies = new Map(); }
   store(headers) {
     for (const raw of headers.getSetCookie?.() ?? []) {
-      const pair = raw.split(';')[0];
+      const parts = raw.split(';').map((part) => part.trim());
+      const pair = parts[0];
       const at = pair.indexOf('=');
-      if (at > 0) this.cookies.set(pair.slice(0, at).trim(), pair.slice(at + 1));
+      if (at <= 0) continue;
+      // Upstream scopes its interaction cookies to the exact route they belong to
+      // (`path=/interaction/<uid>`), so the path has to be kept.
+      const pathPart = parts.find((part) => part.toLowerCase().startsWith('path='));
+      const path = pathPart ? pathPart.slice(5) : '/';
+      this.cookies.set(pair.slice(0, at).trim(), { value: pair.slice(at + 1), path });
     }
   }
-  header() {
-    return [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; ');
+  header(url) {
+    const path = url ? new URL(url).pathname : '/';
+    return [...this.cookies]
+      .filter(([, cookie]) => path.startsWith(cookie.path))
+      .map(([name, cookie]) => `${name}=${cookie.value}`)
+      .join('; ');
   }
 }
 
 async function request(jar, method, url, { body, headers = {}, follow = false } = {}) {
   const allHeaders = { ...headers };
-  const cookie = jar?.header();
+  const cookie = jar?.header(url);
   if (cookie) allHeaders.cookie = cookie;
   const response = await fetch(url, {
     method,
@@ -157,6 +167,16 @@ function authorizeUrl(base, redirectUri, extra = [], clientId = 'diff-web') {
 // /login form, upstream's devInteractions walks /interaction/:uid twice (login,
 // then consent). The driver detects which one it is talking to and drives it.
 async function obtainCode(base, jar, { redirectUri = REDIRECT, extra = [] } = {}) {
+  // A restart is retried with a fresh browser jar: upstream's devInteractions resume
+  // route is single-use, so a stale interaction cookie would otherwise be reused.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const result = await walk(base, jar, redirectUri, extra);
+    if (result.note !== 'restart') return result;
+  }
+  return { code: '', params: new Map(), note: 'upstream resume kept failing' };
+}
+
+async function walk(base, jar, redirectUri, extra) {
   const isClientRedirect = (location) =>
     location.startsWith(redirectUri) || location.startsWith(PAIRWISE_REDIRECT);
   let page = await request(jar, 'GET', authorizeUrl(base, redirectUri, extra));
@@ -165,18 +185,37 @@ async function obtainCode(base, jar, { redirectUri = REDIRECT, extra = [] } = {}
   // whole thing with one form. Follow redirects until a page or the client URI.
   for (let step = 0; step < 10; step += 1) {
     if (page.status === 200) {
-      const interaction = /name='interaction' value='([^']+)'/.exec(page.text)?.[1];
-      if (interaction) {
-        // MoonOIDC: a single page with a hidden interaction and a /login submit.
-        const posted = await request(jar, 'POST', `${base}/login`, {
-          body: new URLSearchParams({
-            interaction,
+      // Both hosts now serve the interaction form from its own route, so the form's
+      // own action and hidden prompt field say what to submit.
+      const action = /action=['"]([^'"]+)['"]/.exec(page.text)?.[1];
+      const prompt = /name=['"]prompt['"] value=['"]([^'"]+)['"]/.exec(page.text)?.[1];
+      if (action && prompt) {
+        // Upstream's login form posts `login`; MoonOIDC's posts `username`. Send both
+        // so the same driver works against either, and echo the consent decision.
+        // Upstream's consent form posts only the prompt; MoonOIDC's consent page posts
+        // its decision. Send the prompt alone when the form has no consent button.
+        const hasConsentButton = /name=['"]consent['"]/.test(page.text);
+        const body = prompt === 'consent'
+          ? (hasConsentButton
+            ? new URLSearchParams({ prompt: 'consent', consent: 'yes' })
+            : new URLSearchParams({ prompt: 'consent' }))
+          // Upstream's devInteractions logs in with the account id it is given, and
+          // the reference host registers `diff-user`; MoonOIDC's page takes a username
+          // and its differential config names the same account `alice`. Send both.
+          : new URLSearchParams({
+            prompt: 'login',
+            login: 'diff-user',
             username: 'alice',
             password: 'demo-password',
             consent: 'yes',
-          }).toString(),
+          });
+        const posted = await request(jar, 'POST', new URL(action, base).href, {
+          body: body.toString(),
           headers: { 'content-type': 'application/x-www-form-urlencoded' },
         });
+        if (posted.status >= 500) {
+          return { code: '', params: new Map(), note: 'restart' };
+        }
         if (isClientRedirect(posted.location)) {
           const params = paramsOf(posted.location);
           return { code: params.get('code') ?? '', params, note: '' };
@@ -184,17 +223,7 @@ async function obtainCode(base, jar, { redirectUri = REDIRECT, extra = [] } = {}
         page = posted;
         continue;
       }
-      const action = /action="([^"]+)"/.exec(page.text)?.[1];
-      if (!action) return { code: '', params: new Map(), note: 'no interaction form' };
-      const prompt = /name="prompt" value="([^"]+)"/.exec(page.text)?.[1];
-      const body = prompt === 'consent'
-        ? new URLSearchParams({ prompt: 'consent' })
-        : new URLSearchParams({ prompt: 'login', login: 'diff-user', password: 'x' });
-      page = await request(jar, 'POST', new URL(action, base).href, {
-        body: body.toString(),
-        headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      });
-      continue;
+      return { code: '', params: new Map(), note: 'no interaction form' };
     }
     if (page.status === 302 || page.status === 303) {
       if (isClientRedirect(page.location)) {
@@ -202,10 +231,19 @@ async function obtainCode(base, jar, { redirectUri = REDIRECT, extra = [] } = {}
         return { code: params.get('code') ?? '', params, note: '' };
       }
       if (!page.location) return { code: '', params: new Map(), note: 'redirect without location' };
-      page = await request(jar, 'GET', new URL(page.location, base).href);
+      const next = new URL(page.location, base).href;
+      page = await request(jar, 'GET', next);
+      // Upstream's devInteractions resume route is single-use and fails once its
+      // interaction cookie has been consumed by an earlier step; restart the flow
+      // rather than reporting the server's own 500 as a protocol observation.
+      if (page.status >= 500) {
+        return { code: '', params: new Map(), note: 'restart' };
+      }
       continue;
     }
-    return { code: '', params: new Map(), note: `unexpected status ${page.status}` };
+    return page.status >= 500
+      ? { code: '', params: new Map(), note: 'restart' }
+      : { code: '', params: new Map(), note: `unexpected status ${page.status}` };
   }
   return { code: '', params: new Map(), note: 'interaction did not converge' };
 }

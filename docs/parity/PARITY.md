@@ -11,8 +11,8 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 
 | status | count |
 | --- | --- |
-| verified | 25 |
-| implemented-unverified | 97 |
+| verified | 27 |
+| implemented-unverified | 95 |
 | partial | 0 |
 | missing | 0 |
 | blocked | 0 |
@@ -23,7 +23,7 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | dimension | total | verified | implemented-unverified | partial | missing | blocked |
 | --- | --- | --- | --- | --- | --- | --- |
 | feature | 29 | 2 | 27 | 0 | 0 | 0 |
-| endpoint | 17 | 12 | 5 | 0 | 0 | 0 |
+| endpoint | 17 | 14 | 3 | 0 | 0 | 0 |
 | grant | 6 | 4 | 2 | 0 | 0 | 0 |
 | response_mode | 5 | 2 | 3 | 0 | 0 | 0 |
 | response_type | 4 | 0 | 4 | 0 | 0 | 0 |
@@ -72,7 +72,7 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | id | class | status | upstream | MoonOIDC | gap |
 | --- | --- | --- | --- | --- | --- |
 | `endpoint.authorization` | stable | **verified** | lib/actions/authorization/index.js; route defaults.authorization=/auth | GET /authorize (authorization.mbt, flow.mbt, cmd/server/main.mbt) |  |
-| `endpoint.authorization_resume` | stable | **implemented-unverified** | lib/actions/authorization/resume.js; route authorization/:uid | GET /auth/:uid resume route plus path_for/url_for resume alias (cmd/server/main.mbt, config.mbt) | GET /auth/:uid resolves the pending interaction for the browser cookie (session or resume cookie) and renders the interaction page, matching the upstream resume route shape. |
+| `endpoint.authorization_resume` | stable | **verified** | lib/actions/authorization/resume.js; route authorization/:uid | GET /auth/:uid resume route plus path_for/url_for resume alias (cmd/server/main.mbt, config.mbt) | GET /auth/:uid resolves the pending interaction for the browser cookie (session or resume cookie) and renders the interaction page, matching the upstream resume route shape. |
 | `endpoint.token` | stable | **verified** | lib/actions/token.js | POST /token (flow.mbt, cmd/server/main.mbt) | The endpoint applies upstream's clientWithDPoP CORS profile, including the clientBasedCORS check before any grant consumes a code or refresh token. |
 | `endpoint.userinfo` | stable | **verified** | lib/actions/userinfo.js | GET/POST/OPTIONS /userinfo with client-based CORS and signed/encrypted JWT responses (flow.mbt, cmd/server/main.mbt) | POST form access_token, OPTIONS preflight, clientBasedCORS defaults and signed/encrypted response shapes follow upstream. |
 | `endpoint.jwks` | stable | **verified** | lib/actions/jwks.js | GET /jwks (keystore.mbt, cmd/server/main.mbt) |  |
@@ -87,7 +87,7 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | `endpoint.end_session` | stable | **verified** | lib/actions/end_session.js | GET /session/end, POST /session/end/confirm, GET /session/end/success (flow.mbt, cmd/server/main.mbt, cmd/server/logout.mbt) | The endpoint now serves the upstream three-step flow: GET end_session validates and renders the confirmation form, POST /session/end/confirm performs the logout and redirects 303, and GET /session/end/success renders the post-logout page. Logged-out requests auto-submit the confirmation form. |
 | `endpoint.credential` | experimental | **implemented-unverified** | lib/actions/credential.js; /.well-known/openid-credential-issuer | POST /credential, /.well-known/openid-credential-issuer (vci.mbt, cmd/server/main.mbt) |  |
 | `endpoint.challenge` | experimental | **implemented-unverified** | lib/actions/challenge.js (attestClientAuth or openid4vci) | POST /challenge with OAuth-Client-Attestation-Challenge (and DPoP-Nonce when required) (challenge.mbt, cmd/server/main.mbt) | Mounted when features.attestClientAuth is enabled; c_nonce for openid4vci is not published by this build. |
-| `endpoint.interaction_dev` | stable | **implemented-unverified** | lib/actions/interaction.js (/interaction/:uid render/submit/abort) | GET/POST /interaction/:uid, GET /interaction/:uid/abort (flow.mbt, cmd/server/main.mbt) | Supports render, submit (login or consent) and abort for browser-bound interactions; the login step asks for the local account password. |
+| `endpoint.interaction_dev` | stable | **verified** | lib/actions/interaction.js (/interaction/:uid render/submit/abort) | GET/POST /interaction/:uid, GET /interaction/:uid/abort (flow.mbt, cmd/server/main.mbt) | Supports render, submit (login or consent) and abort for browser-bound interactions; the login step asks for the local account password. |
 
 ## grant
 

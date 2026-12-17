@@ -125,48 +125,25 @@ async fn handle_authorization_branch(
         @oidc.NeedsConsent(id) => id
         _ => raise BadInput("Unexpected authorization outcome")
       }
-      let needs_consent = id_or_consent is @oidc.NeedsConsent(_)
-      conn.send_response(200, "OK", extra_headers={
-        "Content-Type": "text/html; charset=utf-8",
+      let _needs_consent = id_or_consent is @oidc.NeedsConsent(_)
+      // Upstream lib/actions/authorization/interactions.js: when an interaction is
+      // needed the authorization endpoint answers 303 and redirects to the
+      // interaction URL, storing the uid behind the short-lived interaction cookie.
+      // The page itself is served by /interaction/:uid.
+      conn.send_response(303, "See Other", extra_headers={
+        "Location": "/interaction/" + id,
         "Cache-Control": "no-store",
         "Connection": "close",
-        "Content-Security-Policy": "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
         "Referrer-Policy": "no-referrer",
-        "Set-Cookie": session_cookie_name +
+        // The interaction is bound to the browser that started it; carry that
+        // binding in the short-lived resume cookie (upstream stores it the same way).
+        "Set-Cookie": resume_cookie_name +
         "=" +
+        id +
+        ":" +
         cookie_browser +
-        session_cookie_flags,
+        "; Path=/; HttpOnly; SameSite=Lax",
       })
-      let client_id = request.client_id
-      let intro = "<!doctype html><html lang='zh'><meta charset='utf-8'><title>MoonOIDC 授权</title>" +
-        "<h1>MoonOIDC 授权</h1><p>应用 <strong>" +
-        client_id +
-        "</strong> 请求授权：" +
-        request.scope +
-        "</p>"
-      let html = if needs_consent {
-        intro +
-        "<p>你已登录，确认是否授权。</p>" +
-        "<form method='post' action='/login'>" +
-        "<input type='hidden' name='mode' value='consent'>" +
-        "<input type='hidden' name='interaction' value='" +
-        id +
-        "'>" +
-        "<button name='consent' value='yes'>允许此应用</button>" +
-        "<button name='consent' value='no'>拒绝授权</button></form></html>"
-      } else {
-        intro +
-        "<p>请使用配置中的本地账号登录。</p>" +
-        "<form method='post' action='/login'>" +
-        "<input type='hidden' name='interaction' value='" +
-        id +
-        "'>" +
-        "<label>用户名 <input name='username' autocomplete='username' required></label>" +
-        "<label>密码 <input name='password' type='password' autocomplete='current-password' required></label>" +
-        "<button name='consent' value='yes'>登录并允许此应用</button>" +
-        "<button name='consent' value='no'>登录并拒绝授权</button></form></html>"
-      }
-      conn.write(@utf8.encode(html))
       conn.end_response()
     }
   }
@@ -224,15 +201,25 @@ async fn handle_interaction_branch(
   let is_abort = req.meth == Get && rest.has_suffix("/abort")
   let uid = if is_abort { rest[:rest.length() - 6].to_owned() } else { rest }
   let cookies = parse_cookies(req.headers.get("Cookie").unwrap_or(""))
-  let cookie_value = match cookies.get(session_cookie_name) {
-    Some(value) => value
-    None => raise BadInput("Missing browser cookie for interaction")
+  // Upstream binds a pending interaction to the browser with the short-lived
+  // interaction cookie; the authorization endpoint sets it when it redirects here,
+  // and the session cookie exists only after a login. Accept either, preferring the
+  // session.
+  // A logged-in browser carries `<browser>:<sid>` in the session cookie; the
+  // authorization endpoint writes `<uid>:<browser>` into the resume cookie. Take the
+  // browser binding from whichever cookie is present.
+  let browser = match cookies.get(session_cookie_name) {
+    Some(value) => value.split(":").next().unwrap_or(value).to_owned()
+    None =>
+      match cookies.get(resume_cookie_name) {
+        Some(value) =>
+          match value.split(":").collect() {
+            [_, binding, ..] => binding.to_owned()
+            _ => raise BadInput("Missing browser binding in the resume cookie")
+          }
+        None => raise BadInput("Missing browser cookie for interaction")
+      }
   }
-  let browser = cookie_value
-    .split(":")
-    .next()
-    .unwrap_or(cookie_value)
-    .to_owned()
   if is_abort {
     match engine.abort_interaction(uid, browser) {
       Ok(response) => {
@@ -288,7 +275,7 @@ async fn handle_interaction_branch(
               persist_state(engine, state_path)
               let session_value = match opened_session {
                 Some(sid) => browser + ":" + sid
-                None => cookie_value
+                None => browser
               }
               send_authorization_response(
                 conn,
