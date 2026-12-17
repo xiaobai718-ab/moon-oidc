@@ -2,6 +2,11 @@
 fn demo_client() -> Client {
   {
     client_id: "demo-web",
+    application_type: "web",
+    client_name: None,
+    grant_types: ["authorization_code"],
+    response_modes: [],
+    default_max_age: None,
     redirect_uris: ["http://127.0.0.1:8080/callback"],
     scopes: ["openid", "profile", "email"],
     response_types: [],
@@ -23,6 +28,12 @@ fn demo_client() -> Client {
     userinfo_encrypted_response_enc: None,
     introspection_encrypted_response_alg: None,
     introspection_encrypted_response_enc: None,
+    authorization_signed_response_alg: None,
+    authorization_encrypted_response_alg: None,
+    authorization_encrypted_response_enc: None,
+    request_object_signing_alg: None,
+    default_acr_values: [],
+    require_auth_time: false,
     extra_metadata: Map([]),
     id_token_encrypted_response_enc: None,
   }
@@ -57,8 +68,11 @@ fn valid_request() -> AuthorizationRequest {
     nonce: Some("caller-nonce"),
     prompt: None,
     max_age: None,
+    acr_values: None,
+    claims: None,
     resources: [],
     authorization_details: [],
+    extra: Map([]),
   }
 }
 
@@ -261,7 +275,9 @@ test "metadata reports configured issuer scopes and only supported grants" {
     "form_post.jwt", "web_message.jwt",
   ])
   assert_eq(fields["authorization_signing_alg_values_supported"], ["RS256"])
-  assert_eq(fields["scopes_supported"], ["email", "openid", "profile"])
+  assert_eq(fields["scopes_supported"], [
+    "email", "openid", "profile", "offline_access",
+  ])
   // Refresh, device, client-credentials and CIBA grants are implemented, so they
   // appear alongside the code grant.
   assert_eq(fields["grant_types_supported"], [

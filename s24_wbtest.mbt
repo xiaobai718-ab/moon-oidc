@@ -8,6 +8,11 @@
 fn fapi_client(client_id : String, auth_method : String) -> Client {
   {
     client_id,
+    application_type: "web",
+    client_name: None,
+    grant_types: ["authorization_code"],
+    response_modes: [],
+    default_max_age: None,
     redirect_uris: ["http://127.0.0.1:8080/callback"],
     scopes: ["openid", "profile"],
     response_types: [],
@@ -41,6 +46,12 @@ fn fapi_client(client_id : String, auth_method : String) -> Client {
     userinfo_encrypted_response_enc: None,
     introspection_encrypted_response_alg: None,
     introspection_encrypted_response_enc: None,
+    authorization_signed_response_alg: None,
+    authorization_encrypted_response_alg: None,
+    authorization_encrypted_response_enc: None,
+    request_object_signing_alg: None,
+    default_acr_values: [],
+    require_auth_time: false,
     extra_metadata: Map([]),
     id_token_encrypted_response_enc: None,
   }
@@ -61,8 +72,11 @@ fn fapi_request() -> AuthorizationRequest {
     nonce: Some("fapi-nonce"),
     prompt: None,
     max_age: None,
+    acr_values: None,
+    claims: None,
     resources: [],
     authorization_details: [],
+    extra: Map([]),
   }
 }
 

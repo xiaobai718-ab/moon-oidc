@@ -1,0 +1,1508 @@
+///|
+/// End a browser session. Tokens already issued stay valid; logout is not a
+/// claim that offline JWTs can be revoked.
+pub fn AuthorizationServer::close_session(
+  self : AuthorizationServer,
+  sid : String,
+) -> Unit {
+  (self.store.delete)(store_key("session", sid))
+  self.tell("session.destroyed", data={ "sid": Json::string(sid) })
+}
+
+///|
+/// Sign an OIDC Back-Channel Logout token for one client and session. The host
+/// delivers it to the registered `backchannel_logout_uri`; no token is issued
+/// for a client that did not register a logout endpoint.
+pub fn AuthorizationServer::logout_token(
+  self : AuthorizationServer,
+  client_id : String,
+  sid : String,
+  subject : String,
+) -> Result[String, OAuthError] {
+  guard self.provider.features().backchannel_logout() else {
+    return Err(oauth_error("invalid_request", "Backchannel logout is disabled"))
+  }
+  let client = match self.provider.client(client_id) {
+    Some(client) => client
+    None => return Err(oauth_error("invalid_client", "Unknown client"))
+  }
+  guard client.backchannel_logout_uri is Some(_) else {
+    return Err(
+      oauth_error("invalid_request", "Client has no backchannel_logout_uri"),
+    )
+  }
+  let now = (self.clock)()
+  let claims : Map[String, Json] = {
+    "iss": Json::string(self.provider.issuer),
+    "aud": Json::string(client_id),
+    "iat": Json::number(now.to_double()),
+    "exp": Json::number((now + 120).to_double()),
+    "jti": Json::string((self.random)()),
+    "sub": Json::string(self.subject_for(client_id, subject)),
+    "sid": Json::string(sid),
+    "events": Json::object({
+      "http://schemas.openid.net/event/backchannel-logout": Json::object(
+        Map([]),
+      ),
+    }),
+  }
+  Ok((self.sign)(Json::object(claims)))
+}
+
+///|
+/// Finish a consent-only interaction: the user is already signed in, so this only
+/// records the decision and issues a code. The browser binding still applies.
+pub fn AuthorizationServer::approve(
+  self : AuthorizationServer,
+  id : String,
+  browser : String,
+  consent~ : Bool,
+  acr~ : String? = None,
+  amr~ : Array[String] = [],
+) -> Result[AuthorizationResponse, OAuthError] {
+  let interaction = match self.pending.get(id) {
+    Some(i) if i.expires > (self.clock)() && i.browser == browser => i
+    _ =>
+      return Err(
+        oauth_error("invalid_request", "Invalid or expired consent interaction"),
+      )
+  }
+  self.pending.remove(id)
+  self.tell("interaction.ended", data={
+    "client_id": Json::string(interaction.request.client_id),
+  })
+  let request = interaction.request
+  guard consent else {
+    return Ok(self.authorization_error(request, "access_denied"))
+  }
+  let session = match interaction.session {
+    Some(sid) => self.session(sid)
+    None => None
+  }
+  guard session is Some(session) else {
+    return Err(oauth_error("login_required", "The browser session has ended"))
+  }
+  let effective_acr = match acr {
+    Some(_) => acr
+    None => session.acr
+  }
+  let effective_amr = if !amr.is_empty() {
+    amr.copy()
+  } else {
+    session.amr.copy()
+  }
+  if acr is Some(_) || !amr.is_empty() {
+    let updated = { ..session, acr: effective_acr, amr: effective_amr.copy(), }
+    (self.store.put)(store_key("session", session.sid), session_entry(updated))
+  }
+  let response = match
+    self.authorization_response(
+      request,
+      session.subject,
+      session.auth_time,
+      Some(session.sid),
+      acr=effective_acr,
+      amr=effective_amr,
+    ) {
+    Ok(response) => response
+    Err(error) => return Err(error)
+  }
+  self.remember_consent(session.subject, request)
+  Ok(response)
+}
+
+///|
+/// A consumed authorization code with everything needed to finish the exchange.
+/// The host can persist the engine snapshot between consumption and issuance, so
+/// a crash loses the code (fails closed) instead of resurrecting it.
+pub(all) struct CodeTicket {
+  code : String
+  client_id : String
+  redirect_uri : String
+  scopes : Array[String]
+  code_challenge : String
+  nonce : String?
+  subject : String
+  auth_time : Int64
+  acr : String?
+  amr : Array[String]
+  expires : Int64
+  sid : String?
+  resources : Array[String]
+  authorization_details : Array[Json]
+  /// The `claims` parameter as the client sent it, so the token endpoint mints the ID
+  /// Token the authorization promised.
+  claims : String?
+}
+
+///|
+/// Snapshot of the durable protocol state: unconsumed codes, live access grants
+
+///|
+/// RFC 8693 §4.1: the acting party of a delegated token. The value is kept as the
+/// JSON object it was signed with, so a longer chain nests unchanged.
+fn read_act(json : Json) -> Json? {
+  match json {
+    Object(fields) =>
+      match fields.get("act") {
+        Some(Object(inner)) => Some(Json::object(inner))
+        _ => None
+      }
+    _ => None
+  }
+}
+
+///|
+fn write_act(fields : Map[String, Json], act : Json?) -> Unit {
+  match act {
+    Some(value) => fields["act"] = value
+    None => ()
+  }
+}
+
+///|
+/// and used-code tombstones. Pending login interactions are intentionally not
+/// persisted; they are short-lived browser state that must be restarted.
+fn grant_snapshot(grant : CodeGrant) -> Json {
+  let fields : Map[String, Json] = {
+    "client_id": Json::string(grant.request.client_id),
+    "redirect_uri": Json::string(grant.request.redirect_uri),
+    "scopes": Json::array(grant.request.scopes.map(Json::string)),
+    "code_challenge": Json::string(grant.request.code_challenge),
+    "subject": Json::string(grant.subject),
+    "auth_time": Json::number(grant.auth_time.to_double()),
+    "expires": Json::number(grant.expires.to_double()),
+  }
+  if grant.request.nonce is Some(nonce) {
+    fields["nonce"] = Json::string(nonce)
+  }
+  if grant.sid is Some(sid) {
+    fields["sid"] = Json::string(sid)
+  }
+  if grant.jkt is Some(jkt) {
+    fields["jkt"] = Json::string(jkt)
+  }
+  if grant.cert is Some(cert) {
+    fields["cert"] = Json::string(cert)
+  }
+  write_resources(fields, grant.request.resources)
+  write_act(fields, grant.act)
+  if !grant.request.authorization_details.is_empty() {
+    fields["authorization_details"] = Json::array(
+      grant.request.authorization_details,
+    )
+  }
+  if grant.acr is Some(acr) {
+    fields["acr"] = Json::string(acr)
+  }
+  if !grant.amr.is_empty() {
+    fields["amr"] = Json::array(grant.amr.map(Json::string))
+  }
+  if grant.request.claims is Some(raw) {
+    fields["claims"] = Json::string(raw)
+  }
+  if !grant.request.extra.is_empty() {
+    fields["extra"] = Json::object(grant.request.extra)
+  }
+  Json::object(fields)
+}
+
+///|
+fn grant_restore(json : Json) -> CodeGrant? {
+  guard json
+    is {
+      "client_id": String(client_id),
+      "redirect_uri": String(redirect_uri),
+      "scopes": Array(scope_items),
+      "code_challenge": String(code_challenge),
+      "subject": String(subject),
+      "auth_time": Number(auth_time, ..),
+      "expires": Number(expires, ..),
+      ..
+    } else {
+    return None
+  }
+  let scopes : Array[String] = []
+  for item in scope_items {
+    guard item is String(scope) else { return None }
+    scopes.push(scope)
+  }
+  let nonce = match json {
+    { "nonce": String(value), .. } => Some(value)
+    _ => None
+  }
+  let sid = match json {
+    { "sid": String(value), .. } => Some(value)
+    _ => None
+  }
+  let jkt = match json {
+    { "jkt": String(value), .. } => Some(value)
+    _ => None
+  }
+  let cert = match json {
+    { "cert": String(value), .. } => Some(value)
+    _ => None
+  }
+  let resources = read_resources(json)
+  let authorization_details = match json {
+    { "authorization_details": Array(items), .. } => items
+    _ => []
+  }
+  let claims = match json {
+    { "claims": String(raw), .. } => Some(raw)
+    _ => None
+  }
+  let acr = match json {
+    { "acr": String(value), .. } => Some(value)
+    _ => None
+  }
+  let amr = match read_optional_string_array(json, "amr") {
+    Ok(Some(items)) => items
+    Ok(None) => []
+    Err(_) => return None
+  }
+  let extra : Map[String, Json] = match json {
+    { "extra": Object(fields), .. } => {
+      let copy : Map[String, Json] = Map([])
+      for key, value in fields {
+        copy[key] = value
+      }
+      copy
+    }
+    _ => Map([])
+  }
+  Some({
+    request: {
+      client_id,
+      redirect_uri,
+      response_type: "code",
+      response_mode: response_mode_query,
+      scopes,
+      code_challenge,
+      state: None,
+      nonce,
+      prompt: [],
+      max_age: None,
+      resources,
+      authorization_details,
+      claims,
+      extra,
+    },
+    subject,
+    auth_time: auth_time.to_int64(),
+    acr,
+    amr,
+    expires: expires.to_int64(),
+    sid,
+    jkt,
+    cert,
+    act: read_act(json),
+  })
+}
+
+///|
+/// Decode a session record written by `session_entry`.
+fn session_restore(json : Json) -> Session? {
+  guard json
+    is {
+      "sid": String(sid),
+      "subject": String(subject),
+      "auth_time": Number(auth_time, ..),
+      "expires": Number(expires, ..),
+      ..
+    } else {
+    return None
+  }
+  let acr = match json {
+    { "acr": String(value), .. } => Some(value)
+    _ => None
+  }
+  let amr = match read_optional_string_array(json, "amr") {
+    Ok(Some(items)) => items
+    Ok(None) => []
+    Err(_) => return None
+  }
+  Some({
+    sid,
+    subject,
+    auth_time: auth_time.to_int64(),
+    acr,
+    amr,
+    expires: expires.to_int64(),
+  })
+}
+
+///|
+/// Decode a refresh record written by `refresh_entry`.
+fn refresh_restore(json : Json) -> RefreshGrant? {
+  guard json
+    is {
+      "family": String(family),
+      "client_id": String(client_id),
+      "subject": String(subject),
+      "auth_time": Number(auth_time, ..),
+      "scopes": Array(scope_items),
+      "expires": Number(expires, ..),
+      ..
+    } else {
+    return None
+  }
+  let scopes : Array[String] = []
+  for item in scope_items {
+    guard item is String(scope) else { return None }
+    scopes.push(scope)
+  }
+  let used = match json {
+    { "used": True, .. } => true
+    _ => false
+  }
+  let sid = match json {
+    { "sid": String(value), .. } => Some(value)
+    _ => None
+  }
+  let jkt = match json {
+    { "jkt": String(value), .. } => Some(value)
+    _ => None
+  }
+  let cert = match json {
+    { "cert": String(value), .. } => Some(value)
+    _ => None
+  }
+  let resources = read_resources(json)
+  let details = match json {
+    { "details": Array(items), .. } => items
+    _ => []
+  }
+  let claims = match json {
+    { "claims": String(raw), .. } => Some(raw)
+    _ => None
+  }
+  let nonce = match json {
+    { "nonce": String(value), .. } => Some(value)
+    _ => None
+  }
+  let acr = match json {
+    { "acr": String(value), .. } => Some(value)
+    _ => None
+  }
+  let amr = match read_optional_string_array(json, "amr") {
+    Ok(Some(items)) => items
+    Ok(None) => []
+    Err(_) => return None
+  }
+  let expires_at = expires.to_int64()
+  // Records written before these fields existed get the chain started at the
+  // token's own issue time, one plain lifetime before it expires.
+  let issued_at = match json {
+    { "issued_at": Number(value, ..), .. } => value.to_int64()
+    _ => expires_at - refresh_lifetime
+  }
+  let initial_issued_at = match json {
+    { "initial_issued_at": Number(value, ..), .. } => value.to_int64()
+    _ => issued_at
+  }
+  let rotations = match json {
+    { "rotations": Number(value, ..), .. } => value.to_int()
+    _ => 0
+  }
+  Some({
+    family,
+    client_id,
+    subject,
+    auth_time: auth_time.to_int64(),
+    acr,
+    amr,
+    scopes,
+    expires: expires_at,
+    issued_at,
+    initial_issued_at,
+    rotations,
+    sid,
+    jkt,
+    cert,
+    resources,
+    act: read_act(json),
+    details,
+    claims,
+    nonce,
+    used,
+  })
+}
+
+///|
+/// Encode a browser session as a store record.
+fn session_entry(session : Session) -> Json {
+  let fields : Map[String, Json] = {
+    "sid": Json::string(session.sid),
+    "subject": Json::string(session.subject),
+    "auth_time": Json::number(session.auth_time.to_double()),
+    "expires": Json::number(session.expires.to_double()),
+  }
+  if session.acr is Some(acr) {
+    fields["acr"] = Json::string(acr)
+  }
+  if !session.amr.is_empty() {
+    fields["amr"] = Json::array(session.amr.map(Json::string))
+  }
+  Json::object(fields)
+}
+
+///|
+/// Encode a refresh grant as a store record.
+fn refresh_entry(token : String, grant : RefreshGrant) -> Json {
+  let fields : Map[String, Json] = {
+    "token": Json::string(token),
+    "family": Json::string(grant.family),
+    "client_id": Json::string(grant.client_id),
+    "subject": Json::string(grant.subject),
+    "auth_time": Json::number(grant.auth_time.to_double()),
+    "scopes": Json::array(grant.scopes.map(Json::string)),
+    "expires": Json::number(grant.expires.to_double()),
+    "issued_at": Json::number(grant.issued_at.to_double()),
+    "initial_issued_at": Json::number(grant.initial_issued_at.to_double()),
+    "rotations": Json::number(grant.rotations.to_int64().to_double()),
+    "used": Json::boolean(grant.used),
+  }
+  if grant.acr is Some(acr) {
+    fields["acr"] = Json::string(acr)
+  }
+  if !grant.amr.is_empty() {
+    fields["amr"] = Json::array(grant.amr.map(Json::string))
+  }
+  if grant.sid is Some(sid) {
+    fields["sid"] = Json::string(sid)
+  }
+  if grant.jkt is Some(jkt) {
+    fields["jkt"] = Json::string(jkt)
+  }
+  if grant.cert is Some(cert) {
+    fields["cert"] = Json::string(cert)
+  }
+  write_resources(fields, grant.resources)
+  write_act(fields, grant.act)
+  if !grant.details.is_empty() {
+    fields["details"] = Json::array(grant.details)
+  }
+  if grant.claims is Some(raw) {
+    fields["claims"] = Json::string(raw)
+  }
+  if grant.nonce is Some(nonce) {
+    fields["nonce"] = Json::string(nonce)
+  }
+  Json::object(fields)
+}
+
+///|
+/// Encode a grant as a store record, embedding its key so a snapshot can be
+/// rebuilt from the store alone.
+fn grant_entry(grant : CodeGrant, name : String, value : String) -> Json {
+  let entry = grant_snapshot(grant)
+  guard entry is Object(fields) else { return entry }
+  fields[name] = Json::string(value)
+  Json::object(fields)
+}
+
+///|
+pub fn AuthorizationServer::snapshot(self : AuthorizationServer) -> Json {
+  let codes : Array[Json] = []
+  for key in (self.store.list)("codes") {
+    match (self.store.get)(key) {
+      Some(entry) => codes.push(entry)
+      None => ()
+    }
+  }
+  let access : Array[Json] = []
+  for key in (self.store.list)("access") {
+    match (self.store.get)(key) {
+      Some(entry) => access.push(entry)
+      None => ()
+    }
+  }
+  let used : Array[Json] = []
+  for key in (self.store.list)("used") {
+    match (self.store.get)(key) {
+      Some(String(token)) => {
+        let code = key.split(":").collect()[1:].join(":")
+        used.push({ "code": Json::string(code), "token": Json::string(token) })
+      }
+      _ => ()
+    }
+  }
+  let refresh : Array[Json] = []
+  for key in (self.store.list)("refresh") {
+    match (self.store.get)(key) {
+      Some(record) => refresh.push(record)
+      None => ()
+    }
+  }
+  let access_family : Array[Json] = []
+  for key in (self.store.list)("family") {
+    match (self.store.get)(key) {
+      Some(String(value)) => {
+        let token = key.split(":").collect()[1:].join(":")
+        access_family.push({
+          "token": Json::string(token),
+          "family": Json::string(value),
+        })
+      }
+      _ => ()
+    }
+  }
+  let sessions : Array[Json] = []
+  for key in (self.store.list)("session") {
+    match (self.store.get)(key) {
+      Some(record) => sessions.push(record)
+      None => ()
+    }
+  }
+  let consents : Array[Json] = []
+  for key in (self.store.list)("consent") {
+    match (self.store.get)(key) {
+      Some(Array(scopes)) => {
+        let consent_key = key.split(":").collect()[1:].join(":")
+        consents.push({
+          "key": Json::string(consent_key),
+          "scopes": Json::array(scopes),
+        })
+      }
+      _ => ()
+    }
+  }
+  {
+    "version": Json::number(3),
+    "codes": Json::array(codes),
+    "access": Json::array(access),
+    "used": Json::array(used),
+    "refresh": Json::array(refresh),
+    "access_family": Json::array(access_family),
+    "sessions": Json::array(sessions),
+    "consents": Json::array(consents),
+  }
+}
+
+///|
+/// Restore a snapshot into an engine that has no protocol state yet. Malformed
+/// documents are rejected rather than partially applied, so a corrupt file can
+/// never silently reset consumption history.
+pub fn AuthorizationServer::restore(
+  self : AuthorizationServer,
+  json : Json,
+) -> Result[Unit, String] {
+  guard json
+    is {
+      "version": Number(version, ..),
+      "codes": Array(code_items),
+      "access": Array(access_items),
+      "used": Array(used_items),
+      ..
+    } &&
+    (version.to_int() == 1 || version.to_int() == 2 || version.to_int() == 3) else {
+    return Err("unsupported state document version or shape")
+  }
+  for item in code_items {
+    guard item is { "code": String(code), .. } && grant_restore(item) is Some(_) else {
+      return Err("malformed code entry")
+    }
+    (self.store.put)(store_key("codes", code), item)
+  }
+  for item in access_items {
+    guard item is { "token": String(token), .. } &&
+      grant_restore(item) is Some(_) else {
+      return Err("malformed access entry")
+    }
+    (self.store.put)(store_key("access", token), item)
+  }
+  for item in used_items {
+    guard item is { "code": String(code), "token": String(token), .. } else {
+      return Err("malformed used-code entry")
+    }
+    (self.store.put)(store_key("used", code), Json::string(token))
+  }
+  // Version 1 documents predate refresh tokens; both shapes are readable.
+  let refresh_items = match json {
+    { "refresh": Array(items), .. } => items
+    _ => []
+  }
+  for item in refresh_items {
+    guard item is { "token": String(token), .. } &&
+      refresh_restore(item) is Some(_) else {
+      return Err("malformed refresh entry")
+    }
+    (self.store.put)(store_key("refresh", token), item)
+  }
+  let family_items = match json {
+    { "access_family": Array(items), .. } => items
+    _ => []
+  }
+  for item in family_items {
+    guard item is { "token": String(token), "family": String(family), .. } else {
+      return Err("malformed access family entry")
+    }
+    (self.store.put)(store_key("family", token), Json::string(family))
+  }
+  let session_items = match json {
+    { "sessions": Array(items), .. } => items
+    _ => []
+  }
+  for item in session_items {
+    guard session_restore(item) is Some(session) else {
+      return Err("malformed session entry")
+    }
+    (self.store.put)(store_key("session", session.sid), item)
+  }
+  let consent_items = match json {
+    { "consents": Array(items), .. } => items
+    _ => []
+  }
+  for item in consent_items {
+    guard item is { "key": String(key), "scopes": Array(scope_items), .. } else {
+      return Err("malformed consent entry")
+    }
+    let scopes : Array[String] = []
+    for scope_item in scope_items {
+      guard scope_item is String(scope) else {
+        return Err("malformed consent scopes")
+      }
+      scopes.push(scope)
+    }
+    (self.store.put)(
+      store_key("consent", key),
+      Json::array(scopes.map(Json::string)),
+    )
+  }
+  Ok(())
+}
+
+///|
+fn CodeGrant::ticket(self : CodeGrant, code : String) -> CodeTicket {
+  {
+    code,
+    client_id: self.request.client_id,
+    redirect_uri: self.request.redirect_uri,
+    scopes: self.request.scopes.copy(),
+    code_challenge: self.request.code_challenge,
+    nonce: self.request.nonce,
+    subject: self.subject,
+    auth_time: self.auth_time,
+    acr: self.acr,
+    amr: self.amr.copy(),
+    expires: self.expires,
+    sid: self.sid,
+    resources: self.request.resources,
+    authorization_details: self.request.authorization_details.copy(),
+    claims: self.request.claims,
+  }
+}
+
+///|
+fn CodeTicket::grant(self : CodeTicket) -> CodeGrant {
+  {
+    request: {
+      client_id: self.client_id,
+      redirect_uri: self.redirect_uri,
+      response_type: "code",
+      response_mode: response_mode_query,
+      scopes: self.scopes.copy(),
+      code_challenge: self.code_challenge,
+      state: None,
+      nonce: self.nonce,
+      prompt: [],
+      max_age: None,
+      resources: self.resources,
+      authorization_details: self.authorization_details.copy(),
+      claims: self.claims,
+      extra: Map([]),
+    },
+    subject: self.subject,
+    auth_time: self.auth_time,
+    acr: self.acr,
+    amr: self.amr.copy(),
+    expires: self.expires,
+    sid: self.sid,
+    jkt: None,
+    cert: None,
+    act: None,
+  }
+}
+
+///|
+/// Consume a code without validating anything else. Replaying an already used
+/// code revokes the access token issued for it. No suspension point exists
+/// between the lookup and the removal on MoonBit's cooperative runtime, so one
+/// process consumes a code at most once.
+pub fn AuthorizationServer::consume(
+  self : AuthorizationServer,
+  code : String,
+) -> CodeTicket? {
+  match (self.store.get)(store_key("used", code)) {
+    Some(String(token)) => {
+      (self.store.delete)(store_key("access", token))
+      self.tell("access_token.destroyed")
+      (self.store.delete)(store_key("used", code))
+      return None
+    }
+    _ => ()
+  }
+  match (self.store.take)(store_key("codes", code)) {
+    Some(record) =>
+      match grant_restore(record) {
+        Some(grant) => {
+          self.tell("authorization_code.consumed", data={
+            "client_id": Json::string(grant.request.client_id),
+            "subject": Json::string(grant.subject),
+          })
+          Some(grant.ticket(code))
+        }
+        None => None
+      }
+    None => None
+  }
+}
+
+///|
+/// Finish an exchange for a code that was already consumed. Validates expiry,
+/// client binding, redirect binding, PKCE and client authentication. A failure
+/// cannot leave the code usable because consumption already happened.
+pub fn AuthorizationServer::redeem(
+  self : AuthorizationServer,
+  ticket : CodeTicket,
+  client_id : String,
+  redirect_uri : String,
+  verifier : String,
+  client_secret~ : String? = None,
+  client_assertion~ : String? = None,
+  client_assertion_type~ : String? = None,
+  tls_client_subject~ : String? = None,
+  attestation~ : String? = None,
+  attestation_pop~ : String? = None,
+  dpop_proof~ : String? = None,
+  dpop_jkt~ : String? = None,
+  mtls_cert~ : String? = None,
+  resources~ : Array[String] = [],
+) -> Result[Json, OAuthError] {
+  match
+    self.provider.authenticate_client(
+      client_id,
+      secret=client_secret,
+      assertion=client_assertion,
+      assertion_type=client_assertion_type,
+      tls_subject=tls_client_subject,
+      attestation~,
+      attestation_pop~,
+      dpop_jkt~,
+      dpop_proof~,
+      audience=self.provider.issuer() + "/token",
+      now=(self.clock)(),
+    ) {
+    Ok(_) => ()
+    Err(error) => return Err(error)
+  }
+  // RFC 7636 §4.6: a code issued without a challenge carries no verifier requirement
+  // (the deployment's PKCE policy allowed it); a code issued with one must present the
+  // matching verifier.
+  let pkce_ok = if ticket.code_challenge.is_blank() {
+    true
+  } else {
+    valid_verifier(verifier) &&
+    pkce_challenge(verifier) == ticket.code_challenge
+  }
+  // At the token endpoint, redirect_uri may be omitted after S256 PKCE was used;
+  // for a code issued without PKCE the deployment's
+  // allowOmittingSingleRegisteredRedirectUri setting decides whether the sole
+  // registered redirect URI may be inferred.
+  let redirect_ok = if redirect_uri.is_blank() {
+    if !ticket.code_challenge.is_blank() {
+      pkce_ok
+    } else if self.provider.allow_omitting_single_registered_redirect_uri() {
+      match self.provider.client(client_id) {
+        Some(client) =>
+          client.redirect_uris.length() == 1 &&
+          client.redirect_uris[0] == ticket.redirect_uri
+        None => false
+      }
+    } else {
+      false
+    }
+  } else {
+    ticket.redirect_uri == redirect_uri
+  }
+  guard ticket.expires > (self.clock)() &&
+    ticket.client_id == client_id &&
+    redirect_ok &&
+    pkce_ok else {
+    return Err(
+      oauth_error(
+        "invalid_grant", "Invalid, expired or already used authorization code",
+      ),
+    )
+  }
+  // RFC 8707 §2.2: the token request may repeat the audience the user approved,
+  // but it may not substitute a different one.
+  if !resources.is_empty() &&
+    !same_resource_set(resources, ticket.grant().request.resources) {
+    return Err(
+      oauth_error("invalid_target", "Token request changed the resource"),
+    )
+  }
+  self.cleanup()
+  guard self.store.count("access") < 4096 else {
+    return Err(oauth_error("temporarily_unavailable", "Too many active grants"))
+  }
+  let now = (self.clock)()
+  let cert = self.bound_cert(mtls_cert)
+  // FAPI: no access token leaves this deployment without a sender constraint.
+  match self.require_sender_constraint(dpop_jkt, cert) {
+    Ok(_) => ()
+    Err(error) => return Err(error)
+  }
+  let claims : Map[String, Json] = {
+    "iss": Json::string(self.provider.issuer),
+    "sub": Json::string(self.subject_for(client_id, ticket.subject)),
+    "aud": Json::string(client_id),
+    "iat": Json::number(now.to_double()),
+    "exp": Json::number((now + self.ttl().access_token).to_double()),
+    "auth_time": Json::number(ticket.auth_time.to_double()),
+  }
+  if ticket.nonce is Some(nonce) {
+    claims["nonce"] = Json::string(nonce)
+  }
+  if ticket.sid is Some(sid) {
+    claims["sid"] = Json::string(sid)
+  }
+  // Configuration.conformIdTokenClaims at the token endpoint: scope claims stay in
+  // UserInfo unless UserInfo is disabled, the token targets a resource, or the
+  // deployment asks for them here.
+  let include_scope_claims = !self.provider.conform_id_token_claims() ||
+    !self.provider.features().userinfo() ||
+    !ticket.grant().request.resources.is_empty()
+  let available = match self.available_claims(ticket.subject, ticket.scopes) {
+    Some(available) => available
+    None => Map([])
+  }
+  let session_available : Map[String, Json] = Map([])
+  for name, value in available {
+    session_available[name] = value
+  }
+  if ticket.acr is Some(value) {
+    session_available["acr"] = Json::string(value)
+  }
+  if !ticket.amr.is_empty() {
+    session_available["amr"] = Json::array(ticket.amr.map(Json::string))
+  }
+  if include_scope_claims {
+    for name, value in available {
+      if !claims.contains(name) {
+        claims[name] = value
+      }
+    }
+  }
+  // OIDC Core 5.5: the claims the client named for the ID Token, filtered to what this
+  // account can say. Registered claims above win, so `sub` cannot be overridden.
+  if ticket.claims is Some(raw) {
+    let requested = match parse_claims_parameter(raw) {
+      Ok(parsed) => parsed
+      Err(error) => return Err(error)
+    }
+    let has_acr = requested.id_token.any(claim => claim.name == "acr")
+    let has_amr = requested.id_token.any(claim => claim.name == "amr")
+    if !requested.id_token.is_empty() {
+      match
+        merge_id_token_claims(claims, session_available, requested.id_token) {
+        Ok(_) => ()
+        Err(error) => return Err(error)
+      }
+    }
+    if !has_acr {
+      match ticket.acr {
+        Some(value) =>
+          if !claims.contains("acr") {
+            claims["acr"] = Json::string(value)
+          }
+        None => ()
+      }
+    }
+    if !has_amr && !ticket.amr.is_empty() {
+      if !claims.contains("amr") {
+        claims["amr"] = Json::array(ticket.amr.map(Json::string))
+      }
+    }
+  } else {
+    if ticket.acr is Some(value) {
+      if !claims.contains("acr") {
+        claims["acr"] = Json::string(value)
+      }
+    }
+    if !ticket.amr.is_empty() {
+      if !claims.contains("amr") {
+        claims["amr"] = Json::array(ticket.amr.map(Json::string))
+      }
+    }
+  }
+  let access_token = self.issue_access_token(
+    ticket.grant().request,
+    ticket.subject,
+    ticket.auth_time,
+    ticket.sid,
+    dpop_jkt,
+    cert~,
+  )
+  let id_token = match
+    self.seal_id_token(client_id, (self.sign)(Json::object(claims))) {
+    Ok(token) => token
+    Err(error) => return Err(error)
+  }
+  (self.store.put)(store_key("used", ticket.code), Json::string(access_token))
+  // Offline access: a rotating refresh token that starts a new family.
+  let family = (self.random)()
+  let refresh_token = (self.random)()
+  let refresh_grant = {
+    family,
+    client_id,
+    subject: ticket.subject,
+    auth_time: ticket.auth_time,
+    acr: ticket.acr,
+    amr: ticket.amr.copy(),
+    scopes: ticket.scopes.copy(),
+    expires: now + self.ttl().refresh_token,
+    issued_at: now,
+    initial_issued_at: now,
+    rotations: 0,
+    sid: ticket.sid,
+    jkt: dpop_jkt,
+    cert,
+    resources: ticket.grant().request.resources,
+    act: None,
+    details: ticket.authorization_details.copy(),
+    claims: ticket.claims,
+    nonce: ticket.nonce,
+    used: false,
+  }
+  (self.store.put)(store_key("family", access_token), Json::string(family))
+  (self.store.put)(
+    store_key("refresh", refresh_token),
+    refresh_entry(refresh_token, refresh_grant),
+  )
+  self.tell("refresh_token.saved", data={
+    "client_id": Json::string(client_id),
+    "subject": Json::string(ticket.subject),
+    "grant_id": Json::string(family),
+  })
+  self.tell("grant.saved", data={
+    "client_id": Json::string(client_id),
+    "subject": Json::string(ticket.subject),
+    "grant_id": Json::string(family),
+  })
+  let token_type = if dpop_jkt is Some(_) { "DPoP" } else { "Bearer" }
+  let response : Map[String, Json] = {
+    "access_token": access_token,
+    "token_type": token_type,
+    "id_token": id_token,
+    "expires_in": Json::number(self.ttl().access_token.to_double()),
+    "refresh_token": refresh_token,
+    "scope": ticket.scopes.join(" "),
+  }
+  // OID4VCI §6.1: the authorization-code variant hands out its `c_nonce` here, so
+  // the wallet can go straight to the credential endpoint.
+  self.add_credential_nonce(
+    response,
+    ticket.scopes,
+    ticket.authorization_details,
+  )
+  // RFC 9396 §7: what was granted comes back with the token, so the wallet can tell
+  // what it may ask for.
+  if !ticket.authorization_details.is_empty() {
+    response["authorization_details"] = Json::array(
+      ticket.authorization_details,
+    )
+  }
+  self.tell("token.issued", data={ "client_id": Json::string(client_id) })
+  Ok(Json::object(response))
+}
+
+///|
+/// One-shot exchange for hosts that do not persist between the two phases. It
+/// consumes the code first, so every failure path still burns the code,
+/// including a failed client authentication.
+pub fn AuthorizationServer::exchange(
+  self : AuthorizationServer,
+  code : String,
+  client_id : String,
+  redirect_uri : String,
+  verifier : String,
+  client_secret~ : String? = None,
+  client_assertion~ : String? = None,
+  client_assertion_type~ : String? = None,
+  tls_client_subject~ : String? = None,
+  attestation~ : String? = None,
+  attestation_pop~ : String? = None,
+  dpop_proof~ : String? = None,
+  dpop_jkt~ : String? = None,
+  mtls_cert~ : String? = None,
+  resources~ : Array[String] = [],
+) -> Result[Json, OAuthError] {
+  match self.consume(code) {
+    Some(ticket) =>
+      self.redeem(
+        ticket,
+        client_id,
+        redirect_uri,
+        verifier,
+        client_secret~,
+        client_assertion~,
+        client_assertion_type~,
+        tls_client_subject~,
+        attestation~,
+        attestation_pop~,
+        dpop_proof~,
+        dpop_jkt~,
+        mtls_cert~,
+        resources~,
+      )
+    None =>
+      Err(
+        oauth_error(
+          "invalid_grant", "Invalid, expired or already used authorization code",
+        ),
+      )
+  }
+}
+
+///|
+fn AuthorizationServer::revoke_family(
+  self : AuthorizationServer,
+  family : String,
+) -> Unit {
+  let mut revoked = false
+  for key in (self.store.list)("refresh") {
+    match (self.store.get)(key) {
+      Some(record) =>
+        match refresh_restore(record) {
+          Some(grant) =>
+            if grant.family == family {
+              (self.store.delete)(key)
+              self.tell("refresh_token.destroyed", data={
+                "client_id": Json::string(grant.client_id),
+                "subject": Json::string(grant.subject),
+                "grant_id": Json::string(family),
+              })
+              revoked = true
+            }
+          None => ()
+        }
+      None => ()
+    }
+  }
+  for key in (self.store.list)("family") {
+    match (self.store.get)(key) {
+      Some(String(value)) =>
+        if value == family {
+          let token = key.split(":").collect()[1:].join(":")
+          (self.store.delete)(key)
+          (self.store.delete)(store_key("access", token))
+          self.tell("access_token.destroyed", data={
+            "grant_id": Json::string(family),
+          })
+          revoked = true
+        }
+      _ => ()
+    }
+  }
+  if revoked {
+    self.tell("grant.revoked", data={ "grant_id": Json::string(family) })
+    self.tell("grant.destroyed", data={ "grant_id": Json::string(family) })
+  }
+}
+
+///|
+/// Exchange a refresh token for a new access token and a rotated refresh token.
+/// Reusing an already rotated token revokes the whole family (replay policy).
+/// A requested scope must be a subset of the original grant, so refreshing can
+/// narrow but never widen access, and the client binding is enforced.
+pub fn AuthorizationServer::refresh(
+  self : AuthorizationServer,
+  refresh_token : String,
+  client_id : String,
+  client_secret~ : String? = None,
+  client_assertion~ : String? = None,
+  client_assertion_type~ : String? = None,
+  tls_client_subject~ : String? = None,
+  attestation~ : String? = None,
+  attestation_pop~ : String? = None,
+  dpop_proof~ : String? = None,
+  dpop_jkt~ : String? = None,
+  mtls_cert~ : String? = None,
+  resources~ : Array[String] = [],
+  scope~ : String? = None,
+) -> Result[Json, OAuthError] {
+  match
+    self.provider.authenticate_client(
+      client_id,
+      secret=client_secret,
+      assertion=client_assertion,
+      assertion_type=client_assertion_type,
+      tls_subject=tls_client_subject,
+      attestation~,
+      attestation_pop~,
+      dpop_jkt~,
+      dpop_proof~,
+      audience=self.provider.issuer() + "/token",
+      now=(self.clock)(),
+    ) {
+    Ok(_) => ()
+    Err(error) => return Err(error)
+  }
+  let stored = match (self.store.get)(store_key("refresh", refresh_token)) {
+    Some(record) => refresh_restore(record)
+    None => None
+  }
+  let grant = match stored {
+    Some(value) => value
+    None =>
+      return Err(
+        oauth_error("invalid_grant", "Unknown or expired refresh token"),
+      )
+  }
+  if grant.used {
+    self.revoke_family(grant.family)
+    return Err(
+      oauth_error(
+        "invalid_grant", "Refresh token reuse revoked the token family",
+      ),
+    )
+  }
+  let now = (self.clock)()
+  guard grant.expires > now && grant.client_id == client_id else {
+    return Err(oauth_error("invalid_grant", "Unknown or expired refresh token"))
+  }
+  // A refresh token earned in a browser session dies with it when the deployment
+  // binds tokens to sessions; the token is not spent by this answer.
+  guard self.session_alive(grant.sid) else {
+    return Err(
+      oauth_error(
+        "invalid_grant", "The browser session that earned this token has ended",
+      ),
+    )
+  }
+  let scopes = match scope {
+    None => grant.scopes.copy()
+    Some(requested) => {
+      let wanted = requested.split(" ").map(part => part.to_owned()).collect()
+      guard wanted.all(item => grant.scopes.contains(item)) else {
+        return Err(
+          oauth_error("invalid_scope", "Refresh cannot widen the granted scope"),
+        )
+      }
+      wanted
+    }
+  }
+  // RFC 8707 §2.2: a resource-bound refresh keeps its audience.
+  if !resources.is_empty() && !same_resource_set(resources, grant.resources) {
+    return Err(
+      oauth_error("invalid_target", "Refresh asked for a different resource"),
+    )
+  }
+  let jkt = match grant.jkt {
+    Some(expected) =>
+      if dpop_jkt == Some(expected) {
+        Some(expected)
+      } else {
+        return Err(
+          oauth_error(
+            "invalid_grant", "DPoP proof required for this refresh token",
+          ),
+        )
+      }
+    None => dpop_jkt
+  }
+  // A certificate-bound refresh token needs the same certificate that earned
+  // it; a token that was not bound may acquire a binding now.
+  let cert = match grant.cert {
+    Some(expected) =>
+      if self.bound_cert(mtls_cert) == Some(expected) {
+        Some(expected)
+      } else {
+        return Err(
+          oauth_error(
+            "invalid_grant", "Client certificate required for this refresh token",
+          ),
+        )
+      }
+    None => self.bound_cert(mtls_cert)
+  }
+  // FAPI: the rotated token must stay sender-constrained.
+  match self.require_sender_constraint(jkt, cert) {
+    Ok(_) => ()
+    Err(error) => return Err(error)
+  }
+  // OIDC Core 12.2: a refreshed response carries an ID Token while the grant still has
+  // `openid` — upstream's `issueIdToken` returns nothing otherwise. The token repeats the
+  // identity of the original, including the `nonce` it carried and the claims the client
+  // named, so rotating a token does not change what it says.
+  let id_token = if scopes.contains("openid") {
+    let id_claims : Map[String, Json] = {
+      "iss": Json::string(self.provider.issuer),
+      "sub": Json::string(self.subject_for(client_id, grant.subject)),
+      "aud": Json::string(client_id),
+      "iat": Json::number(now.to_double()),
+      "exp": Json::number((now + self.ttl().id_token).to_double()),
+      "auth_time": Json::number(grant.auth_time.to_double()),
+    }
+    if grant.sid is Some(sid) {
+      id_claims["sid"] = Json::string(sid)
+    }
+    if grant.nonce is Some(nonce) {
+      id_claims["nonce"] = Json::string(nonce)
+    }
+    // Configuration.conformIdTokenClaims: scope-requested claims come back from
+    // UserInfo unless the deployment asks for them in the ID Token or the token
+    // targets a resource server.
+    let include_scope_claims = !self.provider.conform_id_token_claims() ||
+      !self.provider.features().userinfo() ||
+      !grant.resources.is_empty()
+    let available = match self.available_claims(grant.subject, scopes) {
+      Some(available) => available
+      None => Map([])
+    }
+    let session_available : Map[String, Json] = Map([])
+    for name, value in available {
+      session_available[name] = value
+    }
+    if grant.acr is Some(value) {
+      session_available["acr"] = Json::string(value)
+    }
+    if !grant.amr.is_empty() {
+      session_available["amr"] = Json::array(grant.amr.map(Json::string))
+    }
+    if include_scope_claims {
+      for name, value in available {
+        if !id_claims.contains(name) {
+          id_claims[name] = value
+        }
+      }
+    }
+    // OIDC Core 5.5: the claims the client named for the ID Token are applied again, against
+    // the scope this refresh actually asked for. An essential claim the narrowed scope cannot
+    // supply is refused here — before the presented token is spent — so the client can retry
+    // without narrowing instead of losing its refresh token to a failed answer.
+    if grant.claims is Some(raw) {
+      let requested = match parse_claims_parameter(raw) {
+        Ok(parsed) => parsed
+        Err(error) => return Err(error)
+      }
+      let has_acr = requested.id_token.any(claim => claim.name == "acr")
+      let has_amr = requested.id_token.any(claim => claim.name == "amr")
+      if !requested.id_token.is_empty() {
+        match
+          merge_id_token_claims(
+            id_claims,
+            session_available,
+            requested.id_token,
+          ) {
+          Ok(_) => ()
+          Err(error) => return Err(error)
+        }
+      }
+      if !has_acr {
+        match grant.acr {
+          Some(value) =>
+            if !id_claims.contains("acr") {
+              id_claims["acr"] = Json::string(value)
+            }
+          None => ()
+        }
+      }
+      if !has_amr && !grant.amr.is_empty() {
+        if !id_claims.contains("amr") {
+          id_claims["amr"] = Json::array(grant.amr.map(Json::string))
+        }
+      }
+    } else {
+      if grant.acr is Some(value) {
+        if !id_claims.contains("acr") {
+          id_claims["acr"] = Json::string(value)
+        }
+      }
+      if !grant.amr.is_empty() {
+        if !id_claims.contains("amr") {
+          id_claims["amr"] = Json::array(grant.amr.map(Json::string))
+        }
+      }
+    }
+    match self.seal_id_token(client_id, (self.sign)(Json::object(id_claims))) {
+      Ok(token) => Some(token)
+      Err(error) => return Err(error)
+    }
+  } else {
+    None
+  }
+  // Upstream `rotateRefreshToken`: whether this use rotates the token at all.
+  // When the policy declines, the presented token stays valid and is returned again.
+  let public_client = match self.provider.client(client_id) {
+    Some(client) => client.auth_method == client_auth_none
+    None => false
+  }
+  let facts : RefreshTokenFacts = {
+    issued_at: grant.issued_at,
+    initial_issued_at: grant.initial_issued_at,
+    expires_at: grant.expires,
+    rotations: grant.rotations,
+    client_id,
+    public_client,
+    sender_constrained: grant.jkt is Some(_) || grant.cert is Some(_),
+    now,
+  }
+  let returned_refresh = if self.provider.rotate_refresh_token(facts) {
+    // Rotation: the presented token is spent before the replacement exists.
+    grant.used = true
+    (self.store.put)(
+      store_key("refresh", refresh_token),
+      refresh_entry(refresh_token, grant),
+    )
+    self.tell("refresh_token.consumed", data={
+      "client_id": Json::string(client_id),
+      "subject": Json::string(grant.subject),
+      "grant_id": Json::string(grant.family),
+    })
+    let next_token = (self.random)()
+    // Upstream `ttl.RefreshToken` default: a rotated public browser token keeps
+    // the expiry the chain started with, and every chain stops extending after
+    // one year; other rotated tokens get a fresh lifetime.
+    let preserve_expiry = public_client ||
+      now - grant.initial_issued_at >= refresh_chain_max_lifetime
+    let expires = if preserve_expiry {
+      grant.expires
+    } else {
+      now + self.ttl().refresh_token
+    }
+    let rotated_grant = {
+      family: grant.family,
+      client_id,
+      subject: grant.subject,
+      auth_time: grant.auth_time,
+      acr: grant.acr,
+      amr: grant.amr.copy(),
+      scopes: scopes.copy(),
+      expires,
+      issued_at: now,
+      initial_issued_at: grant.initial_issued_at,
+      rotations: grant.rotations + 1,
+      sid: grant.sid,
+      jkt,
+      cert,
+      resources: grant.resources,
+      act: grant.act,
+      details: grant.details.copy(),
+      claims: grant.claims,
+      nonce: grant.nonce,
+      used: false,
+    }
+    (self.store.put)(
+      store_key("refresh", next_token),
+      refresh_entry(next_token, rotated_grant),
+    )
+    self.tell("refresh_token.saved", data={
+      "client_id": Json::string(client_id),
+      "subject": Json::string(rotated_grant.subject),
+      "grant_id": Json::string(rotated_grant.family),
+    })
+    self.tell("grant.saved", data={
+      "client_id": Json::string(client_id),
+      "subject": Json::string(rotated_grant.subject),
+      "grant_id": Json::string(rotated_grant.family),
+    })
+    next_token
+  } else {
+    refresh_token
+  }
+  let request : ValidatedAuthorization = {
+    client_id,
+    redirect_uri: "",
+    response_type: "code",
+    response_mode: response_mode_query,
+    scopes: scopes.copy(),
+    code_challenge: "",
+    state: None,
+    nonce: None,
+    prompt: [],
+    max_age: None,
+    resources: grant.resources,
+    // The refreshed access token carries the same granted details, so the credential
+    // endpoint can still accept what the authorization allowed.
+    authorization_details: grant.details.copy(),
+    claims: None,
+    extra: Map([]),
+  }
+  let access_token = self.issue_access_token(
+    request,
+    grant.subject,
+    grant.auth_time,
+    grant.sid,
+    jkt,
+    cert~,
+    act=grant.act,
+  )
+  (self.store.put)(
+    store_key("family", access_token),
+    Json::string(grant.family),
+  )
+  let token_type = if jkt is Some(_) { "DPoP" } else { "Bearer" }
+  let response : Map[String, Json] = {
+    "access_token": access_token,
+    "token_type": token_type,
+    "expires_in": Json::number(self.ttl().access_token.to_double()),
+    "refresh_token": returned_refresh,
+    "scope": scopes.join(" "),
+  }
+  match id_token {
+    Some(token) => response["id_token"] = Json::string(token)
+    None => ()
+  }
+  // A refreshed token that still grants a credential scope carries a fresh nonce, and
+  // the details granted with the authorization come along with it.
+  self.add_credential_nonce(response, scopes, grant.details)
+  if !grant.details.is_empty() {
+    response["authorization_details"] = Json::array(grant.details)
+  }
+  self.tell("refresh.issued", data={ "client_id": Json::string(client_id) })
+  Ok(Json::object(response))
+}
+
+///|
+/// Revoke an access or refresh token presented by its owning client. Unknown
+/// tokens, and tokens that belong to another client, are ignored: RFC 7009 does
+/// not let one client revoke another's grant, and the endpoint always succeeds.
+pub fn AuthorizationServer::revoke(
+  self : AuthorizationServer,
+  token : String,
+  client_id : String,
+) -> Unit {
+  match (self.store.get)(store_key("access", token)) {
+    Some(record) =>
+      match grant_restore(record) {
+        Some(grant) => {
+          if grant.request.client_id == client_id {
+            (self.store.delete)(store_key("access", token))
+            (self.store.delete)(store_key("family", token))
+            self.tell("access_token.destroyed", data={
+              "client_id": Json::string(client_id),
+              "subject": Json::string(grant.subject),
+            })
+          }
+          return
+        }
+        None => ()
+      }
+    None => ()
+  }
+  match (self.store.get)(store_key("refresh", token)) {
+    Some(record) =>
+      match refresh_restore(record) {
+        Some(grant) =>
+          if grant.client_id == client_id {
+            self.revoke_family(grant.family)
+          }
+        None => ()
+      }
+    None => ()
+  }
+}

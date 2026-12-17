@@ -292,6 +292,9 @@ pub fn AuthorizationServer::pre_authorized_code_token(
   client_assertion~ : String? = None,
   client_assertion_type~ : String? = None,
   tls_client_subject~ : String? = None,
+  attestation~ : String? = None,
+  attestation_pop~ : String? = None,
+  dpop_proof~ : String? = None,
   dpop_jkt~ : String? = None,
   mtls_cert~ : String? = None,
 ) -> Result[Json, OAuthError] {
@@ -302,6 +305,10 @@ pub fn AuthorizationServer::pre_authorized_code_token(
       assertion=client_assertion,
       assertion_type=client_assertion_type,
       tls_subject=tls_client_subject,
+      attestation~,
+      attestation_pop~,
+      dpop_jkt~,
+      dpop_proof~,
       audience=self.provider.issuer() + "/token",
       now=(self.clock)(),
     ) {
@@ -358,6 +365,7 @@ pub fn AuthorizationServer::pre_authorized_code_token(
     resources: [],
     authorization_details: [],
     claims: None,
+    extra: Map([]),
   }
   let access_token = self.issue_access_token(
     request,

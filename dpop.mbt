@@ -103,6 +103,7 @@ pub fn verify_dpop_proof(
   nonce~ : String? = None,
   on_replay~ : ((String, String) -> Unit)? = None,
   on_expire~ : ((String) -> Unit)? = None,
+  allowed_algs~ : Array[String] = ["ES256", "RS256", "PS256"],
 ) -> String raise {
   guard proof.length() <= 8192 else {
     raise DpopInvalid("DPoP proof is too large")
@@ -114,6 +115,9 @@ pub fn verify_dpop_proof(
     { "typ": String("dpop+jwt"), "alg": String(alg), "jwk": Object(jwk), .. } =>
       (alg, jwk)
     _ => raise DpopInvalid("Unsupported DPoP header")
+  }
+  guard allowed_algs.contains(alg) else {
+    raise DpopInvalid("Unsupported DPoP algorithm")
   }
   let signature = decode_dpop_part(parts[2])
   let input = parts[0].to_owned() + "." + parts[1].to_owned()

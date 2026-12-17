@@ -38,6 +38,8 @@ fn jwk_restore(json : Json) -> Jwk? {
 fn client_entry(client : Client) -> Json {
   let fields : Map[String, Json] = {
     "client_id": Json::string(client.client_id),
+    "application_type": Json::string(client.application_type),
+    "grant_types": Json::array(client.grant_types.map(Json::string)),
     "redirect_uris": Json::array(client.redirect_uris.map(Json::string)),
     "scopes": Json::array(client.scopes.map(Json::string)),
     "response_types": Json::array(client.response_types.map(Json::string)),
@@ -47,6 +49,17 @@ fn client_entry(client : Client) -> Json {
     "post_logout_redirect_uris": Json::array(
       client.post_logout_redirect_uris.map(Json::string),
     ),
+  }
+  if client.client_name is Some(name) {
+    fields["client_name"] = Json::string(name)
+  }
+  if !client.response_modes.is_empty() {
+    fields["response_modes"] = Json::array(
+      client.response_modes.map(Json::string),
+    )
+  }
+  if client.default_max_age is Some(max_age) {
+    fields["default_max_age"] = Json::number(max_age.to_double())
   }
   if client.sector_identifier_uri is Some(uri) {
     fields["sector_identifier_uri"] = Json::string(uri)
@@ -96,6 +109,26 @@ fn client_entry(client : Client) -> Json {
   if client.introspection_encrypted_response_enc is Some(enc) {
     fields["introspection_encrypted_response_enc"] = Json::string(enc)
   }
+  if client.authorization_signed_response_alg is Some(alg) {
+    fields["authorization_signed_response_alg"] = Json::string(alg)
+  }
+  if client.authorization_encrypted_response_alg is Some(alg) {
+    fields["authorization_encrypted_response_alg"] = Json::string(alg)
+  }
+  if client.authorization_encrypted_response_enc is Some(enc) {
+    fields["authorization_encrypted_response_enc"] = Json::string(enc)
+  }
+  if client.request_object_signing_alg is Some(alg) {
+    fields["request_object_signing_alg"] = Json::string(alg)
+  }
+  if !client.default_acr_values.is_empty() {
+    fields["default_acr_values"] = Json::array(
+      client.default_acr_values.map(Json::string),
+    )
+  }
+  if client.require_auth_time {
+    fields["require_auth_time"] = Json::boolean(true)
+  }
   // Deployment-defined metadata (upstream extraClientMetadata) survives the
   // store round trip like any other client field.
   if !client.extra_metadata.is_empty() {
@@ -135,6 +168,47 @@ fn optional_object_field(json : Json, name : String) -> Map[String, Json] {
         _ => Map([])
       }
     _ => Map([])
+  }
+}
+
+///|
+fn optional_string_array_field(json : Json, name : String) -> Array[String] {
+  match json {
+    Object(fields) =>
+      match fields.get(name) {
+        Some(Array(items)) => string_array(items).unwrap_or([])
+        _ => []
+      }
+    _ => []
+  }
+}
+
+///|
+fn optional_bool_field(json : Json, name : String) -> Bool {
+  match json {
+    Object(fields) =>
+      match fields.get(name) {
+        Some(True) => true
+        _ => false
+      }
+    _ => false
+  }
+}
+
+///|
+fn optional_number_field(json : Json, name : String) -> Int64? {
+  match json {
+    Object(fields) =>
+      match fields.get(name) {
+        Some(Number(value, ..)) =>
+          if value >= 0.0 {
+            Some(value.to_int64())
+          } else {
+            None
+          }
+        _ => None
+      }
+    _ => None
   }
 }
 
@@ -183,6 +257,13 @@ fn client_restore(json : Json) -> Client? {
   }
   Some({
     client_id,
+    application_type: optional_string_field(json, "application_type").unwrap_or(
+      "web",
+    ),
+    client_name: optional_string_field(json, "client_name"),
+    grant_types: optional_string_array_field(json, "grant_types"),
+    response_modes: optional_string_array_field(json, "response_modes"),
+    default_max_age: optional_number_field(json, "default_max_age"),
     redirect_uris,
     scopes,
     response_types,
@@ -227,6 +308,20 @@ fn client_restore(json : Json) -> Client? {
     introspection_encrypted_response_enc: optional_string_field(
       json, "introspection_encrypted_response_enc",
     ),
+    authorization_signed_response_alg: optional_string_field(
+      json, "authorization_signed_response_alg",
+    ),
+    authorization_encrypted_response_alg: optional_string_field(
+      json, "authorization_encrypted_response_alg",
+    ),
+    authorization_encrypted_response_enc: optional_string_field(
+      json, "authorization_encrypted_response_enc",
+    ),
+    request_object_signing_alg: optional_string_field(
+      json, "request_object_signing_alg",
+    ),
+    default_acr_values: optional_string_array_field(json, "default_acr_values"),
+    require_auth_time: optional_bool_field(json, "require_auth_time"),
     extra_metadata: optional_object_field(json, "extra_metadata"),
   })
 }
@@ -267,25 +362,6 @@ fn dynamic_client_restore(json : Json) -> DynamicClientRecord? {
 }
 
 ///|
-fn Provider::all_clients(self : Provider) -> Array[Client] {
-  let clients : Array[Client] = []
-  for _, client in self.clients {
-    clients.push(client)
-  }
-  for key in (self.dynamic_clients.list)("client") {
-    match (self.dynamic_clients.get)(key) {
-      Some(record) =>
-        match client_restore(record) {
-          Some(client) => clients.push(client)
-          None => ()
-        }
-      None => ()
-    }
-  }
-  clients
-}
-
-///|
 fn Provider::dynamic_record(
   self : Provider,
   client_id : String,
@@ -300,6 +376,7 @@ fn Provider::dynamic_record(
 fn valid_dynamic_client(
   client : Client,
   trust_proxy_client_cert : Bool,
+  enabled~ : EnabledJwa = EnabledJwa::default(),
 ) -> Bool {
   !client.client_id.is_empty() &&
   !client.scopes.is_empty() &&
@@ -311,9 +388,22 @@ fn valid_dynamic_client(
     None => true
   }) &&
   valid_client_auth(client) &&
-  valid_id_token_encryption(client) &&
-  valid_introspection_signing(client) &&
-  valid_userinfo_response(client) &&
+  valid_id_token_encryption(client, enabled~) &&
+  valid_introspection_signing(client, enabled~) &&
+  valid_userinfo_response(client, enabled~) &&
+  (match client.request_object_signing_alg {
+    Some(alg) => enabled.request_object_signing_alg_values().contains(alg)
+    None => true
+  }) &&
+  (match client.authorization_signed_response_alg {
+    Some(alg) => enabled.authorization_signing_alg_values().contains(alg)
+    None => true
+  }) &&
+  valid_encrypted_response(
+    client.authorization_encrypted_response_alg,
+    client.authorization_encrypted_response_enc,
+    client.jwks,
+  ) &&
   (client.auth_method != client_auth_tls || trust_proxy_client_cert)
 }
 
@@ -335,7 +425,14 @@ pub fn Provider::register_dynamic_client(
     (client.subject_type != "pairwise" || self.pairwise_identifier is Some(_)) else {
     return Err(InvalidClient(client.client_id))
   }
-  guard valid_dynamic_client(client, self.trust_proxy_client_cert) else {
+  guard self.client_auth_methods().contains(client.auth_method) else {
+    return Err(InvalidClient(client.client_id))
+  }
+  guard valid_dynamic_client(
+    client,
+    self.trust_proxy_client_cert,
+    enabled=self.enabled_jwa,
+  ) else {
     return Err(InvalidClient(client.client_id))
   }
   // The deployment's own rules run last, on the metadata as the client sent it, so a
@@ -375,7 +472,12 @@ pub fn Provider::update_dynamic_client(
     None => return Err(InvalidClient(client_id))
   }
   guard registration.client.client_id == client_id &&
-    valid_dynamic_client(registration.client, self.trust_proxy_client_cert) &&
+    self.client_auth_methods().contains(registration.client.auth_method) &&
+    valid_dynamic_client(
+      registration.client,
+      self.trust_proxy_client_cert,
+      enabled=self.enabled_jwa,
+    ) &&
     self.subject_types.contains(registration.client.subject_type) &&
     (
       registration.client.subject_type != "pairwise" ||
@@ -442,6 +544,28 @@ pub fn Provider::verify_registration_token(
 }
 
 ///|
+/// Replace a dynamic client's registration access token hash (upstream
+/// `RegistrationAccessToken` rotation on update). Returns whether the client
+/// has a registration record.
+pub fn Provider::rotate_registration_access_token(
+  self : Provider,
+  client_id : String,
+  token_hash : String,
+) -> Bool {
+  match self.dynamic_record(client_id) {
+    Some(record) => {
+      let updated = { ..record, token_hash, }
+      (self.dynamic_clients.put)(
+        store_key("registration", client_id),
+        dynamic_client_record(updated),
+      )
+      true
+    }
+    None => false
+  }
+}
+
+///|
 fn registration_optional_string(
   fields : Map[String, Json],
   name : String,
@@ -467,6 +591,37 @@ fn registration_optional_array(
       }
     Some(_) => Err(name + " must be an array of strings")
     None => Ok([])
+  }
+}
+
+///|
+fn registration_optional_bool(
+  fields : Map[String, Json],
+  name : String,
+) -> Result[Bool, String] {
+  match fields.get(name) {
+    Some(True) => Ok(true)
+    Some(False) => Ok(false)
+    Some(_) => Err(name + " must be a boolean")
+    None => Ok(false)
+  }
+}
+
+///|
+fn registration_optional_non_negative_integer(
+  fields : Map[String, Json],
+  name : String,
+) -> Result[Int64?, String] {
+  match fields.get(name) {
+    Some(Number(value, ..)) =>
+      if value >= 0.0 {
+        Ok(Some(value.to_int64()))
+      } else {
+        Err(name + " must not be negative")
+      }
+    Some(Null) => Ok(None)
+    Some(_) => Err(name + " must be a number")
+    None => Ok(None)
   }
 }
 
@@ -650,6 +805,10 @@ pub fn parse_client_registration(
   extra_client_metadata~ : ExtraClientMetadata = ExtraClientMetadata::default(),
   source~ : ClientMetadataSource = ClientMetadataSource::Registration,
   subject_types~ : Array[String] = ["public"],
+  enabled_jwa~ : EnabledJwa = EnabledJwa::default(),
+  default_auth_method~ : String = client_auth_none,
+  default_response_types~ : Array[String] = [],
+  default_grant_types~ : Array[String] = ["authorization_code"],
 ) -> Result[ClientRegistration, String] {
   let raw_fields = match json {
     Object(fields) => fields
@@ -675,12 +834,34 @@ pub fn parse_client_registration(
         None => return Err("grant_types must contain only strings")
       }
     Some(_) => return Err("grant_types must be an array")
-    None => ["authorization_code"]
+    None => default_grant_types.copy()
+  }
+  let application_type = match
+    registration_optional_string(fields, "application_type") {
+    Ok(Some(value)) => value
+    Ok(None) => "web"
+    Err(error) => return Err(error)
+  }
+  guard application_type == "web" || application_type == "native" else {
+    return Err("unsupported application_type")
+  }
+  let response_modes = match
+    registration_optional_array(fields, "response_modes") {
+    Ok(values) => values
+    Err(error) => return Err(error)
+  }
+  guard response_modes.all(item => !item.is_empty()) else {
+    return Err("response_modes must not be empty strings")
+  }
+  let default_max_age = match
+    registration_optional_non_negative_integer(fields, "default_max_age") {
+    Ok(value) => value
+    Err(error) => return Err(error)
   }
   let auth_method = match
     registration_optional_string(fields, "token_endpoint_auth_method") {
     Ok(Some(value)) => value
-    Ok(None) => client_auth_none
+    Ok(None) => default_auth_method
     Err(error) => return Err(error)
   }
   let subject_type = match
@@ -723,7 +904,12 @@ pub fn parse_client_registration(
   }
   let tls_client_subject = match
     registration_optional_string(fields, "tls_client_auth_subject") {
-    Ok(value) => value
+    Ok(Some(value)) => Some(value)
+    Ok(None) =>
+      match registration_optional_string(fields, "tls_client_auth_subject_dn") {
+        Ok(value) => value
+        Err(error) => return Err(error)
+      }
     Err(error) => return Err(error)
   }
   let client_name = match registration_optional_string(fields, "client_name") {
@@ -756,7 +942,7 @@ pub fn parse_client_registration(
     Err(error) => return Err(error)
   }
   let signed_alg_ok = match introspection_signed_response_alg {
-    Some(alg) => introspection_signing_alg_values().contains(alg)
+    Some(alg) => enabled_jwa.introspection_signing_alg_values().contains(alg)
     None => true
   }
   guard signed_alg_ok else {
@@ -787,8 +973,52 @@ pub fn parse_client_registration(
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  let request_object_signing_alg = match
+    registration_optional_string(fields, "request_object_signing_alg") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let request_object_alg_ok = match request_object_signing_alg {
+    Some(alg) => enabled_jwa.request_object_signing_alg_values().contains(alg)
+    None => true
+  }
+  guard request_object_alg_ok else {
+    return Err("unsupported request_object_signing_alg")
+  }
+  let authorization_signed_response_alg = match
+    registration_optional_string(fields, "authorization_signed_response_alg") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let authorization_alg_ok = match authorization_signed_response_alg {
+    Some(alg) => enabled_jwa.authorization_signing_alg_values().contains(alg)
+    None => true
+  }
+  guard authorization_alg_ok else {
+    return Err("unsupported authorization_signed_response_alg")
+  }
+  let authorization_encrypted_response_alg = match
+    registration_optional_string(fields, "authorization_encrypted_response_alg") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let authorization_encrypted_response_enc = match
+    registration_optional_string(fields, "authorization_encrypted_response_enc") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let default_acr_values = match
+    registration_optional_array(fields, "default_acr_values") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let require_auth_time = match
+    registration_optional_bool(fields, "require_auth_time") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
   let userinfo_signed_ok = match userinfo_signed_response_alg {
-    Some(alg) => userinfo_signing_alg_values().contains(alg)
+    Some(alg) => enabled_jwa.userinfo_signing_alg_values().contains(alg)
     None => true
   }
   guard userinfo_signed_ok else {
@@ -802,7 +1032,14 @@ pub fn parse_client_registration(
         None => return Err("response_types must contain only strings")
       }
     Some(_) => return Err("response_types must be an array")
-    None => if has_code_grant { ["code"] } else { [] }
+    None =>
+      if !default_response_types.is_empty() {
+        default_response_types.copy()
+      } else if has_code_grant {
+        ["code"]
+      } else {
+        []
+      }
   }
   // RFC 7591 §2 + upstream client_schema.js: response_types are stored in
   // canonical form and must be response types this deployment supports.
@@ -897,7 +1134,9 @@ pub fn parse_client_registration(
     auth_method == client_auth_basic ||
     auth_method == client_auth_post ||
     auth_method == client_auth_private_key_jwt ||
-    auth_method == client_auth_tls else {
+    auth_method == client_auth_tls ||
+    auth_method == client_auth_attest_jwt ||
+    auth_method == client_auth_attest_jwt_dpop else {
     return Err("unsupported token_endpoint_auth_method")
   }
   guard client_notification_endpoint is None ||
@@ -909,6 +1148,11 @@ pub fn parse_client_registration(
   }
   let client = {
     client_id,
+    application_type,
+    client_name,
+    grant_types: grant_types.copy(),
+    response_modes: response_modes.copy(),
+    default_max_age,
     redirect_uris: redirect_uris.copy(),
     scopes: scopes.copy(),
     response_types: response_types.copy(),
@@ -931,28 +1175,48 @@ pub fn parse_client_registration(
     userinfo_encrypted_response_enc,
     introspection_encrypted_response_alg,
     introspection_encrypted_response_enc,
+    authorization_signed_response_alg,
+    authorization_encrypted_response_alg,
+    authorization_encrypted_response_enc,
+    request_object_signing_alg,
+    default_acr_values: default_acr_values.copy(),
+    require_auth_time,
     extra_metadata,
   }
-  guard valid_id_token_encryption(client) else {
+  guard valid_id_token_encryption(client, enabled=enabled_jwa) else {
     return Err("unsupported id_token encrypted response configuration")
   }
-  guard valid_introspection_signing(client) else {
+  guard valid_introspection_signing(client, enabled=enabled_jwa) else {
     return Err("unsupported introspection encrypted response configuration")
   }
-  guard valid_userinfo_response(client) else {
+  guard valid_userinfo_response(client, enabled=enabled_jwa) else {
     return Err("unsupported userinfo response configuration")
   }
-  guard valid_dynamic_client(client, true) else {
+  guard valid_encrypted_response(
+    client.authorization_encrypted_response_alg,
+    client.authorization_encrypted_response_enc,
+    client.jwks,
+  ) else {
+    return Err("unsupported authorization encrypted response configuration")
+  }
+  guard valid_dynamic_client(client, true, enabled=enabled_jwa) else {
     return Err("client metadata does not match the authentication method")
   }
   let metadata : Map[String, Json] = {
     "client_id": Json::string(client_id),
+    "application_type": Json::string(application_type),
     "redirect_uris": Json::array(redirect_uris.map(Json::string)),
     "grant_types": Json::array(grant_types.map(Json::string)),
     "response_types": Json::array(response_types.map(Json::string)),
     "token_endpoint_auth_method": Json::string(auth_method),
     "scope": Json::string(scopes.join(" ")),
     "subject_type": Json::string(subject_type),
+  }
+  if !response_modes.is_empty() {
+    metadata["response_modes"] = Json::array(response_modes.map(Json::string))
+  }
+  if default_max_age is Some(max_age) {
+    metadata["default_max_age"] = Json::number(max_age.to_double())
   }
   if sector_identifier_uri is Some(uri) {
     metadata["sector_identifier_uri"] = Json::string(uri)
@@ -1000,6 +1264,26 @@ pub fn parse_client_registration(
   }
   if introspection_encrypted_response_enc is Some(enc) {
     metadata["introspection_encrypted_response_enc"] = Json::string(enc)
+  }
+  if authorization_signed_response_alg is Some(alg) {
+    metadata["authorization_signed_response_alg"] = Json::string(alg)
+  }
+  if authorization_encrypted_response_alg is Some(alg) {
+    metadata["authorization_encrypted_response_alg"] = Json::string(alg)
+  }
+  if authorization_encrypted_response_enc is Some(enc) {
+    metadata["authorization_encrypted_response_enc"] = Json::string(enc)
+  }
+  if request_object_signing_alg is Some(alg) {
+    metadata["request_object_signing_alg"] = Json::string(alg)
+  }
+  if !default_acr_values.is_empty() {
+    metadata["default_acr_values"] = Json::array(
+      default_acr_values.map(Json::string),
+    )
+  }
+  if require_auth_time {
+    metadata["require_auth_time"] = Json::boolean(true)
   }
   // The listed extraClientMetadata properties are echoed back to the client as
   // they ended up after the deployment's validator ran.

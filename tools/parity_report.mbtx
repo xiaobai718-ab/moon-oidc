@@ -48,6 +48,48 @@ fn escape(text : String) -> String {
   b.to_string()
 }
 
+fn merge_details(registry : Json, details : Json) -> Json {
+  let detail_map = match details {
+    Object(fields) => fields
+    _ => Map([])
+  }
+  let caps = array_field(registry, "capabilities")
+  let merged : Array[Json] = []
+  for entry in caps {
+    match entry {
+      Object(fields) => {
+        let copy : Map[String, Json] = Map([])
+        for key, value in fields {
+          copy[key] = value
+        }
+        let id = string_field(entry, "id")
+        match detail_map.get(id) {
+          Some(Object(detail_fields)) =>
+            for key, value in detail_fields {
+              if !copy.contains(key) {
+                copy[key] = value
+              }
+            }
+          _ => ()
+        }
+        merged.push(Json::object(copy))
+      }
+      _ => merged.push(entry)
+    }
+  }
+  match registry {
+    Object(fields) => {
+      let copy : Map[String, Json] = Map([])
+      for key, value in fields {
+        copy[key] = value
+      }
+      copy["capabilities"] = Json::array(merged)
+      Json::object(copy)
+    }
+    _ => registry
+  }
+}
+
 fn status_of(entry : Json) -> String {
   let status = string_field(entry, "status")
   if status.is_empty() {
@@ -197,7 +239,15 @@ fn main {
   let registry = @json.parse(registry_text) catch {
     error => fail("the registry is not valid JSON: \{error}")
   }
-  let rendered = render(registry)
+  let details_text = @fs.read_text(
+      "docs/parity/capabilities-details.json",
+    ) catch {
+    error => fail("cannot read the capability details: \{error}")
+  }
+  let details = @json.parse(details_text) catch {
+    error => fail("the capability details are not valid JSON: \{error}")
+  }
+  let rendered = render(merge_details(registry, details))
   let path = "docs/parity/PARITY.md"
   if check {
     let current = @fs.read_text(path) catch { _ => "" }

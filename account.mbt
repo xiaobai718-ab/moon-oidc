@@ -110,6 +110,33 @@ pub fn AccountStore::claims(
 }
 
 ///|
+/// Every claim this account can supply, before scope filtering. The provider's
+/// `claims` mapping selects which of these a granted scope releases.
+pub fn AccountStore::all_claims(
+  self : AccountStore,
+  subject : String,
+) -> Map[String, Json]? {
+  match self.by_subject.get(subject) {
+    Some(account) => {
+      let claims : Map[String, Json] = {
+        "sub": Json::string(account.subject),
+        "email_verified": Json::boolean(account.email_verified),
+      }
+      match account.name {
+        Some(name) => claims["name"] = Json::string(name)
+        None => ()
+      }
+      match account.email {
+        Some(email) => claims["email"] = Json::string(email)
+        None => ()
+      }
+      Some(claims)
+    }
+    None => None
+  }
+}
+
+///|
 pub fn AccountStore::length(self : AccountStore) -> Int32 {
   self.by_subject.length()
 }

@@ -15,6 +15,7 @@ pub(all) enum InteractionReason {
   NoSession
   LoginRequired
   MaxAgeExceeded
+  AcrRequired
   ConsentRequired
 }
 
@@ -24,6 +25,7 @@ pub fn InteractionReason::name(self : InteractionReason) -> String {
     NoSession => "no_session"
     LoginRequired => "login_required"
     MaxAgeExceeded => "max_age"
+    AcrRequired => "acr_required"
     ConsentRequired => "consent_required"
   }
 }
@@ -33,7 +35,7 @@ pub fn InteractionReason::name(self : InteractionReason) -> String {
 /// deciding about consent.
 pub fn InteractionReason::needs_login(self : InteractionReason) -> Bool {
   match self {
-    NoSession | LoginRequired | MaxAgeExceeded => true
+    NoSession | LoginRequired | MaxAgeExceeded | AcrRequired => true
     ConsentRequired => false
   }
 }
@@ -51,6 +53,9 @@ pub(all) struct InteractionContext {
   /// Whether the stored consent for this subject and client covers these scopes.
   consented : Bool
   now : Int64
+  /// The ACR and the raw claims parameter of the request, when present.
+  acr : String?
+  claims : String?
 }
 
 ///|
@@ -117,7 +122,62 @@ pub fn default_interaction_checks() -> Array[InteractionCheck] {
         }
       },
     },
+    {
+      name: "essential_acr",
+      applies: context => {
+        if acr_requirement_unsatisfied(context.claims, context.acr) {
+          Some(AcrRequired)
+        } else {
+          None
+        }
+      },
+    },
   ]
+}
+
+///|
+/// Whether the request's claims parameter requires an essential `acr` value that
+/// the current session does not satisfy (upstream login prompt checks
+/// `essential_acr` and `essential_acrs`).
+fn acr_requirement_unsatisfied(claims : String?, acr : String?) -> Bool {
+  guard claims is Some(raw) else { return false }
+  let parsed = match parse_claims_parameter(raw) {
+    Ok(parsed) => parsed
+    Err(_) => return false
+  }
+  for claim in parsed.id_token {
+    if claim.name == "acr" && claim.essential {
+      if !claim.values.is_empty() {
+        let matched = match acr {
+          Some(current) =>
+            claim.values.any(value => {
+              match value {
+                String(expected) => expected == current
+                _ => false
+              }
+            })
+          None => false
+        }
+        if !matched {
+          return true
+        }
+      } else {
+        match claim.value {
+          Some(expected) => {
+            let matched = match (expected, acr) {
+              (String(value), Some(current)) => value == current
+              _ => false
+            }
+            if !matched {
+              return true
+            }
+          }
+          None => if acr is None { return true }
+        }
+      }
+    }
+  }
+  false
 }
 
 ///|

@@ -154,6 +154,7 @@ fn registration_initial_access_ok(req : @http.RequestHeader) -> Bool {
 /// and at most 64 KiB. The engine never reaches the network on its own.
 async fn fetch_registration_document(
   url : String,
+  max_bytes~ : Int32 = 65536,
 ) -> Result[String, String] noraise {
   guard url.has_prefix("https://") && !url.contains("#") else {
     return Err("is not an https URL")
@@ -165,9 +166,74 @@ async fn fetch_registration_document(
     return Err("answered " + header.code.to_string())
   }
   let text = body.text() catch { _ => return Err("could not be read") }
-  guard text.length() <= 65536 else { return Err("is larger than 64 KiB") }
+  guard max_bytes <= 0 || text.length() <= max_bytes else {
+    return Err("is larger than the allowed limit")
+  }
   guard !text.is_empty() else { return Err("was empty") }
   Ok(text)
+}
+
+///|
+/// OAuth Client ID Metadata Document (draft-03): when a client_id is an https
+/// URL and the feature is enabled, read the document and register a dynamic
+/// client for it. Fetch or validation failures leave the client unknown, like
+/// any other unusable client identifier.
+async fn ensure_client_id_metadata_client(
+  provider : @oidc.Provider,
+  client_id : String,
+) -> Unit noraise {
+  if provider.client(client_id) is Some(_) {
+    return
+  }
+  if !provider.features().client_id_metadata_document() {
+    return
+  }
+  if !@oidc.is_valid_client_id_url(client_id) || client_id == provider.issuer() {
+    return
+  }
+  let text = match
+    fetch_registration_document(
+      client_id,
+      max_bytes=provider.fetch_response_body_limit(
+        "client_id metadata document",
+      ),
+    ) {
+    Ok(text) => text
+    Err(_) => return
+  }
+  let json = @json.parse(text) catch { _ => return }
+  match @oidc.validate_client_id_metadata_document(json, client_id) {
+    Ok(_) => ()
+    Err(_) => return
+  }
+  let parsed = match
+    @oidc.parse_client_registration(
+      json,
+      client_id,
+      None,
+      None,
+      supported_response_types=provider.response_types(),
+      extra_client_metadata=provider.extra_client_metadata(),
+      source=@oidc.ClientMetadataSource::Registration,
+      subject_types=provider.subject_types(),
+      enabled_jwa=provider.enabled_jwa(),
+      default_auth_method=provider.client_defaults().token_endpoint_auth_method,
+      default_response_types=provider.client_defaults().response_types,
+      default_grant_types=provider.client_defaults().grant_types,
+    ) {
+    Ok(parsed) => parsed
+    Err(_) => return
+  }
+  let registration : @oidc.ClientRegistration = {
+    client: parsed.client,
+    metadata: parsed.metadata,
+  }
+  ignore(
+    provider.register_dynamic_client(
+      registration,
+      registration_secret_hash(random_id()),
+    ),
+  )
 }
 
 ///|
@@ -191,7 +257,23 @@ async fn handle_register(
   // so the parser only ever sees data.
   let documents : Map[String, String] = Map([])
   for url in @oidc.registration_fetch_targets(json) {
-    match fetch_registration_document(url) {
+    let purpose = match json {
+      Object(fields) =>
+        if fields.get("jwks_uri") == Some(Json::string(url)) {
+          "jwks_uri"
+        } else if fields.get("sector_identifier_uri") == Some(Json::string(url)) {
+          "sector_identifier_uri"
+        } else {
+          ""
+        }
+      _ => ""
+    }
+    let limit = if purpose.is_empty() {
+      -1
+    } else {
+      provider.fetch_response_body_limit(purpose)
+    }
+    match fetch_registration_document(url, max_bytes=limit) {
       Ok(document) => documents[url] = document
       Err(reason) => {
         registration_bad_metadata(
@@ -224,6 +306,10 @@ async fn handle_register(
       extra_client_metadata=provider.extra_client_metadata(),
       source=@oidc.ClientMetadataSource::Registration,
       subject_types=provider.subject_types(),
+      enabled_jwa=provider.enabled_jwa(),
+      default_auth_method=provider.client_defaults().token_endpoint_auth_method,
+      default_response_types=provider.client_defaults().response_types,
+      default_grant_types=provider.client_defaults().grant_types,
     ) {
     Ok(parsed) => parsed
     Err(message) => {
@@ -329,6 +415,10 @@ async fn handle_registration_put(
       extra_client_metadata=provider.extra_client_metadata(),
       source=@oidc.ClientMetadataSource::Update,
       subject_types=provider.subject_types(),
+      enabled_jwa=provider.enabled_jwa(),
+      default_auth_method=provider.client_defaults().token_endpoint_auth_method,
+      default_response_types=provider.client_defaults().response_types,
+      default_grant_types=provider.client_defaults().grant_types,
     ) {
     Ok(parsed) => parsed
     Err(message) => {
@@ -351,19 +441,35 @@ async fn handle_registration_put(
   }
   match provider.update_dynamic_client(client_id, registration) {
     Err(error) => registration_bad_metadata(conn, error.message())
-    Ok(_) =>
+    Ok(_) => {
+      let rotated_token = if provider
+        .features()
+        .registration_rotate_access_token() {
+        let token = random_id()
+        if provider.rotate_registration_access_token(
+            client_id,
+            registration_secret_hash(token),
+          ) {
+          Some(token)
+        } else {
+          None
+        }
+      } else {
+        None
+      }
       respond(
         conn,
         200,
         registration_response(
           metadata,
           new_secret,
-          None,
+          rotated_token,
           provider.issuer(),
           client_id,
           prefix=provider.routes().registration(),
         ),
       )
+    }
   }
 }
 

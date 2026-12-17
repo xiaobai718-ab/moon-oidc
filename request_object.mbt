@@ -66,6 +66,8 @@ fn verify_request_object(
   jwt : String,
   issuer : String,
   now : Int64,
+  allowed_algs~ : Array[String] = ["RS256", "HS256"],
+  clock_tolerance~ : Int64 = 0,
 ) -> Result[Json, OAuthError] {
   guard jwt.length() <= 16384 else { return Err(request_object_error()) }
   let parts = jwt.split(".").collect()
@@ -80,6 +82,20 @@ fn verify_request_object(
   }
   let signature = decode_b64url(parts[2]) catch {
     _ => return Err(request_object_error())
+  }
+  let header_alg = match header {
+    { "alg": String(alg), .. } => alg
+    _ => return Err(request_object_error())
+  }
+  guard allowed_algs.contains(header_alg) else {
+    return Err(request_object_error())
+  }
+  match client.request_object_signing_alg {
+    Some(expected) =>
+      if header_alg != expected {
+        return Err(request_object_error())
+      }
+    None => ()
   }
   let signing_input = parts[0].to_owned() + "." + parts[1].to_owned()
   let signature_ok = match header {
@@ -105,14 +121,19 @@ fn verify_request_object(
     Some(expires) => expires
     None => return Err(request_object_error())
   }
-  guard expires > now else { return Err(request_object_error()) }
+  guard expires + clock_tolerance > now else {
+    return Err(request_object_error())
+  }
   match json_time_field(claims, "iat") {
-    Some(issued) => if issued > now + 60 { return Err(request_object_error()) }
+    Some(issued) =>
+      if issued > now + clock_tolerance {
+        return Err(request_object_error())
+      }
     None => ()
   }
   match json_time_field(claims, "nbf") {
     Some(not_before) =>
-      if not_before > now + 60 {
+      if not_before > now + clock_tolerance {
         return Err(request_object_error())
       }
     None => ()
@@ -140,8 +161,19 @@ pub fn authorization_request_from_request_object(
   jwt : String,
   issuer : String,
   now : Int64,
+  allowed_algs~ : Array[String] = ["RS256", "HS256"],
+  extra_params~ : Array[String] = [],
+  clock_tolerance~ : Int64 = 0,
 ) -> Result[AuthorizationRequest, OAuthError] {
-  let payload = match verify_request_object(client, jwt, issuer, now) {
+  let payload = match
+    verify_request_object(
+      client,
+      jwt,
+      issuer,
+      now,
+      allowed_algs~,
+      clock_tolerance~,
+    ) {
     Ok(payload) => payload
     Err(error) => return Err(error)
   }
@@ -200,6 +232,16 @@ pub fn authorization_request_from_request_object(
     Some(_) => return Err(request_object_error())
     None => None
   }
+  let acr_values = match fields.get("acr_values") {
+    Some(String(value)) => Some(value)
+    Some(_) => return Err(request_object_error())
+    None => None
+  }
+  let claims = match fields.get("claims") {
+    Some(String(value)) => Some(value)
+    Some(_) => return Err(request_object_error())
+    None => None
+  }
   let resources = match fields.get("resource") {
     Some(String(value)) => [value]
     Some(Array(items)) => {
@@ -213,6 +255,13 @@ pub fn authorization_request_from_request_object(
     Some(_) => return Err(request_object_error())
     None => []
   }
+  let extra : Map[String, Json] = Map([])
+  for name in extra_params {
+    match fields.get(name) {
+      Some(value) => extra[name] = value
+      None => ()
+    }
+  }
   Ok({
     client_id: client.client_id,
     redirect_uri,
@@ -225,7 +274,10 @@ pub fn authorization_request_from_request_object(
     nonce,
     prompt,
     max_age,
+    acr_values,
+    claims,
     resources,
     authorization_details: [],
+    extra,
   })
 }

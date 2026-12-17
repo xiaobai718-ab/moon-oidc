@@ -203,6 +203,12 @@ test "a client requiring encrypted introspection is refused without the JWT Acce
     introspection_signed_response_alg: Some("RS256"),
     introspection_encrypted_response_alg: Some("RSA-OAEP-256"),
     introspection_encrypted_response_enc: Some("A256GCM"),
+    authorization_signed_response_alg: None,
+    authorization_encrypted_response_alg: None,
+    authorization_encrypted_response_enc: None,
+    request_object_signing_alg: None,
+    default_acr_values: [],
+    require_auth_time: false,
     extra_metadata: Map([]),
   }
   let provider = Provider::new("https://id.example.com", [owner]).unwrap()

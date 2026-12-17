@@ -255,6 +255,7 @@ fn synthetic_authorization(
     resources,
     authorization_details: [],
     claims: None,
+    extra: Map([]),
   }
 }
 
@@ -392,6 +393,10 @@ fn AuthorizationServer::issue_grant_tokens(
   jkt : String?,
   cert : String?,
   resources : Array[String],
+  acr~ : String? = None,
+  amr~ : Array[String] = [],
+  sid~ : String? = None,
+  rar~ : Array[Json] = [],
 ) -> Result[Json, OAuthError] {
   guard self.store.count("access") < 4096 else {
     return Err(oauth_error("temporarily_unavailable", "Too many active grants"))
@@ -406,7 +411,7 @@ fn AuthorizationServer::issue_grant_tokens(
     request,
     subject,
     auth_time,
-    None,
+    sid,
     jkt,
     cert~,
   )
@@ -417,17 +422,19 @@ fn AuthorizationServer::issue_grant_tokens(
     client_id,
     subject,
     auth_time,
+    acr,
+    amr: amr.copy(),
     scopes: scopes.copy(),
     expires: now + self.ttl().refresh_token,
     issued_at: now,
     initial_issued_at: now,
     rotations: 0,
-    sid: None,
+    sid,
     jkt,
     cert,
     resources: resources.copy(),
     act: None,
-    details: [],
+    details: rar.copy(),
     claims: None,
     nonce: None,
     used: false,
@@ -442,6 +449,11 @@ fn AuthorizationServer::issue_grant_tokens(
     "subject": Json::string(subject),
     "grant_id": Json::string(family),
   })
+  self.tell("grant.saved", data={
+    "client_id": Json::string(client_id),
+    "subject": Json::string(subject),
+    "grant_id": Json::string(family),
+  })
   let token_type = if jkt is Some(_) { "DPoP" } else { "Bearer" }
   let fields : Map[String, Json] = {
     "access_token": Json::string(access_token),
@@ -449,6 +461,9 @@ fn AuthorizationServer::issue_grant_tokens(
     "expires_in": Json::number(self.ttl().access_token.to_double()),
     "refresh_token": Json::string(refresh_token),
     "scope": Json::string(scopes.join(" ")),
+  }
+  if !rar.is_empty() {
+    fields["authorization_details"] = Json::array(rar.copy())
   }
   if scopes.contains("openid") {
     let claims : Map[String, Json] = {
@@ -458,6 +473,12 @@ fn AuthorizationServer::issue_grant_tokens(
       "iat": Json::number(now.to_double()),
       "exp": Json::number((now + self.ttl().id_token).to_double()),
       "auth_time": Json::number(auth_time.to_double()),
+    }
+    if acr is Some(acr) {
+      claims["acr"] = Json::string(acr)
+    }
+    if !amr.is_empty() {
+      claims["amr"] = Json::array(amr.map(Json::string))
     }
     let include_scope_claims = !self.provider.conform_id_token_claims() ||
       !self.provider.features().userinfo() ||
@@ -494,6 +515,9 @@ pub fn AuthorizationServer::device_token(
   client_assertion~ : String? = None,
   client_assertion_type~ : String? = None,
   tls_client_subject~ : String? = None,
+  attestation~ : String? = None,
+  attestation_pop~ : String? = None,
+  dpop_proof~ : String? = None,
   dpop_jkt~ : String? = None,
   mtls_cert~ : String? = None,
 ) -> Result[Json, OAuthError] {
@@ -504,6 +528,10 @@ pub fn AuthorizationServer::device_token(
       assertion=client_assertion,
       assertion_type=client_assertion_type,
       tls_subject=tls_client_subject,
+      attestation~,
+      attestation_pop~,
+      dpop_jkt~,
+      dpop_proof~,
       audience=self.provider.issuer() + "/token",
       now=(self.clock)(),
     ) {
@@ -589,6 +617,9 @@ pub fn AuthorizationServer::client_credentials(
   client_assertion~ : String? = None,
   client_assertion_type~ : String? = None,
   tls_client_subject~ : String? = None,
+  attestation~ : String? = None,
+  attestation_pop~ : String? = None,
+  dpop_proof~ : String? = None,
   dpop_jkt~ : String? = None,
   mtls_cert~ : String? = None,
   resources~ : Array[String] = [],
@@ -600,6 +631,10 @@ pub fn AuthorizationServer::client_credentials(
       assertion=client_assertion,
       assertion_type=client_assertion_type,
       tls_subject=tls_client_subject,
+      attestation~,
+      attestation_pop~,
+      dpop_jkt~,
+      dpop_proof~,
       audience=self.provider.issuer() + "/token",
       now=(self.clock)(),
     ) {

@@ -29,6 +29,12 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 | D-017 | refresh token rotation policy and chain expiry | fixed | high |
 | D-018 | extra client metadata properties and validator | fixed | medium |
 | D-019 | `subjectTypes` and pairwise subject identifiers | fixed | high |
+| D-020 | access token default format (JWT vs opaque) | accepted | medium |
+| D-021 | attestation client auth hooks and challenge secret | accepted | medium |
+| D-022 | client ID metadata document cache and allow hooks | accepted | medium |
+| D-023 | extraParams validator callbacks in JSON config | accepted | low |
+| D-024 | host-owned network/keys/views and static model surfaces | accepted | medium |
+| D-025 | flattened host-shaped interaction result | accepted | low |
 
 ---
 
@@ -483,9 +489,10 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
   `public refresh rotation keeps the chain expiry upstream's ttl preserves`
   (`tests/differential/differential_test.mbt`, transcribed from `defaults.js` and
   `lib/actions/grants/refresh_token.js`).
-- **Still diverging**: `application_type` (web/native) is not modelled, so every public
-  client is treated as `web` for the expiry-preservation rule; the reference server has
-  not been executed in this environment, so these checks remain source-derived.
+- **Still diverging**: `application_type` (web/native) is now modelled client metadata,
+  but the refresh expiry-preservation rule still treats every public client as `web`; the
+  reference server has not been executed in this environment, so these checks remain
+  source-derived.
 
 ---
 
@@ -593,13 +600,120 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
   `pairwise.userinfo_sub`, `registration.subject_type` (`tests/differential/run.mbtx`).
 - **Still diverging**: the JSON configuration file cannot carry a function, so it uses
   a salted SHA-256 derivation under `pairwise_identifier.salt` while library deployments
-  supply `PairwiseIdentifier`; configured clients are not modelled with `grant_types`,
-  so the device/CIBA-specific pairwise restrictions apply to dynamic registration; the
+  supply `PairwiseIdentifier`; configured client `grant_types` are modelled, but the
+  device/CIBA-specific pairwise restrictions are only enforced for dynamic registration; the
   host's no-session RP-initiated logout fallback passes an `id_token_hint` subject to
   back-channel logout, which for a pairwise hint means the already-derived value is not
   mapped back; interaction login-prompt `id_token_hint`/claims-subject checks are not
   modelled in this implementation; the reference server could not be run in this
   environment, so these checks remain source-derived.
+
+## D-020 — Access tokens default to JWT instead of opaque
+
+- **Upstream** (`lib/models/formats/index.js`, `lib/models/formats/opaque.js`): an Access
+  Token without a resource-server `accessTokenFormat` is opaque (`token.resourceServer?.accessTokenFormat ?? 'opaque'`).
+- **MoonOIDC**: `Provider::new(formats~)` / configuration `formats.accessToken` supports
+  both `jwt` (the existing default, with `iss`/`sub`/`aud`/`scope`/`client_id`/`exp`/`jti`
+  claims) and `opaque` (random string sized by `formats.bitsOfOpaqueRandomness`, default
+  256 bits, stored server-side). Both work across UserInfo, introspection, refresh,
+  revocation, token exchange and persistence.
+- **Decision**: keep JWT as the default because existing deployments, tests and the
+  pairwise-subject JWT claims contract rely on it; a deployment can opt into upstream's
+  opaque default with `"formats": {"accessToken": "opaque"}`. Upstream's per-resource
+  server format and `formats.customizers` remain unimplemented.
+
+---
+
+## D-021 — Attestation client auth uses registered client keys and a local challenge secret
+
+- **Upstream** (`lib/shared/attest_client_auth.js`, `lib/shared/client_auth.js`,
+  `lib/helpers/challenge.js`, `lib/provider.js`): `features.attestClientAuth` accepts a
+  deployment-supplied `getAttestationSignaturePublicKey(ctx, header, payload, client)`
+  callback to resolve the attester key, and a configured 32-byte `challengeSecret`
+  shared by all instances of a deployment.
+- **MoonOIDC**: `Features` exposes `attestClientAuth` (with
+  `additionalSecuritySignal`: `false`/`optional`/`required`) and
+  `Provider::authenticate_client` accepts the `OAuth-Client-Attestation`,
+  `OAuth-Client-Attestation-PoP` and `DPoP` headers. Attestation JWTs are verified with
+  the client's registered `jwks` entries (RS256), PoP JWTs with the attestation
+  `cnf.jwk`, jti replay is shared with the assertion replay cache, the deterministic
+  HKDF-SHA-256 challenge window is implemented in `challenge.mbt`, and `POST /challenge`
+  returns `attestation_challenge` plus `OAuth-Client-Attestation-Challenge` (and
+  `DPoP-Nonce` when nonce enforcement is on). Both `attest_jwt_client_auth` and
+  `attest_jwt_client_auth_dpop` are accepted for configured and registered clients.
+- **Divergence**: the attester key is the client's registered `jwks` rather than a host
+  resolver callback, and the challenge secret is generated per `Provider` instance,
+  since the JSON configuration has no bytes field. Combined DPoP attestation is wired on
+  the token endpoint, where the host verifies DPoP proofs; the `use_attestation_challenge`
+  response does not yet echo a fresh challenge header on every error path.
+- **Evidence**: `s60_wbtest.mbt` (attestation/PoP verification, combined DPoP mode,
+  additionalSecuritySignal, challenge window, discovery fields).
+
+---
+
+## D-022 — Client ID Metadata Document host cache and hooks
+
+- **Upstream** (`lib/helpers/client_id_metadata_document.js`): documents are cached in an
+  LRU bounded at 100 entries with a lifetime parsed from `Cache-Control: max-age` or
+  `Expires` clamped to the configured `cacheDuration` (default 30s..86400s), with
+  `allowFetch` and `allowClient` callbacks.
+- **MoonOIDC**: `is_valid_client_id_url` and `validate_client_id_metadata_document`
+  implement the draft-03 URL and metadata rules; when
+  `features.clientIdMetadataDocument` is enabled the server fetches an https document on
+  first use and registers the parsed client (feature discovery publishes
+  `client_id_metadata_document_supported: true`).
+- **Divergence**: the registered dynamic client is the in-process cache, so document
+  `Cache-Control`/`Expires` lifetimes, the 100-entry LRU, and the `allowFetch`/`allowClient`
+  callbacks are not modelled; fetch failures simply leave the client unknown.
+- **Evidence**: `s60_wbtest.mbt` (URL rules, metadata validation, discovery member).
+
+---
+
+## D-023 — extraParams accepts null placeholders in JSON configuration
+
+- **Upstream** (`defaults.js#extraParams`): `extraParams` is a Set or object of
+  per-parameter validator functions.
+- **MoonOIDC**: `Provider::new(extra_params~)` takes configured names (no validator
+  callbacks), and the configuration file accepts `extraParams`/`extra_params` as an array
+  of names or an object whose values are `null`. Configured names survive authorization
+  validation, PAR and the interaction view as `Map[String, Json]` values.
+- **Divergence**: function validators cannot be supplied through JSON, so only the
+  configured-name membership filter is implemented.
+- **Evidence**: `s58_wbtest.mbt`.
+
+---
+
+## D-024 — Host-owned network, keys, views and static model surfaces
+
+- **Upstream** exposes callback hooks and model classes for several host concerns:
+  `configuration.jwks` / `fetch`, `interactions.url`, `features.mTLS` certificate
+  callbacks, `features.ciba` notification delivery, `features.fapi` host policies,
+  `features.externalSigningSupport`, `features.resourceIndicators.getResourceServerInfo`,
+  and adapter-backed `InitialAccessToken`/`ResourceServer` models.
+- **MoonOIDC**: the MoonBit engine keeps the protocol decisions and leaves network,
+  signing keys, HTML views and persistence to the host:
+  - signing keys are host-managed files with rotation (`generate_key`/`keys_from_json`)
+    and the `sign` callback emits RS256; configured `jwks`/algorithm inventory is limited
+    to the algorithms this build implements (`RS256`, `HS256`, RSA-OAEP/AES-GCM/CBC);
+  - external fetch is performed by the host (`cmd/server/registration.mbt`) with
+    configurable `fetchResponseBodyLimits`, but a deployment-supplied fetch function is
+    not injected into the library;
+  - interaction views use the local account password form, `/interaction/:uid` and
+    `/auth/:uid` (the default interaction URL), with the interaction URL/policy injectable
+    programmatically (`set_interaction_checks`), not via JSON;
+  - mTLS `tls_client_auth` consumes the trusted proxy's certificate subject; TLS stack
+    certificate handling and `self_signed_tls_client_auth` are out of scope;
+  - CIBA delivery returns `Ping`/`Push` descriptors to the host and the host owns the
+    notification POST/retry/timeout; there is no built-in CIBA approval page;
+  - `InitialAccessToken` is the host environment token/static bearer rather than an
+    adapter-backed model; resource servers are configured as resource URIs with scope
+    validation rather than a per-resource metadata callback;
+  - protocol events are delivered as JSON payloads through `Provider::on`; endpoint
+    error events are not emitted for every route, and the typed model classes are exposed
+    as read-only entity views (`entities.mbt`) with `find_*` helpers.
+- **Decision**: these are accepted host-boundary differences in this MoonBit profile;
+  the protocol-visible behaviour remains covered by the unit tests and the parity registry
+  marks each capability's remaining host-side gap explicitly.
 
 ---
 
@@ -610,3 +724,23 @@ These are known unknowns that need a measurement before they can become entries:
 - Token response member presence (`scope` echo rules, `authorization_details` echo).
 - Error `error_description` text where upstream tests treat it as a contract.
 - Interaction details shape returned to the host.
+
+---
+
+## D-025 — Interaction results use a flattened host-shaped value
+
+- **Upstream** (`types/provider.d.ts#interactionResult`): a result is a nested object
+  `{ login: { accountId, remember, ts, acr, amr }, consent: { grantId }, error,
+  error_description }`, merged with `lastSubmission` at the top level.
+- **MoonOIDC** (`flow.mbt#InteractionResult`): the same fields are carried as a typed
+  `InteractionResult` value with optional `subject`, `consent`, `acr`, `amr`, `error`
+  and `error_description` properties. `AuthorizationServer::interaction_result` stores
+  it with `merge_with_last_submission` merging non-empty fields (an error submission
+  replaces the previous result, as upstream does), returns the resume URL, and
+  `interaction_finished` completes or denies the interaction. `interaction_details`
+  exposes the saved result.
+- **Decision**: accepted host-owned API shape (D-024). The grant id in an upstream
+  consent result is not a host input here because grants are created by the engine when
+  the authorization response is issued.
+- **Evidence**: `s65_wbtest.mbt` (`interactionResult merges submissions and
+  interactionFinished completes`).

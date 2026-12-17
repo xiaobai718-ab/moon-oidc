@@ -110,6 +110,11 @@ test "device pages escape client and user-supplied values" {
 test "request_uri parameters cannot be tampered with at authorize" {
   let client : @oidc.Client = {
     client_id: "demo-web",
+    application_type: "web",
+    client_name: None,
+    grant_types: ["authorization_code"],
+    response_modes: [],
+    default_max_age: None,
     redirect_uris: ["http://127.0.0.1:8080/callback"],
     scopes: ["openid", "profile"],
     response_types: [],
@@ -131,6 +136,12 @@ test "request_uri parameters cannot be tampered with at authorize" {
     userinfo_encrypted_response_enc: None,
     introspection_encrypted_response_alg: None,
     introspection_encrypted_response_enc: None,
+    authorization_signed_response_alg: None,
+    authorization_encrypted_response_alg: None,
+    authorization_encrypted_response_enc: None,
+    request_object_signing_alg: None,
+    default_acr_values: [],
+    require_auth_time: false,
     extra_metadata: Map([]),
     id_token_encrypted_response_enc: None,
   }
@@ -154,8 +165,11 @@ test "request_uri parameters cannot be tampered with at authorize" {
     nonce: Some("nonce"),
     prompt: None,
     max_age: None,
+    acr_values: None,
+    claims: None,
     resources: [],
     authorization_details: [],
+    extra: Map([]),
   }
   let pushed = engine.push_authorization(original, "demo-web").unwrap()
   guard pushed is { "request_uri": String(request_uri), .. } else {
@@ -660,6 +674,11 @@ test "parse_form applies the upstream 56 KiB body cap" {
 fn logout_client() -> @oidc.Client {
   {
     client_id: "demo-web",
+    application_type: "web",
+    client_name: None,
+    grant_types: ["authorization_code"],
+    response_modes: [],
+    default_max_age: None,
     redirect_uris: ["http://127.0.0.1:8080/callback"],
     scopes: ["openid", "profile"],
     response_types: [],
@@ -681,6 +700,12 @@ fn logout_client() -> @oidc.Client {
     userinfo_encrypted_response_enc: None,
     introspection_encrypted_response_alg: None,
     introspection_encrypted_response_enc: None,
+    authorization_signed_response_alg: None,
+    authorization_encrypted_response_alg: None,
+    authorization_encrypted_response_enc: None,
+    request_object_signing_alg: None,
+    default_acr_values: [],
+    require_auth_time: false,
     extra_metadata: Map([]),
     id_token_encrypted_response_enc: None,
   }
@@ -833,12 +858,14 @@ test "userinfo CORS follows the client's redirect origins and upstream profiles"
   let redirects = [
     "http://127.0.0.1:8080/callback", "https://rp.example.com/cb?x=1",
   ]
-  assert_true(cors_origin_allowed("http://127.0.0.1:8080", redirects))
-  assert_true(cors_origin_allowed("https://rp.example.com", redirects))
-  assert_false(cors_origin_allowed("https://evil.example", redirects))
+  let client : @oidc.Client = { ..logout_client(), redirect_uris: redirects, }
+  let provider = @oidc.Provider::new("https://id.example.com", [client]).unwrap()
+  assert_true(provider.allows_cors_origin("http://127.0.0.1:8080", client))
+  assert_true(provider.allows_cors_origin("https://rp.example.com", client))
+  assert_false(provider.allows_cors_origin("https://evil.example", client))
   // Upstream's default clientBasedCORS refuses opaque origins.
-  assert_false(cors_origin_allowed("null", redirects))
-  assert_false(cors_origin_allowed("", redirects))
+  assert_false(provider.allows_cors_origin("null", client))
+  assert_false(provider.allows_cors_origin("", client))
   let preflight = userinfo_preflight_headers(
     "https://rp.example.com",
     Some("GET"),
@@ -917,6 +944,8 @@ test "interaction page renders login and consent forms with an abort link" {
     state: Some("s"),
     redirect_uri: "http://127.0.0.1:8080/callback",
     reasons: ["login_required"],
+    extra: Map([]),
+    result: None,
   }
   let login_page = interaction_page(login)
   assert_true(login_page.contains("action='/interaction/uid-1'"))

@@ -67,10 +67,13 @@ fn recognized_client_metadata() -> Array[String] {
     "redirect_uris", "response_types", "grant_types", "token_endpoint_auth_method",
     "scope", "post_logout_redirect_uris", "backchannel_logout_uri", "client_notification_endpoint",
     "jwks", "jwks_uri", "sector_identifier_uri", "subject_type", "tls_client_auth_subject",
+    "tls_client_auth_subject_dn", "application_type", "response_modes", "default_max_age",
     "client_name", "id_token_encrypted_response_alg", "id_token_encrypted_response_enc",
     "introspection_signed_response_alg", "introspection_encrypted_response_alg",
     "introspection_encrypted_response_enc", "userinfo_signed_response_alg", "userinfo_encrypted_response_alg",
-    "userinfo_encrypted_response_enc",
+    "userinfo_encrypted_response_enc", "authorization_signed_response_alg", "authorization_encrypted_response_alg",
+    "authorization_encrypted_response_enc", "request_object_signing_alg", "default_acr_values",
+    "require_auth_time",
   ]
 }
 
@@ -118,6 +121,19 @@ fn client_metadata_fields(client : Client) -> Map[String, Json] {
   fields["scope"] = Json::string(client.scopes.join(" "))
   fields["token_endpoint_auth_method"] = Json::string(client.auth_method)
   fields["subject_type"] = Json::string(client.subject_type)
+  fields["application_type"] = Json::string(client.application_type)
+  fields["grant_types"] = Json::array(client.grant_types.map(Json::string))
+  if !client.response_modes.is_empty() {
+    fields["response_modes"] = Json::array(
+      client.response_modes.map(Json::string),
+    )
+  }
+  if client.default_max_age is Some(max_age) {
+    fields["default_max_age"] = Json::number(max_age.to_double())
+  }
+  if client.client_name is Some(name) {
+    fields["client_name"] = Json::string(name)
+  }
   if client.sector_identifier_uri is Some(uri) {
     fields["sector_identifier_uri"] = Json::string(uri)
   }

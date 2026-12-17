@@ -12,6 +12,8 @@
 pub(all) struct RequestedClaim {
   name : String
   essential : Bool
+  value : Json?
+  values : Array[Json]
 }
 
 ///|
@@ -68,10 +70,13 @@ fn parse_claim_member(
   }
   let claims : Array[RequestedClaim] = []
   for name, specification in fields {
-    let essential = match specification {
-      Null => false
-      Object(entry) =>
-        match entry.get("essential") {
+    let mut essential = false
+    let mut value : Json? = None
+    let values : Array[Json] = []
+    match specification {
+      Null => ()
+      Object(entry) => {
+        let essential_value = match entry.get("essential") {
           Some(True) => true
           Some(False) => false
           Some(_) =>
@@ -82,6 +87,23 @@ fn parse_claim_member(
             )
           None => false
         }
+        essential = essential_value
+        value = entry.get("value")
+        match entry.get("values") {
+          None => ()
+          Some(Array(items)) =>
+            for item in items {
+              values.push(item)
+            }
+          Some(_) =>
+            return Err(
+              oauth_error(
+                "invalid_request",
+                "invalid claims." + name + ".values type",
+              ),
+            )
+        }
+      }
       _ =>
         return Err(
           oauth_error(
@@ -89,7 +111,7 @@ fn parse_claim_member(
           ),
         )
     }
-    claims.push({ name, essential, })
+    claims.push({ name, essential, value, values, })
   }
   Ok(claims)
 }
@@ -111,7 +133,24 @@ pub fn select_claims(
   }
   for claim in requested {
     match available.get(claim.name) {
-      Some(value) => selected[claim.name] = value
+      Some(value) => {
+        let matches = match claim.value {
+          Some(expected) => value == expected
+          None =>
+            claim.values.is_empty() ||
+            claim.values.any(expected => value == expected)
+        }
+        if matches {
+          selected[claim.name] = value
+        } else if claim.essential {
+          return Err(
+            oauth_error(
+              "invalid_request",
+              "Requested claim value is unavailable: " + claim.name,
+            ),
+          )
+        }
+      }
       None =>
         if claim.essential {
           return Err(
