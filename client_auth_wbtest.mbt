@@ -5,6 +5,11 @@
 fn confidential_client() -> Client {
   {
     client_id: "confidential-app",
+    application_type: "web",
+    client_name: None,
+    grant_types: ["authorization_code"],
+    response_modes: [],
+    default_max_age: None,
     redirect_uris: ["http://127.0.0.1:8082/callback"],
     scopes: ["openid", "profile"],
     response_types: [],
@@ -28,6 +33,12 @@ fn confidential_client() -> Client {
     userinfo_encrypted_response_enc: None,
     introspection_encrypted_response_alg: None,
     introspection_encrypted_response_enc: None,
+    authorization_signed_response_alg: None,
+    authorization_encrypted_response_alg: None,
+    authorization_encrypted_response_enc: None,
+    request_object_signing_alg: None,
+    default_acr_values: [],
+    require_auth_time: false,
     extra_metadata: Map([]),
     id_token_encrypted_response_enc: None,
   }
@@ -112,7 +123,10 @@ test "token endpoint client authentication" {
     provider.authenticate_client("unknown")
     is Err({ error: "invalid_client", .. }),
   )
-  assert_eq(provider.client_auth_methods(), ["none", "client_secret_basic"])
+  assert_eq(provider.client_auth_methods(), [
+    "client_secret_basic", "client_secret_jwt", "client_secret_post", "private_key_jwt",
+    "none",
+  ])
 }
 
 ///|
@@ -214,26 +228,39 @@ test "public clients cannot add a secret and confidential clients cannot omit on
 }
 
 ///|
-test "metadata advertises only the client authentication methods in use" {
+test "metadata advertises configured client authentication methods" {
   let public_only = provider().metadata()
   guard public_only is Object(fields) else { fail("expected metadata") }
-  assert_eq(fields["token_endpoint_auth_methods_supported"], ["none"])
-  let mixed = Provider::new("https://id.example.com", [
-      demo_client(),
-      confidential_client(),
-    ])
-    .unwrap()
-    .metadata()
-  guard mixed is Object(fields) else { fail("expected metadata") }
   assert_eq(fields["token_endpoint_auth_methods_supported"], [
-    "none", "client_secret_basic",
+    "client_secret_basic", "client_secret_jwt", "client_secret_post", "private_key_jwt",
+    "none",
   ])
+  let narrowed = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    client_auth_methods=Some(["none"]),
+  ).unwrap()
+  guard narrowed.metadata() is Object(fields) else { fail("expected metadata") }
+  assert_eq(fields["token_endpoint_auth_methods_supported"], ["none"])
+  assert_true(
+    Provider::new(
+      "https://id.example.com",
+      [confidential_client()],
+      client_auth_methods=Some(["none"]),
+    )
+    is Err(InvalidClient(_)),
+  )
 }
 
 ///|
 fn client_secret_jwt_client() -> Client {
   {
     client_id: "secret-jwt-app",
+    application_type: "web",
+    client_name: None,
+    grant_types: ["authorization_code"],
+    response_modes: [],
+    default_max_age: None,
     redirect_uris: ["http://127.0.0.1:8083/callback"],
     scopes: ["openid"],
     response_types: [],
@@ -255,6 +282,12 @@ fn client_secret_jwt_client() -> Client {
     userinfo_encrypted_response_enc: None,
     introspection_encrypted_response_alg: None,
     introspection_encrypted_response_enc: None,
+    authorization_signed_response_alg: None,
+    authorization_encrypted_response_alg: None,
+    authorization_encrypted_response_enc: None,
+    request_object_signing_alg: None,
+    default_acr_values: [],
+    require_auth_time: false,
     extra_metadata: Map([]),
     id_token_encrypted_response_enc: None,
   }
@@ -264,6 +297,11 @@ fn client_secret_jwt_client() -> Client {
 fn private_key_jwt_client(jwk : Jwk) -> Client {
   {
     client_id: "key-jwt-app",
+    application_type: "web",
+    client_name: None,
+    grant_types: ["authorization_code"],
+    response_modes: [],
+    default_max_age: None,
     redirect_uris: ["http://127.0.0.1:8084/callback"],
     scopes: ["openid"],
     response_types: [],
@@ -285,6 +323,12 @@ fn private_key_jwt_client(jwk : Jwk) -> Client {
     userinfo_encrypted_response_enc: None,
     introspection_encrypted_response_alg: None,
     introspection_encrypted_response_enc: None,
+    authorization_signed_response_alg: None,
+    authorization_encrypted_response_alg: None,
+    authorization_encrypted_response_enc: None,
+    request_object_signing_alg: None,
+    default_acr_values: [],
+    require_auth_time: false,
     extra_metadata: Map([]),
     id_token_encrypted_response_enc: None,
   }
@@ -294,6 +338,11 @@ fn private_key_jwt_client(jwk : Jwk) -> Client {
 fn tls_client_auth_client() -> Client {
   {
     client_id: "mtls-app",
+    application_type: "web",
+    client_name: None,
+    grant_types: ["authorization_code"],
+    response_modes: [],
+    default_max_age: None,
     redirect_uris: ["http://127.0.0.1:8085/callback"],
     scopes: ["openid"],
     response_types: [],
@@ -315,6 +364,12 @@ fn tls_client_auth_client() -> Client {
     userinfo_encrypted_response_enc: None,
     introspection_encrypted_response_alg: None,
     introspection_encrypted_response_enc: None,
+    authorization_signed_response_alg: None,
+    authorization_encrypted_response_alg: None,
+    authorization_encrypted_response_enc: None,
+    request_object_signing_alg: None,
+    default_acr_values: [],
+    require_auth_time: false,
     extra_metadata: Map([]),
     id_token_encrypted_response_enc: None,
   }
@@ -447,7 +502,7 @@ test "client_secret_jwt accepts HS256 and rejects invalid assertions" {
       provider,
       client_id,
       hs256_assertion(
-        assertion_claims(client_id, audience, now, "jti-expired", now - 1),
+        assertion_claims(client_id, audience, now, "jti-expired", now - 20),
         "shared-jwt-key",
       ),
       audience,
@@ -521,16 +576,22 @@ test "client_secret_jwt accepts HS256 and rejects invalid assertions" {
   guard metadata is Object(fields) else { fail("expected metadata") }
   assert_eq(
     fields["token_endpoint_auth_methods_supported"],
-    Json::array([Json::string(client_auth_secret_jwt)]),
+    Json::array([
+      Json::string(client_auth_basic),
+      Json::string(client_auth_secret_jwt),
+      Json::string(client_auth_post),
+      Json::string(client_auth_private_key_jwt),
+      Json::string(client_auth_none),
+    ]),
   )
   assert_eq(
     fields["token_endpoint_auth_signing_alg_values_supported"],
-    Json::array([Json::string("HS256")]),
+    Json::array([Json::string("HS256"), Json::string("RS256")]),
   )
 }
 
 ///|
-test "metadata lists only the signing algorithms of the JWT auth methods in use" {
+test "metadata lists only the signing algorithms of configured JWT auth methods" {
   let (_, jwk) = test_rsa()
   let both = Provider::new("https://id.example.com", [
     client_secret_jwt_client(),
@@ -541,9 +602,11 @@ test "metadata lists only the signing algorithms of the JWT auth methods in use"
     fields["token_endpoint_auth_signing_alg_values_supported"],
     Json::array([Json::string("HS256"), Json::string("RS256")]),
   )
-  let only_key = Provider::new("https://id.example.com", [
-    private_key_jwt_client(jwk),
-  ]).unwrap()
+  let only_key = Provider::new(
+    "https://id.example.com",
+    [private_key_jwt_client(jwk)],
+    client_auth_methods=Some([client_auth_private_key_jwt, client_auth_none]),
+  ).unwrap()
   guard only_key.metadata() is Object(fields) else { fail("expected metadata") }
   assert_eq(
     fields["token_endpoint_auth_signing_alg_values_supported"],
@@ -620,7 +683,7 @@ test "private_key_jwt verifies RS256 against registered JWKS" {
       provider,
       client_id,
       rs256_assertion(
-        assertion_claims(client_id, audience, now, "jti-rsa-exp", now - 1),
+        assertion_claims(client_id, audience, now, "jti-rsa-exp", now - 20),
         key,
         jwk.kid,
       ),
