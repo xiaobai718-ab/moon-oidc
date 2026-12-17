@@ -713,6 +713,17 @@ async fn handle_token_branch(
             )
             return
           }
+          // RFC 9449 §7.1 / upstream errors.js#InvalidDpopProof: a proof that cannot
+          // be accepted is a client error, never a server fault.
+          @oidc.DpopInvalid(message) => {
+            send_json_with_headers(
+              conn,
+              400,
+              { "error": "invalid_dpop_proof", "error_description": message },
+              cors_headers,
+            )
+            return
+          }
           error => raise error
         },
       )

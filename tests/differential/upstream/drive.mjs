@@ -670,6 +670,164 @@ async function observe(base) {
   });
   put('device.pending', { status: devicePending.status, error: json(devicePending.text)?.error ?? '' });
 
+  // ---- CIBA (OpenID Client Initiated Backchannel Authentication) ----
+  const ciba = await request(null, 'POST', `${base}/backchannel`, {
+    body: new URLSearchParams({
+      client_id: 'diff-web',
+      scope: 'openid profile',
+      login_hint: 'diff-user',
+      binding_message: 'diff-42',
+    }).toString(),
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+  });
+  const cibaBody = json(ciba.text);
+  // The differential client is public, and upstream requires a CIBA client to use an
+  // asymmetric auth method, so each deployment answers from its own policy. Record
+  // the answer rather than asserting parity.
+  put('ciba.deployment_answer', {
+    status: ciba.status,
+    has_auth_req_id: typeof cibaBody?.auth_req_id === 'string',
+    error: cibaBody?.error ?? '',
+  });
+  const cibaPoll = await request(null, 'POST', `${base}/token`, {
+    body: new URLSearchParams({
+      grant_type: 'urn:openid:params:grant-type:ciba',
+      auth_req_id: cibaBody?.auth_req_id ?? '',
+      client_id: 'diff-web',
+    }).toString(),
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+  });
+  put('ciba.poll_answer', {
+    status: cibaPoll.status,
+    error: json(cibaPoll.text)?.error ?? '',
+  });
+
+  // ---- token exchange (RFC 8693) ----
+  const exchangeLogin = await obtainCode(base, new Jar());
+  const exchangeTokens = json((await tokenRequest(base, {
+    grant_type: 'authorization_code',
+    code: exchangeLogin.code,
+    redirect_uri: REDIRECT,
+    client_id: 'diff-web',
+    code_verifier: VERIFIER,
+  })).text) ?? {};
+  const exchange = await request(null, 'POST', `${base}/token`, {
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange',
+      subject_token: exchangeTokens.access_token ?? '',
+      subject_token_type: 'urn:ietf:params:oauth:token-type:access_token',
+      client_id: 'diff-web',
+      scope: 'openid',
+    }).toString(),
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+  });
+  const exchangeBody = json(exchange.text);
+  // Upstream v9.16.1 does not ship RFC 8693: token-exchange is shown only as a
+  // `registerGrantType` example in its tests. Record what this deployment answers
+  // instead of treating the two as comparable behaviour.
+  put('token_exchange.deployment_support', {
+    supported: exchange.status === 200,
+    error: exchangeBody?.error ?? '',
+    issued_token_type: exchangeBody?.issued_token_type,
+    has_no_refresh: exchangeBody?.refresh_token === undefined,
+  });
+
+  // ---- dynamic registration management (RFC 7592) ----
+  const registered = json((await request(null, 'POST', `${base}/reg`, {
+    body: JSON.stringify({
+      redirect_uris: ['http://127.0.0.1:8099/managed-cb'],
+      grant_types: ['authorization_code'],
+      response_types: ['code'],
+      token_endpoint_auth_method: 'none',
+    }),
+    headers: { 'content-type': 'application/json' },
+  })).text);
+  put('registration.issued_token', {
+    has_client_id: typeof registered?.client_id === 'string',
+    has_registration_access_token:
+      typeof registered?.registration_access_token === 'string',
+  });
+  if (registered?.registration_access_token) {
+    const read = await request(null, 'GET', `${base}/reg/${registered.client_id}`, {
+      headers: { authorization: `Bearer ${registered.registration_access_token}` },
+    });
+    const readBody = json(read.text);
+    put('registration.read', {
+      status: read.status,
+      client_id_matches: readBody?.client_id === registered.client_id,
+      redirect_uris: readBody?.redirect_uris,
+    });
+    const unauth = await request(null, 'GET', `${base}/reg/${registered.client_id}`);
+    put('registration.read_unauthenticated', {
+      status: unauth.status,
+      error: json(unauth.text)?.error ?? '',
+    });
+    const updated = await request(null, 'PUT', `${base}/reg/${registered.client_id}`, {
+      // RFC 7592 §2.2: an update carries the client_id, which must match the
+      // authenticated registration.
+      body: JSON.stringify({
+        client_id: registered.client_id,
+        redirect_uris: ['http://127.0.0.1:8099/managed-cb'],
+        grant_types: ['authorization_code'],
+        response_types: ['code'],
+        token_endpoint_auth_method: 'none',
+        client_name: 'updated name',
+      }),
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${registered.registration_access_token}`,
+      },
+    });
+    const updatedBody = json(updated.text);
+    put('registration.update', {
+      status: updated.status,
+      client_name: updatedBody?.client_name,
+      rotated_token: updatedBody?.registration_access_token !== undefined,
+    });
+    // Upstream rotates the registration access token on update by default, so the
+    // follow-up management calls use whatever the update response carried.
+    const managementToken = updatedBody?.registration_access_token
+      ?? registered.registration_access_token;
+    const deleted = await request(null, 'DELETE', `${base}/reg/${registered.client_id}`, {
+      headers: { authorization: `Bearer ${managementToken}` },
+    });
+    put('registration.delete', { status: deleted.status });
+    const afterDelete = await request(null, 'GET', `${base}/reg/${registered.client_id}`, {
+      headers: { authorization: `Bearer ${managementToken}` },
+    });
+    put('registration.read_after_delete', {
+      status: afterDelete.status,
+      error: json(afterDelete.text)?.error ?? '',
+    });
+  }
+
+  // ---- JAR (RFC 9101 signed request object) ----
+  // A public client has no signing key, so a signed request object must be refused.
+  const jarUnsigned = await request(null, 'GET', `${base}/auth?${new URLSearchParams({
+    client_id: 'diff-web',
+    request: 'not-a-jwt',
+  })}`);
+  put('jar.malformed_request_object', {
+    status: jarUnsigned.status,
+    error: json(jarUnsigned.text)?.error ?? '',
+  });
+
+  // ---- DPoP ----
+  const dpopBad = await request(null, 'POST', `${base}/token`, {
+    body: new URLSearchParams({
+      grant_type: 'client_credentials',
+      client_id: 'diff-web',
+    }).toString(),
+    headers: {
+      'content-type': 'application/x-www-form-urlencoded',
+      dpop: 'not-a-proof',
+    },
+  });
+  put('dpop.malformed_proof', {
+    status: dpopBad.status,
+    error: json(dpopBad.text)?.error ?? '',
+  });
+
   // ---- end_session ----
   const logoutJar = new Jar();
   const logoutLogin = await obtainCode(base, logoutJar, { extra: [['prompt', 'login']] });

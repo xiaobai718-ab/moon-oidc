@@ -11,8 +11,8 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 
 | status | count |
 | --- | --- |
-| verified | 27 |
-| implemented-unverified | 95 |
+| verified | 30 |
+| implemented-unverified | 92 |
 | partial | 0 |
 | missing | 0 |
 | blocked | 0 |
@@ -22,12 +22,12 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 
 | dimension | total | verified | implemented-unverified | partial | missing | blocked |
 | --- | --- | --- | --- | --- | --- | --- |
-| feature | 29 | 2 | 27 | 0 | 0 | 0 |
-| endpoint | 17 | 14 | 3 | 0 | 0 | 0 |
+| feature | 29 | 3 | 26 | 0 | 0 | 0 |
+| endpoint | 17 | 15 | 2 | 0 | 0 | 0 |
 | grant | 6 | 4 | 2 | 0 | 0 | 0 |
 | response_mode | 5 | 2 | 3 | 0 | 0 | 0 |
 | response_type | 4 | 0 | 4 | 0 | 0 | 0 |
-| model | 17 | 2 | 15 | 0 | 0 | 0 |
+| model | 17 | 3 | 14 | 0 | 0 | 0 |
 | adapter | 2 | 0 | 2 | 0 | 0 | 0 |
 | config | 29 | 3 | 26 | 0 | 0 | 0 |
 | api | 10 | 0 | 10 | 0 | 0 | 0 |
@@ -53,7 +53,7 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | `feature.mTLS` | stable | **implemented-unverified** | lib/helpers/features.js#mTLS; lib/helpers/client_auth.js | tls_client_auth via trusted proxy header, certificate-bound tokens (client_auth.mbt) | Proxy-header tls_client_auth and RFC 8705 certificate-bound tokens are implemented; self_signed_tls_client_auth and TLS stack certificate handling are out of scope per D-024. |
 | `feature.pushedAuthorizationRequests` | stable | **implemented-unverified** | lib/helpers/features.js#pushedAuthorizationRequests; lib/actions/authorization/pushed_authorization_requests.js | POST /par, request_uri (par.mbt, cmd/server/main.mbt) |  |
 | `feature.registration` | stable | **implemented-unverified** | lib/helpers/features.js#registration; lib/actions/registration.js | POST /register (registration.mbt, cmd/server/registration.mbt) |  |
-| `feature.registrationManagement` | stable | **implemented-unverified** | lib/helpers/features.js#registrationManagement; lib/actions/registration.js | GET/PUT/DELETE /register/:id (registration.mbt, cmd/server/registration.mbt) |  |
+| `feature.registrationManagement` | stable | **verified** | lib/helpers/features.js#registrationManagement; lib/actions/registration.js | GET/PUT/DELETE /register/:id (registration.mbt, cmd/server/registration.mbt) |  |
 | `feature.requestObjects` | stable | **implemented-unverified** | lib/helpers/features.js#requestObjects; lib/actions/authorization/process_request_object.js | request= signed/encrypted JWT (request_object.mbt, request_encryption.mbt) |  |
 | `feature.resourceIndicators` | stable | **implemented-unverified** | lib/helpers/features.js#resourceIndicators; lib/actions/authorization/scopes.js | resource parameter, audience handling (flow.mbt, config.mbt) |  |
 | `feature.richAuthorizationRequests` | stable | **implemented-unverified** | lib/helpers/features.js#richAuthorizationRequests | openid_credential plus configured features.richAuthorizationRequests.types (authorization.mbt, flow.mbt, config.mbt, config_file.mbt) | Deployment-defined authorization_details types are accepted opaquely and returned on tokens; an optional Provider::new(rar_validator~) callback can validate each detail. |
@@ -83,7 +83,7 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | `endpoint.introspection` | stable | **verified** | lib/actions/introspection.js | POST /introspect with Accept-negotiated RFC 9701 JWT responses (flow.mbt, introspection.mbt, cmd/server/main.mbt) |  |
 | `endpoint.par` | stable | **verified** | lib/actions/authorization/pushed_authorization_requests.js | POST /par (par.mbt, cmd/server/main.mbt) |  |
 | `endpoint.device_authorization` | stable | **verified** | lib/actions/authorization/device.js | POST /device_authorization, GET/POST /device (device.mbt, cmd/server/main.mbt) |  |
-| `endpoint.backchannel_authentication` | stable | **implemented-unverified** | lib/actions/authorization/ciba.js | POST /bc-authorize (ciba.mbt, cmd/server/main.mbt) |  |
+| `endpoint.backchannel_authentication` | stable | **verified** | lib/actions/authorization/ciba.js | POST /bc-authorize (ciba.mbt, cmd/server/main.mbt) |  |
 | `endpoint.end_session` | stable | **verified** | lib/actions/end_session.js | GET /session/end, POST /session/end/confirm, GET /session/end/success (flow.mbt, cmd/server/main.mbt, cmd/server/logout.mbt) | The endpoint now serves the upstream three-step flow: GET end_session validates and renders the confirmation form, POST /session/end/confirm performs the logout and redirects 303, and GET /session/end/success renders the post-logout page. Logged-out requests auto-submit the confirmation form. |
 | `endpoint.credential` | experimental | **implemented-unverified** | lib/actions/credential.js; /.well-known/openid-credential-issuer | POST /credential, /.well-known/openid-credential-issuer (vci.mbt, cmd/server/main.mbt) |  |
 | `endpoint.challenge` | experimental | **implemented-unverified** | lib/actions/challenge.js (attestClientAuth or openid4vci) | POST /challenge with OAuth-Client-Attestation-Challenge (and DPoP-Nonce when required) (challenge.mbt, cmd/server/main.mbt) | Mounted when features.attestClientAuth is enabled; c_nonce for openid4vci is not published by this build. |
@@ -134,7 +134,7 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | `model.BackchannelAuthenticationRequest` | stable | **implemented-unverified** | lib/models/backchannel_authentication_request.js | ciba request record (ciba.mbt) |  |
 | `model.PushedAuthorizationRequest` | stable | **implemented-unverified** | lib/models/pushed_authorization_request.js | par request store record (par.mbt) |  |
 | `model.ReplayDetection` | stable | **implemented-unverified** | lib/models/replay_detection.js | jti/dpop replay store keys (client_auth.mbt, dpop.mbt) |  |
-| `model.RegistrationAccessToken` | stable | **implemented-unverified** | lib/models/registration_access_token.js | token_hash on the dynamic record with rotate_registration_access_token and features.registrationManagement.rotateRegistrationAccessToken (registration.mbt, cmd/server/registration.mbt, features.mbt) | Registration access tokens are stored hashed; PUT rotates the token by default (configurable) and the update response returns the new token. The upstream model has no default expiry either. |
+| `model.RegistrationAccessToken` | stable | **verified** | lib/models/registration_access_token.js | token_hash on the dynamic record with rotate_registration_access_token and features.registrationManagement.rotateRegistrationAccessToken (registration.mbt, cmd/server/registration.mbt, features.mbt) | Registration access tokens are stored hashed; PUT rotates the token by default (configurable) and the update response returns the new token. The upstream model has no default expiry either. |
 | `model.InitialAccessToken` | stable | **implemented-unverified** | lib/models/initial_access_token.js | MOON_OIDC_INITIAL_ACCESS_TOKEN env check (cmd/server/registration.mbt) | The host compares MOON_OIDC_INITIAL_ACCESS_TOKEN as a static initial access bearer; adapter-backed lifecycle models are a host boundary documented in D-024. |
 | `model.IdToken` | stable | **verified** | lib/models/id_token.js | claims map + seal_id_token (flow.mbt) |  |
 | `model.Claims` | stable | **implemented-unverified** | lib/models/claims.js | configuration.claims scope mapping + RequestedClaim value/values filtering (account.mbt, claims.mbt, config.mbt, config_file.mbt, flow.mbt) | Provider::new(claims~, global_claims~) and the configuration claims table define scope-to-claim mappings; the engine releases only mapped claims and filters value/values requests. |

@@ -297,7 +297,7 @@
         ],
         "entry": "GET/PUT/DELETE /register/:id"
       },
-      "status": "implemented-unverified"
+      "status": "verified"
     },
     {
       "id": "feature.requestObjects",
@@ -715,7 +715,7 @@
         ],
         "entry": "POST /bc-authorize"
       },
-      "status": "implemented-unverified"
+      "status": "verified"
     },
     {
       "id": "endpoint.end_session",
@@ -1203,7 +1203,7 @@
         ],
         "entry": "token_hash on the dynamic record with rotate_registration_access_token and features.registrationManagement.rotateRegistrationAccessToken"
       },
-      "status": "implemented-unverified"
+      "status": "verified"
     },
     {
       "id": "model.InitialAccessToken",

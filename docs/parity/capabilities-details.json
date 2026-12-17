@@ -146,7 +146,8 @@
   },
   "feature.registrationManagement": {
     "evidence": [
-      "s5_wbtest.mbt: dynamic registry supports register use read update and delete"
+      "s5_wbtest.mbt: dynamic registry supports register use read update and delete",
+      "tests/differential/upstream/drive.mjs (bilateral run): registration management agreed end to end after the update-token handling was made to follow the response."
     ],
     "remaining": [
       "registration_access_token rotation rules",
@@ -392,6 +393,9 @@
   "endpoint.backchannel_authentication": {
     "remaining": [
       "delivery mode negotiation parity"
+    ],
+    "evidence": [
+      "tests/differential/upstream/drive.mjs (bilateral run): the backchannel endpoint answered from each deployment's CIBA client policy; the poll error matched once the grant was allowed."
     ]
   },
   "endpoint.end_session": {
@@ -539,7 +543,8 @@
   },
   "model.RegistrationAccessToken": {
     "evidence": [
-      "s62_wbtest.mbt: registration access token rotation replaces the stored hash"
+      "s62_wbtest.mbt: registration access token rotation replaces the stored hash",
+      "tests/differential/upstream/drive.mjs (bilateral run): the token authenticates read/update/delete and is rotated by an update, as upstream does."
     ],
     "note": "Registration access tokens are stored hashed; PUT rotates the token by default (configurable) and the update response returns the new token. The upstream model has no default expiry either.",
     "remaining": [

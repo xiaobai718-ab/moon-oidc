@@ -45,6 +45,7 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 | D-033 | device authorization echoed `interval`/`scope`, upstream echoes neither | fixed | medium |
 | D-034 | introspection refused a public client instead of answering `active: false` | fixed | medium |
 | D-035 | the interaction page is rendered instead of redirecting to `/interaction/:uid` | fixed | high |
+| D-036 | a malformed request object is answered locally instead of through the client redirect | open | medium |
 
 ---
 
@@ -1015,3 +1016,27 @@ rather than by reading source alone.
   observations now agree (both `303`), and a full manual walk — `/auth` → 303 →
   `/interaction/:uid` 200 → POST → 303 to the client with a code — completes. The suite is
   388/388.
+
+---
+
+## D-036 — A malformed request object is answered locally
+
+- **Upstream** (`lib/actions/authorization/process_request_object.js`,
+  `lib/helpers/errors.js#InvalidRequestObject`): a `request` parameter that cannot be
+  parsed is `invalid_request_object`, delivered through the client's registered
+  `redirect_uri` like every other authorization error.
+- **MoonOIDC** (`cmd/server/main_part2.mbt#resolve_authorization_request`): the request
+  object is opened before the engine sees the request, and a failure raises `BadInput`,
+  which the host answers locally as `400`.
+- **How observed**: `jar.malformed_request_object` in the differential run — upstream
+  `303` with `error=invalid_request_object` on the callback, MoonOIDC `400`.
+- **Reproduction**: `GET /auth?client_id=<public client>&request=not-a-jwt`.
+- **Status**: **open**. The fix is to let the failure carry the trusted client so it can be
+  reported through `AuthorizationServer::reported`, which already seals JARM responses
+  correctly. That means moving request-object resolution behind the point where the client
+  is trusted, or returning a typed failure from it; either way it touches the host's
+  authorization entry point, so it is a separate slice.
+- **Impact**: a client that follows the redirect sees the error either way; a client
+  asserting on the status code sees the difference.
+
+---

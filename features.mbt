@@ -38,6 +38,8 @@ pub fn Features::default() -> Features {
     pushed_authorization_requests: true,
     registration: true,
     registration_management: true,
+    // Upstream defaults this to true: an update rotates the registration access token
+    // (lib/helpers/defaults.js#features.registrationManagement).
     registration_rotate_access_token: true,
     rp_initiated_logout: true,
     backchannel_logout: true,

@@ -61,6 +61,9 @@ const configuration = {
       grant_types: [
         'authorization_code', 'refresh_token', 'client_credentials',
         'urn:ietf:params:oauth:grant-type:device_code',
+        // CIBA is deliberately not registered here: upstream requires a CIBA client to
+        // use an asymmetric auth method, and the differential client is public. The
+        // CIBA observations therefore record each deployment's own answer.
       ],
       response_types: ['code', 'code id_token'],
       // A public client, matching the MoonOIDC differential config: the comparison is
