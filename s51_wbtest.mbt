@@ -17,10 +17,11 @@ test "discovery publishes upstream boolean and endpoint-auth members" {
     "form_post", "fragment", "query", "web_message", "jwt", "query.jwt", "fragment.jwt",
     "form_post.jwt", "web_message.jwt",
   ])
-  // No client uses a JWT authentication method here, so upstream leaves the
-  // signing-algorithm member out entirely.
-  assert_false(
-    fields.contains("token_endpoint_auth_signing_alg_values_supported"),
+  // The default clientAuthMethods include the JWT methods, so the algorithm
+  // member is published from the default enabledJWA list.
+  assert_eq(
+    fields["token_endpoint_auth_signing_alg_values_supported"],
+    Json::array([Json::string("HS256"), Json::string("RS256")]),
   )
 }
 
