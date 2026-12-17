@@ -52,6 +52,10 @@ priv struct CibaRequest {
   delivery : String
   notification_token : String?
   resources : Array[String]
+  acr : String?
+  amr : Array[String]
+  session_uid : String?
+  rar : Array[Json]
 }
 
 ///|
@@ -81,6 +85,18 @@ fn ciba_entry(request : CibaRequest) -> Json {
   fields["delivery"] = Json::string(request.delivery)
   if request.notification_token is Some(token) {
     fields["notification_token"] = Json::string(token)
+  }
+  if request.acr is Some(acr) {
+    fields["acr"] = Json::string(acr)
+  }
+  if !request.amr.is_empty() {
+    fields["amr"] = Json::array(request.amr.map(Json::string))
+  }
+  if request.session_uid is Some(session_uid) {
+    fields["session_uid"] = Json::string(session_uid)
+  }
+  if !request.rar.is_empty() {
+    fields["rar"] = Json::array(request.rar)
   }
   write_resources(fields, request.resources)
   Json::object(fields)
@@ -125,6 +141,30 @@ fn ciba_restore(json : Json) -> CibaRequest? {
     { "notification_token": String(value), .. } => Some(value)
     _ => None
   }
+  let acr = match json {
+    { "acr": String(value), .. } => Some(value)
+    _ => None
+  }
+  let amr : Array[String] = match json {
+    { "amr": Array(items), .. } => {
+      let values : Array[String] = []
+      for item in items {
+        if item is String(value) {
+          values.push(value)
+        }
+      }
+      values
+    }
+    _ => []
+  }
+  let session_uid = match json {
+    { "session_uid": String(value), .. } => Some(value)
+    _ => None
+  }
+  let rar : Array[Json] = match json {
+    { "rar": Array(items), .. } => items
+    _ => []
+  }
   Some({
     client_id,
     scopes,
@@ -138,6 +178,10 @@ fn ciba_restore(json : Json) -> CibaRequest? {
     delivery,
     notification_token,
     resources: read_resources(json),
+    acr,
+    amr,
+    session_uid,
+    rar,
   })
 }
 
@@ -267,6 +311,10 @@ pub fn AuthorizationServer::backchannel_authenticate(
     delivery,
     notification_token: client_notification_token,
     resources,
+    acr: None,
+    amr: [],
+    session_uid: None,
+    rar: [],
   }
   (self.store.put)(ciba_key(auth_req_id), ciba_entry(request))
   Ok({
@@ -341,6 +389,10 @@ pub fn AuthorizationServer::ciba_approve(
   subject : String,
   auth_time : Int64,
   consent~ : Bool,
+  acr~ : String? = None,
+  amr~ : Array[String] = [],
+  session_uid~ : String? = None,
+  rar~ : Array[Json] = [],
 ) -> Result[CibaDelivery, OAuthError] {
   let request = match (self.store.get)(ciba_key(auth_req_id)) {
     Some(record) =>
@@ -375,6 +427,10 @@ pub fn AuthorizationServer::ciba_approve(
       status: "approved",
       subject: Some(subject),
       auth_time: Some(auth_time),
+      acr,
+      amr: amr.copy(),
+      session_uid,
+      rar: rar.copy(),
     }
   } else {
     { ..request, status: "denied", subject: None, auth_time: None, }
@@ -414,6 +470,10 @@ pub fn AuthorizationServer::ciba_approve(
         None,
         None,
         request.resources,
+        acr=updated.acr,
+        amr=updated.amr,
+        sid=updated.session_uid,
+        rar=updated.rar,
       ) {
       Ok(tokens) => tokens
       Err(error) => return Err(error)
@@ -439,6 +499,9 @@ pub fn AuthorizationServer::ciba_token(
   client_assertion~ : String? = None,
   client_assertion_type~ : String? = None,
   tls_client_subject~ : String? = None,
+  attestation~ : String? = None,
+  attestation_pop~ : String? = None,
+  dpop_proof~ : String? = None,
   dpop_jkt~ : String? = None,
   mtls_cert~ : String? = None,
 ) -> Result[Json, OAuthError] {
@@ -449,6 +512,10 @@ pub fn AuthorizationServer::ciba_token(
       assertion=client_assertion,
       assertion_type=client_assertion_type,
       tls_subject=tls_client_subject,
+      attestation~,
+      attestation_pop~,
+      dpop_jkt~,
+      dpop_proof~,
       audience=self.provider.issuer() + "/token",
       now=(self.clock)(),
     ) {
@@ -537,6 +604,10 @@ pub fn AuthorizationServer::ciba_token(
         dpop_jkt,
         self.bound_cert(mtls_cert),
         current.resources,
+        acr=current.acr,
+        amr=current.amr,
+        sid=current.session_uid,
+        rar=current.rar,
       )
     }
   }
