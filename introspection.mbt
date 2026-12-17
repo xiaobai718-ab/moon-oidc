@@ -62,7 +62,10 @@ pub fn AuthorizationServer::introspect_response(
     return Ok(Plain(answer))
   }
   let alg = signed_alg.unwrap_or("RS256")
-  guard introspection_signing_alg_values().contains(alg) else {
+  guard self.provider
+    .enabled_jwa()
+    .introspection_signing_alg_values()
+    .contains(alg) else {
     return Err(
       oauth_error("server_error", "Unsupported introspection signing algorithm"),
     )
