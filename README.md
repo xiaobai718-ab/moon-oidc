@@ -6,7 +6,22 @@
 
 MoonBit 原生 OAuth 2.0 / OpenID Connect 授权服务器，主要移植参考：[node-oidc-provider](https://github.com/panva/node-oidc-provider)。
 
-**当前状态：M1–M5 已实现。** 登录与授权同意、一次性授权码 + PKCE S256、RS256 ID Token、Access Token、Discovery/JWKS/UserInfo、可配置多客户端（public/confidential）与多账号、PBKDF2 密码记录、文件持久化与可重启的密钥连续性、Refresh Token 轮换与重放撤销、撤销/内省端点、浏览器会话 SSO 与 RP 发起退出，以及两个真实回调示例应用与 Authlib 第三方客户端互操作。
+**当前状态：目标为 node-oidc-provider v9.16.1 的功能与行为移植，并按上游实测校验。**
+
+能力清单、状态与缺口以 [`docs/parity/PARITY.md`](docs/parity/PARITY.md)（由 `docs/parity/capabilities.json` 渲染）为准：122 项能力中 **27 项已 `verified`**，其余为 `implemented-unverified`，没有 `missing`/`partial`/`blocked`。行为差异见 [`docs/parity/DIVERGENCES.md`](docs/parity/DIVERGENCES.md)，当前没有 open 或 in-progress 条目。
+
+`verified` 的含义是与真实上游实测比对过，而不是“文件存在”。做法是 `tests/differential/upstream/`：`server.mjs` 以与 MoonOIDC 相同的逻辑配置启动 `oidc-provider@9.16.1`（commit `6b5d64a`），`drive.mjs` 用同一套步骤分别打两边并逐成员比对：
+
+```sh
+node tests/differential/upstream/server.mjs &
+node tests/differential/upstream/drive.mjs --base http://127.0.0.1:43202 --out upstream.json
+node tests/differential/upstream/drive.mjs --base http://127.0.0.1:43181 --out moonoidc.json
+node tests/differential/upstream/drive.mjs --compare upstream.json moonoidc.json
+```
+
+双边比对目前 64 项观测中 54 项一致；其余是上游对不可信客户端返回 HTML 错误页、部署配置差异（密钥清单、RAR types、encryption 成员）以及已记录的 access token 默认格式差异（D-020）。
+
+功能覆盖：登录与授权同意、一次性授权码 + PKCE S256、RS256 ID Token、JWT/不透明 Access Token、Discovery/JWKS/UserInfo、可配置多客户端（public/confidential）与多账号、PBKDF2 密码记录、文件持久化与可重启的密钥连续性、Refresh Token 轮换与重放撤销、撤销/内省端点、浏览器会话 SSO 与 RP 发起退出、PAR、JAR、动态注册、device、CIBA、token exchange、DPoP、mTLS 绑定、JWE、JARM、OID4VCI，以及两个真实回调示例应用与 Authlib 第三方客户端互操作。
 
 ## 一条命令复现客户端案例
 
