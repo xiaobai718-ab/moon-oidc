@@ -193,7 +193,8 @@ fn parse_features(fields : Map[String, Json]) -> Result[Features, ConfigError] {
   let known = [
     "userinfo", "introspection", "revocation", "deviceFlow", "ciba", "pushedAuthorizationRequests",
     "registration", "registrationManagement", "rpInitiatedLogout", "backchannelLogout",
-    "jwtUserinfo", "jwtIntrospection", "webMessageResponseMode",
+    "jwtUserinfo", "jwtIntrospection", "webMessageResponseMode", "attestClientAuth",
+    "clientIdMetadataDocument", "openid4vci", "richAuthorizationRequests",
   ]
   for name, _ in table {
     guard known.contains(name) else {
@@ -233,6 +234,22 @@ fn parse_features(fields : Map[String, Json]) -> Result[Features, ConfigError] {
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  let registration_rotate_access_token = match
+    table.get("registrationManagement") {
+    Some(Object(entry)) =>
+      match entry.get("rotateRegistrationAccessToken") {
+        None => true
+        Some(True) => true
+        Some(False) => false
+        Some(_) =>
+          return Err(
+            InvalidConfig(
+              "features.registrationManagement.rotateRegistrationAccessToken must be a boolean",
+            ),
+          )
+      }
+    _ => true
+  }
   let rp_initiated_logout = match read("rpInitiatedLogout") {
     Ok(value) => value
     Err(error) => return Err(error)
@@ -253,6 +270,33 @@ fn parse_features(fields : Map[String, Json]) -> Result[Features, ConfigError] {
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  let attest_client_auth = match read("attestClientAuth") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let attest_additional_security_signal = match table.get("attestClientAuth") {
+    Some(Object(entry)) =>
+      match entry.get("additionalSecuritySignal") {
+        None | Some(False) => "false"
+        Some(String(value)) if value == "optional" || value == "required" =>
+          value
+        Some(_) =>
+          return Err(
+            InvalidConfig(
+              "features.attestClientAuth.additionalSecuritySignal must be false, optional, or required",
+            ),
+          )
+      }
+    _ => "false"
+  }
+  let client_id_metadata_document = match read("clientIdMetadataDocument") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let openid4vci = match read("openid4vci") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
   match
     Features::new(
       userinfo~,
@@ -263,11 +307,16 @@ fn parse_features(fields : Map[String, Json]) -> Result[Features, ConfigError] {
       pushed_authorization_requests~,
       registration~,
       registration_management~,
+      registration_rotate_access_token=Some(registration_rotate_access_token),
       rp_initiated_logout~,
       backchannel_logout~,
       jwt_userinfo~,
       jwt_introspection~,
       web_message_response_mode~,
+      attest_client_auth~,
+      attest_additional_security_signal=Some(attest_additional_security_signal),
+      client_id_metadata_document~,
+      openid4vci~,
     ) {
     Ok(features) => Ok(features)
     Err(reason) => Err(InvalidConfig(reason))
@@ -504,10 +553,58 @@ fn parse_extra_client_metadata(
 }
 
 ///|
+/// Parse the optional `clientDefaults` table (upstream `configuration.clientDefaults`).
+fn parse_client_defaults(
+  fields : Map[String, Json],
+) -> Result[ClientDefaults, ConfigError] {
+  let default = ClientDefaults::default()
+  let table = match fields.get("clientDefaults") {
+    None =>
+      match fields.get("client_defaults") {
+        None => return Ok(default)
+        Some(Object(table)) => table
+        Some(_) =>
+          return Err(InvalidConfig("client_defaults must be an object"))
+      }
+    Some(Object(table)) => table
+    Some(_) => return Err(InvalidConfig("clientDefaults must be an object"))
+  }
+  let auth_method = match optional_string(table, "token_endpoint_auth_method") {
+    Ok(Some(value)) => value
+    Ok(None) => default.token_endpoint_auth_method
+    Err(error) => return Err(error)
+  }
+  let response_types = match table.get("response_types") {
+    None => default.response_types.copy()
+    Some(Array(_)) =>
+      match require_string_array(table, "response_types") {
+        Ok(values) => values
+        Err(error) => return Err(error)
+      }
+    Some(_) =>
+      return Err(
+        InvalidConfig("clientDefaults.response_types must be an array"),
+      )
+  }
+  let grant_types = match table.get("grant_types") {
+    None => default.grant_types.copy()
+    Some(Array(_)) =>
+      match require_string_array(table, "grant_types") {
+        Ok(values) => values
+        Err(error) => return Err(error)
+      }
+    Some(_) =>
+      return Err(InvalidConfig("clientDefaults.grant_types must be an array"))
+  }
+  Ok({ token_endpoint_auth_method: auth_method, response_types, grant_types, })
+}
+
+///|
 fn parse_clients(
   fields : Map[String, Json],
   extra_properties~ : Array[String] = [],
   subject_types~ : Array[String] = ["public"],
+  client_defaults~ : ClientDefaults = ClientDefaults::default(),
 ) -> Result[Array[Client], ConfigError] {
   let clients : Array[Client] = []
   match fields.get("clients") {
@@ -529,17 +626,64 @@ fn parse_clients(
           Ok(value) => value
           Err(error) => return Err(error)
         }
-        // Upstream client metadata response_types: a client may restrict itself
-        // to a subset of the deployment's configured response types.
-        let client_response_types = match
-          optional_string_array(entry, "response_types") {
+        let application_type = match
+          optional_string(entry, "application_type") {
+          Ok(Some(value)) => value
+          Ok(None) => "web"
+          Err(error) => return Err(error)
+        }
+        guard application_type == "web" || application_type == "native" else {
+          return Err(InvalidConfig("application_type must be web or native"))
+        }
+        let client_name = match optional_string(entry, "client_name") {
           Ok(value) => value
           Err(error) => return Err(error)
+        }
+        let grant_types = match entry.get("grant_types") {
+          None => client_defaults.grant_types.copy()
+          Some(_) =>
+            match optional_string_array(entry, "grant_types") {
+              Ok(value) => value
+              Err(error) => return Err(error)
+            }
+        }
+        guard !grant_types.is_empty() &&
+          grant_types.all(item => !item.is_empty()) else {
+          return Err(InvalidConfig("grant_types must not be empty"))
+        }
+        let response_modes = match
+          optional_string_array(entry, "response_modes") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        guard response_modes.all(item => !item.is_empty()) else {
+          return Err(InvalidConfig("response_modes must not be empty strings"))
+        }
+        let default_max_age = match entry.get("default_max_age") {
+          None => None
+          Some(Number(value, ..)) =>
+            if value >= 0.0 {
+              Some(value.to_int64())
+            } else {
+              return Err(InvalidConfig("default_max_age must not be negative"))
+            }
+          Some(_) =>
+            return Err(InvalidConfig("default_max_age must be a number"))
+        }
+        // Upstream client metadata response_types: a client may restrict itself
+        // to a subset of the deployment's configured response types.
+        let client_response_types = match entry.get("response_types") {
+          None => client_defaults.response_types.copy()
+          Some(_) =>
+            match optional_string_array(entry, "response_types") {
+              Ok(value) => value
+              Err(error) => return Err(error)
+            }
         }
         let auth_method = match
           optional_string(entry, "token_endpoint_auth_method") {
           Ok(Some(auth_method_value)) => auth_method_value
-          Ok(None) => client_auth_none
+          Ok(None) => client_defaults.token_endpoint_auth_method
           Err(error) => return Err(error)
         }
         // Upstream client metadata subject_type: its default is pairwise only
@@ -573,7 +717,12 @@ fn parse_clients(
         }
         let tls_client_subject = match
           optional_string(entry, "tls_client_auth_subject") {
-          Ok(value) => value
+          Ok(Some(value)) => Some(value)
+          Ok(None) =>
+            match optional_string(entry, "tls_client_auth_subject_dn") {
+              Ok(value) => value
+              Err(error) => return Err(error)
+            }
           Err(error) => return Err(error)
         }
         let backchannel_logout_uri = match
@@ -633,6 +782,36 @@ fn parse_clients(
           Ok(value) => value
           Err(error) => return Err(error)
         }
+        let request_object_signing_alg = match
+          optional_string(entry, "request_object_signing_alg") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        let authorization_signed_response_alg = match
+          optional_string(entry, "authorization_signed_response_alg") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        let authorization_encrypted_response_alg = match
+          optional_string(entry, "authorization_encrypted_response_alg") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        let authorization_encrypted_response_enc = match
+          optional_string(entry, "authorization_encrypted_response_enc") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        let default_acr_values = match
+          optional_string_array(entry, "default_acr_values") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        let require_auth_time = match
+          require_bool(entry, "require_auth_time", default=false) {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
         // Upstream extraClientMetadata: a listed extra property on a configured
         // client is kept verbatim; anything unlisted is ignored.
         let extra_metadata : Map[String, Json] = Map([])
@@ -643,6 +822,11 @@ fn parse_clients(
         }
         clients.push({
           client_id,
+          application_type,
+          client_name,
+          grant_types,
+          response_modes,
+          default_max_age,
           redirect_uris,
           scopes,
           response_types: client_response_types,
@@ -665,6 +849,12 @@ fn parse_clients(
           userinfo_encrypted_response_enc,
           introspection_encrypted_response_alg,
           introspection_encrypted_response_enc,
+          authorization_signed_response_alg,
+          authorization_encrypted_response_alg,
+          authorization_encrypted_response_enc,
+          request_object_signing_alg,
+          default_acr_values,
+          require_auth_time,
           extra_metadata,
         })
       }
@@ -941,11 +1131,188 @@ pub fn load_config(
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  let formats = match parse_formats(fields) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let enabled_jwa = match parse_enabled_jwa(fields) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let extra_params = match parse_extra_params(fields) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let clock_tolerance : Int64 = match fields.get("clockTolerance") {
+    None =>
+      match fields.get("clock_tolerance") {
+        None => 15L
+        Some(Number(value, ..)) =>
+          if value == value.round() && value >= 0.0 {
+            value.to_int64()
+          } else {
+            return Err(
+              InvalidConfig("clockTolerance must be a non-negative number"),
+            )
+          }
+        Some(_) => return Err(InvalidConfig("clockTolerance must be a number"))
+      }
+    Some(Number(value, ..)) =>
+      if value == value.round() && value >= 0.0 {
+        value.to_int64()
+      } else {
+        return Err(
+          InvalidConfig("clockTolerance must be a non-negative number"),
+        )
+      }
+    Some(_) => return Err(InvalidConfig("clockTolerance must be a number"))
+  }
+  let client_auth_methods : Array[String]? = match
+    fields.get("clientAuthMethods") {
+    None =>
+      match fields.get("client_auth_methods") {
+        None => None
+        Some(_) =>
+          match require_string_array(fields, "client_auth_methods") {
+            Ok(value) => Some(value)
+            Err(error) => return Err(error)
+          }
+      }
+    Some(_) =>
+      match require_string_array(fields, "clientAuthMethods") {
+        Ok(value) => Some(value)
+        Err(error) => return Err(error)
+      }
+  }
+  let scopes : Array[String]? = match fields.get("scopes") {
+    None => None
+    Some(_) =>
+      match require_string_array(fields, "scopes") {
+        Ok(value) => Some(value)
+        Err(error) => return Err(error)
+      }
+  }
+  let mut claims : Map[String, Array[String]]? = None
+  let mut global_claims : Array[String]? = None
+  match fields.get("claims") {
+    None => ()
+    Some(Object(table)) => {
+      let mapping : Map[String, Array[String]] = Map([])
+      let globals : Array[String] = []
+      for key, value in table {
+        guard !key.is_empty() else {
+          return Err(InvalidConfig("claims property names must not be empty"))
+        }
+        match value {
+          Null => if !globals.contains(key) { globals.push(key) }
+          Array(items) => {
+            let names : Array[String] = []
+            for item in items {
+              guard item is String(name) && !name.is_empty() else {
+                return Err(
+                  InvalidConfig(
+                    "claims." + key + " must contain only non-empty strings",
+                  ),
+                )
+              }
+              if !names.contains(name) {
+                names.push(name)
+              }
+            }
+            mapping[key] = names
+          }
+          _ =>
+            return Err(
+              InvalidConfig(
+                "claims entries must be null or an array of strings",
+              ),
+            )
+        }
+      }
+      claims = Some(mapping)
+      global_claims = Some(globals)
+    }
+    Some(_) => return Err(InvalidConfig("claims must be an object"))
+  }
+  let client_defaults = match parse_client_defaults(fields) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let mut fetch_response_body_limits : Map[String, Int32]? = None
+  match fields.get("fetchResponseBodyLimits") {
+    None =>
+      match fields.get("fetch_response_body_limits") {
+        None => ()
+        Some(Object(table)) => {
+          let limits : Map[String, Int32] = Map([])
+          for key, value in table {
+            guard !key.is_empty() else {
+              return Err(InvalidConfig("fetch limit purpose must not be empty"))
+            }
+            match value {
+              Null => limits[key] = -1
+              Number(number, ..) =>
+                if number == number.round() && number > 0.0 {
+                  limits[key] = number.to_int()
+                } else {
+                  return Err(
+                    InvalidConfig(
+                      "fetchResponseBodyLimits entries must be positive integers or null",
+                    ),
+                  )
+                }
+              _ =>
+                return Err(
+                  InvalidConfig(
+                    "fetchResponseBodyLimits entries must be positive integers or null",
+                  ),
+                )
+            }
+          }
+          fetch_response_body_limits = Some(limits)
+        }
+        Some(_) =>
+          return Err(
+            InvalidConfig("fetch_response_body_limits must be an object"),
+          )
+      }
+    Some(Object(table)) => {
+      let limits : Map[String, Int32] = Map([])
+      for key, value in table {
+        guard !key.is_empty() else {
+          return Err(InvalidConfig("fetch limit purpose must not be empty"))
+        }
+        match value {
+          Null => limits[key] = -1
+          Number(number, ..) =>
+            if number == number.round() && number > 0.0 {
+              limits[key] = number.to_int()
+            } else {
+              return Err(
+                InvalidConfig(
+                  "fetchResponseBodyLimits entries must be positive integers or null",
+                ),
+              )
+            }
+          _ =>
+            return Err(
+              InvalidConfig(
+                "fetchResponseBodyLimits entries must be positive integers or null",
+              ),
+            )
+        }
+      }
+      fetch_response_body_limits = Some(limits)
+    }
+    Some(_) =>
+      return Err(InvalidConfig("fetchResponseBodyLimits must be an object"))
+  }
   let clients = match
     parse_clients(
       fields,
       extra_properties=extra_client_metadata.properties,
       subject_types~,
+      client_defaults~,
     ) {
     Ok(clients) => clients
     Err(error) => return Err(error)
@@ -965,6 +1332,43 @@ pub fn load_config(
   let features = match parse_features(fields) {
     Ok(features) => features
     Err(error) => return Err(error)
+  }
+  let rar_types : Array[String] = []
+  match fields.get("features") {
+    Some(Object(table)) =>
+      match table.get("richAuthorizationRequests") {
+        Some(Object(config)) =>
+          match config.get("types") {
+            Some(Object(types)) =>
+              for name, _ in types {
+                guard !name.is_empty() else {
+                  return Err(
+                    InvalidConfig(
+                      "features.richAuthorizationRequests.types names must not be empty",
+                    ),
+                  )
+                }
+                if !rar_types.contains(name) {
+                  rar_types.push(name)
+                }
+              }
+            Some(_) =>
+              return Err(
+                InvalidConfig(
+                  "features.richAuthorizationRequests.types must be an object",
+                ),
+              )
+            None => ()
+          }
+        Some(_) =>
+          return Err(
+            InvalidConfig(
+              "features.richAuthorizationRequests must be an object",
+            ),
+          )
+        None => ()
+      }
+    _ => ()
   }
   let provider = match
     Provider::new(
@@ -995,6 +1399,17 @@ pub fn load_config(
       cookies~,
       enable_http_post_methods~,
       extra_client_metadata~,
+      formats~,
+      enabled_jwa~,
+      extra_params~,
+      clock_tolerance~,
+      client_auth_methods~,
+      scopes~,
+      claims~,
+      global_claims~,
+      client_defaults~,
+      fetch_response_body_limits~,
+      rar_types~,
     ) {
     Ok(provider) => provider
     Err(error) => return Err(error)
@@ -1046,6 +1461,251 @@ fn parse_cookie_options(
       Ok({ http_only, same_site, })
     }
     Some(_) => Err(InvalidConfig("cookies." + key + " must be an object"))
+  }
+}
+
+///|
+
+///|
+/// Parse `extra_params` / `extraParams`: an array of parameter names or an
+/// object whose members register parameter names (JSON values must be null;
+/// function validators can only be supplied through the MoonBit API).
+fn parse_extra_params(
+  fields : Map[String, Json],
+) -> Result[Array[String], ConfigError] {
+  let raw = match fields.get("extra_params") {
+    Some(value) => Some(value)
+    None => fields.get("extraParams")
+  }
+  match raw {
+    None => Ok([])
+    Some(Array(items)) => {
+      let names : Array[String] = []
+      for item in items {
+        guard item is String(name) && !name.is_empty() else {
+          return Err(
+            InvalidConfig("extraParams must contain only non-empty strings"),
+          )
+        }
+        names.push(name)
+      }
+      Ok(names)
+    }
+    Some(Object(table)) => {
+      let names : Array[String] = []
+      for name, value in table {
+        guard !name.is_empty() else {
+          return Err(InvalidConfig("extraParams names must not be empty"))
+        }
+        guard value is Null else {
+          return Err(
+            InvalidConfig(
+              "invalid extraParams." +
+              name +
+              " type, it must be a function, null, or undefined",
+            ),
+          )
+        }
+        names.push(name)
+      }
+      Ok(names)
+    }
+    Some(_) => Err(InvalidConfig("extraParams must be an Array or Set"))
+  }
+}
+
+///|
+/// Parse the optional `enabledJWA` table (upstream `configuration.enabledJWA`):
+/// each camelCase purpose names an array of algorithms this build implements.
+fn parse_enabled_jwa(
+  fields : Map[String, Json],
+) -> Result[EnabledJwa, ConfigError] {
+  let table = match fields.get("enabledJWA") {
+    None =>
+      match EnabledJwa::new() {
+        Ok(enabled) => return Ok(enabled)
+        Err(reason) => return Err(InvalidConfig(reason))
+      }
+    Some(Object(table)) => table
+    Some(_) => return Err(InvalidConfig("enabledJWA must be an object"))
+  }
+  let known = [
+    "clientAuthSigningAlgValues", "idTokenSigningAlgValues", "requestObjectSigningAlgValues",
+    "userinfoSigningAlgValues", "introspectionSigningAlgValues", "authorizationSigningAlgValues",
+    "idTokenEncryptionAlgValues", "idTokenEncryptionEncValues", "userinfoEncryptionAlgValues",
+    "userinfoEncryptionEncValues", "introspectionEncryptionAlgValues", "introspectionEncryptionEncValues",
+    "requestObjectEncryptionAlgValues", "requestObjectEncryptionEncValues", "dPoPSigningAlgValues",
+    "attestSigningAlgValues",
+  ]
+  for name, _ in table {
+    guard known.contains(name) else {
+      return Err(
+        InvalidConfig("invalid property enabledJWA." + name + " provided"),
+      )
+    }
+  }
+  let read = fn(name : String) -> Result[Array[String]?, ConfigError] {
+    match table.get(name) {
+      None => Ok(None)
+      Some(Array(items)) => {
+        let values : Array[String] = []
+        for item in items {
+          guard item is String(value) else {
+            return Err(
+              InvalidConfig(
+                "enabledJWA." + name + " must be an array of strings",
+              ),
+            )
+          }
+          values.push(value)
+        }
+        Ok(Some(values))
+      }
+      Some(_) =>
+        Err(
+          InvalidConfig("enabledJWA." + name + " must be an array of strings"),
+        )
+    }
+  }
+  let client_auth_signing = match read("clientAuthSigningAlgValues") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let id_token_signing = match read("idTokenSigningAlgValues") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let request_object_signing = match read("requestObjectSigningAlgValues") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let userinfo_signing = match read("userinfoSigningAlgValues") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let introspection_signing = match read("introspectionSigningAlgValues") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let authorization_signing = match read("authorizationSigningAlgValues") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let id_token_encryption_alg = match read("idTokenEncryptionAlgValues") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let id_token_encryption_enc = match read("idTokenEncryptionEncValues") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let userinfo_encryption_alg = match read("userinfoEncryptionAlgValues") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let userinfo_encryption_enc = match read("userinfoEncryptionEncValues") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let introspection_encryption_alg = match
+    read("introspectionEncryptionAlgValues") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let introspection_encryption_enc = match
+    read("introspectionEncryptionEncValues") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let request_object_encryption_alg = match
+    read("requestObjectEncryptionAlgValues") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let request_object_encryption_enc = match
+    read("requestObjectEncryptionEncValues") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let dpop_signing = match read("dPoPSigningAlgValues") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let attest_signing = match read("attestSigningAlgValues") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  match
+    EnabledJwa::new(
+      client_auth_signing~,
+      id_token_signing~,
+      request_object_signing~,
+      userinfo_signing~,
+      introspection_signing~,
+      authorization_signing~,
+      id_token_encryption_alg~,
+      id_token_encryption_enc~,
+      userinfo_encryption_alg~,
+      userinfo_encryption_enc~,
+      introspection_encryption_alg~,
+      introspection_encryption_enc~,
+      request_object_encryption_alg~,
+      request_object_encryption_enc~,
+      dpop_signing~,
+      attest_signing~,
+    ) {
+    Ok(enabled) => Ok(enabled)
+    Err(reason) => Err(InvalidConfig(reason))
+  }
+}
+
+///|
+/// Parse the optional `formats` table. MoonOIDC exposes `accessToken`
+/// (`jwt`/`opaque`) and `bitsOfOpaqueRandomness`; upstream's `customizers` are
+/// not supported.
+fn parse_formats(fields : Map[String, Json]) -> Result[Formats, ConfigError] {
+  match fields.get("formats") {
+    None =>
+      match Formats::new() {
+        Ok(formats) => Ok(formats)
+        Err(reason) => Err(InvalidConfig(reason))
+      }
+    Some(Object(table)) => {
+      let access_token = match table.get("accessToken") {
+        None =>
+          match table.get("access_token") {
+            None => None
+            Some(String(value)) => Some(value)
+            Some(_) =>
+              return Err(InvalidConfig("formats.access_token must be a string"))
+          }
+        Some(String(value)) => Some(value)
+        Some(_) =>
+          return Err(InvalidConfig("formats.accessToken must be a string"))
+      }
+      let bits = match table.get("bitsOfOpaqueRandomness") {
+        None => None
+        Some(Number(value, ..)) =>
+          if value == value.round() && value > 0.0 {
+            Some(value.to_int())
+          } else {
+            return Err(
+              InvalidConfig(
+                "formats.bitsOfOpaqueRandomness must be a positive integer",
+              ),
+            )
+          }
+        Some(_) =>
+          return Err(
+            InvalidConfig("formats.bitsOfOpaqueRandomness must be a number"),
+          )
+      }
+      match Formats::new(access_token~, bits_of_opaque_randomness=bits) {
+        Ok(formats) => Ok(formats)
+        Err(reason) => Err(InvalidConfig(reason))
+      }
+    }
+    Some(_) => Err(InvalidConfig("formats must be an object"))
   }
 }
 
