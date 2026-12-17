@@ -353,7 +353,8 @@
   },
   "endpoint.revocation": {
     "evidence": [
-      "tests/differential/run.mbtx: cors.revocation_preflight, cors.revocation_disallowed_origin_closed"
+      "tests/differential/run.mbtx: cors.revocation_preflight, cors.revocation_disallowed_origin_closed",
+      "tests/differential/upstream/drive.mjs (bilateral run): an unknown token is answered without revealing it (RFC 7009), as upstream does."
     ],
     "note": "The endpoint applies upstream's client CORS profile: POST preflight, WWW-Authenticate exposed, and the Origin checked against the client's redirect origins.",
     "remaining": [
@@ -364,12 +365,14 @@
     "evidence": [
       "s43_wbtest.mbt: JWT introspection shape and encryption",
       "s46_wbtest.mbt: introspection metadata registration",
-      "tests/differential/run.mbtx: cors.introspection_preflight, cors.introspection_disallowed_origin_closed"
+      "tests/differential/run.mbtx: cors.introspection_preflight, cors.introspection_disallowed_origin_closed",
+      "tests/differential/upstream/drive.mjs (bilateral run): a public caller is answered active:false, as upstream's default allowedPolicy does (D-034)."
     ]
   },
   "endpoint.par": {
     "evidence": [
-      "tests/differential/run.mbtx: cors.par_preflight"
+      "tests/differential/run.mbtx: cors.par_preflight",
+      "tests/differential/upstream/drive.mjs (bilateral run): POST /request returned a request_uri with the upstream shape; its consumption is compared too."
     ],
     "remaining": [
       "request_uri TTL and error shapes"
@@ -377,7 +380,8 @@
   },
   "endpoint.device_authorization": {
     "evidence": [
-      "tests/differential/run.mbtx: cors.device_preflight"
+      "tests/differential/run.mbtx: cors.device_preflight",
+      "tests/differential/upstream/drive.mjs (bilateral run): the device authorization body matched upstream member-for-member after D-033."
     ],
     "remaining": [
       "HTML verification page parity",
@@ -614,13 +618,17 @@
     "remaining": [
       "per-artifact callbacks",
       "differential run confirming expires_in against the reference server"
+    ],
+    "evidence": [
+      "ttl_wbtest.mbt / s67_wbtest.mbt: the deployment callback replaces one artifact, and a structured interaction policy decides the failing prompt and its OAuth error (D-011)."
     ]
   },
   "config.rotateRefreshToken": {
     "note": "Boolean or (RefreshTokenFacts) -> Bool policy with the upstream default: public sender-unconstrained tokens rotate on every use, chains older than one year stop rotating, other tokens rotate once 70% of their lifetime passed.",
     "evidence": [
       "s52_wbtest.mbt: refresh token facts, default policy, configured callback, config key",
-      "tests/differential/differential_test.mbt: rotation follows the upstream default policy"
+      "tests/differential/differential_test.mbt: rotation follows the upstream default policy",
+      "tests/differential/upstream/drive.mjs (bilateral run): the default policy and a configured callback are covered by s52_wbtest.mbt."
     ],
     "remaining": [
       "record against a running reference server"
@@ -785,6 +793,9 @@
     "note": "Interaction checks are injectable through set_interaction_checks, cookie names/attributes come from the cookies configuration and the default /interaction/:uid and /auth/:uid URLs are exposed through path_for/url_for; custom interaction URL functions are host-owned per D-024.",
     "remaining": [
       "differential comparison with upstream"
+    ],
+    "evidence": [
+      "ttl_wbtest.mbt / s67_wbtest.mbt: the deployment callback replaces one artifact, and a structured interaction policy decides the failing prompt and its OAuth error (D-011)."
     ]
   },
   "config.enabledJWA": {
@@ -975,6 +986,11 @@
   "response_mode.fragment": {
     "evidence": [
       "tests/differential/upstream/drive.mjs (bilateral run): hybrid responses redirect with 303 and the same fragment members (D-026)."
+    ]
+  },
+  "grant.device_code": {
+    "evidence": [
+      "tests/differential/upstream/drive.mjs (bilateral run): device authorization and the pending poll error agreed (D-033)."
     ]
   }
 }

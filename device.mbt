@@ -294,7 +294,7 @@ pub fn AuthorizationServer::device_authorize(
     client_id,
     user_code,
     scopes: scopes.copy(),
-    expires: (self.clock)() + self.ttl().device_code,
+    expires: (self.clock)() + self.ttl_of("DeviceCode"),
     interval: device_interval,
     last_poll: 0L,
     status: "pending",
@@ -305,6 +305,9 @@ pub fn AuthorizationServer::device_authorize(
   (self.store.put)(device_key(device_code), device_entry(grant))
   (self.store.put)(user_code_key(user_code), Json::string(device_code))
   self.tell("device_code.saved", data={ "client_id": Json::string(client_id) })
+  // Upstream lib/actions/authorization/device.js#deviceAuthorizationResponse answers
+  // exactly these members: no `interval` and no `scope`. The polling interval is an
+  // internal throttle, and the granted scope is not echoed here.
   Ok({
     "device_code": Json::string(device_code),
     "user_code": Json::string(user_code),
@@ -312,9 +315,7 @@ pub fn AuthorizationServer::device_authorize(
     "verification_uri_complete": Json::string(
       self.provider.issuer() + "/device?user_code=" + form_encode(user_code),
     ),
-    "expires_in": Json::number(self.ttl().device_code.to_double()),
-    "interval": Json::number(device_interval.to_double()),
-    "scope": Json::string(scopes.join(" ")),
+    "expires_in": Json::number(self.ttl_of("DeviceCode").to_double()),
   })
 }
 
@@ -440,7 +441,7 @@ fn AuthorizationServer::issue_grant_tokens(
     acr,
     amr: amr.copy(),
     scopes: scopes.copy(),
-    expires: now + self.ttl().refresh_token,
+    expires: now + self.ttl_of("RefreshToken"),
     issued_at: now,
     initial_issued_at: now,
     rotations: 0,
@@ -478,7 +479,7 @@ fn AuthorizationServer::issue_grant_tokens(
   let fields : Map[String, Json] = {
     "access_token": Json::string(access_token),
     "token_type": Json::string(token_type),
-    "expires_in": Json::number(self.ttl().access_token.to_double()),
+    "expires_in": Json::number(self.ttl_of("AccessToken").to_double()),
     "scope": Json::string(scopes.join(" ")),
   }
   if !rar.is_empty() {
@@ -494,7 +495,7 @@ fn AuthorizationServer::issue_grant_tokens(
       "sub": Json::string(self.subject_for(client_id, subject)),
       "aud": Json::string(client_id),
       "iat": Json::number(now.to_double()),
-      "exp": Json::number((now + self.ttl().id_token).to_double()),
+      "exp": Json::number((now + self.ttl_of("IdToken")).to_double()),
       "auth_time": Json::number(auth_time.to_double()),
     }
     if acr is Some(acr) {
@@ -705,7 +706,7 @@ pub fn AuthorizationServer::client_credentials(
   Ok({
     "access_token": Json::string(access_token),
     "token_type": Json::string(token_type),
-    "expires_in": Json::number(self.ttl().client_credentials.to_double()),
+    "expires_in": Json::number(self.ttl_of("ClientCredentials").to_double()),
     "scope": Json::string(scopes.join(" ")),
   })
 }

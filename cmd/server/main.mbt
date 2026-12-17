@@ -1084,45 +1084,41 @@ async fn main {
                 )
                 return
               }
-              // Introspection reveals token metadata, so it requires a
-              // confidential client rather than a bare public client_id.
-              if client.auth_method == @oidc.client_auth_none {
-                respond(conn, 401, {
-                  "error": "invalid_client",
-                  "error_description": "Introspection requires client authentication",
-                })
-              } else {
-                // `features.jwtIntrospection`: a client that registered an algorithm gets
-                // the same object wrapped in a `token-introspection+jwt` when the request
-                // negotiates it; a client requiring encryption is refused without that
-                // Accept value.
-                let accept_jwt = accepts_introspection_jwt(
-                  req.headers.get("Accept").unwrap_or(""),
-                )
-                match
-                  engine.introspect_response(
-                    fields.get("token").unwrap_or(""),
-                    client_id,
-                    accept_jwt~,
-                  ) {
-                  Ok(@oidc.Plain(answer)) => respond(conn, 200, answer)
-                  Ok(@oidc.Signed(jwt)) =>
-                    respond_jwt(
-                      conn,
-                      jwt,
-                      cors_headers,
-                      content_type="application/token-introspection+jwt; charset=utf-8",
-                    )
-                  Err(e) =>
-                    respond_error_with_event(
-                      provider,
-                      path,
-                      conn,
-                      e,
-                      cors_headers,
-                      basic=req.headers.get("Authorization") is Some(_),
-                    )
-                }
+              // Upstream's default `features.introspection.allowedPolicy`
+              // (lib/helpers/defaults.js) does not refuse a public client outright: a
+              // token that belongs to another client is answered `active: false`, so a
+              // caller cannot learn whether it exists. The engine already scopes its
+              // answer to the calling client.
+              // `features.jwtIntrospection`: a client that registered an algorithm gets
+              // the same object wrapped in a `token-introspection+jwt` when the request
+              // negotiates it; a client requiring encryption is refused without that
+              // Accept value.
+              let accept_jwt = accepts_introspection_jwt(
+                req.headers.get("Accept").unwrap_or(""),
+              )
+              match
+                engine.introspect_response(
+                  fields.get("token").unwrap_or(""),
+                  client_id,
+                  accept_jwt~,
+                ) {
+                Ok(@oidc.Plain(answer)) => respond(conn, 200, answer)
+                Ok(@oidc.Signed(jwt)) =>
+                  respond_jwt(
+                    conn,
+                    jwt,
+                    cors_headers,
+                    content_type="application/token-introspection+jwt; charset=utf-8",
+                  )
+                Err(e) =>
+                  respond_error_with_event(
+                    provider,
+                    path,
+                    conn,
+                    e,
+                    cors_headers,
+                    basic=req.headers.get("Authorization") is Some(_),
+                  )
               }
             }
             Err(e) =>

@@ -562,6 +562,76 @@ async function observe(base) {
     sub_matches_userinfo: pairwiseId?.sub === pairwiseUserinfo?.sub,
   });
 
+  // ---- introspection and revocation ----
+  // The harness client is public, so introspection must refuse it: compare that answer.
+  const introspect = await request(null, 'POST', `${base}/token/introspection`, {
+    body: new URLSearchParams({ token: access, client_id: 'diff-web' }).toString(),
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+  });
+  const introspectBody = json(introspect.text);
+  put('introspection.active_token', {
+    status: introspect.status,
+    active: introspectBody?.active,
+    has_scope: typeof introspectBody?.scope === 'string',
+    has_client_id: introspectBody?.client_id === 'diff-web',
+    has_sub: introspectBody?.sub === 'diff-user',
+  });
+  const revokeUnknown = await request(null, 'POST', `${base}/token/revocation`, {
+    body: new URLSearchParams({ token: 'unknown-token', client_id: 'diff-web' }).toString(),
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+  });
+  put('revocation.unknown_token', { status: revokeUnknown.status });
+
+  // ---- pushed authorization requests (RFC 9126) ----
+  const par = await request(null, 'POST', `${base}/request`, {
+    body: new URLSearchParams({
+      client_id: 'diff-web',
+      redirect_uri: REDIRECT,
+      response_type: 'code',
+      scope: 'openid profile',
+      state: 'par-state',
+      nonce: 'par-nonce',
+      code_challenge: CHALLENGE,
+      code_challenge_method: 'S256',
+    }).toString(),
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+  });
+  const parBody = json(par.text);
+  put('par.push', {
+    status: par.status,
+    has_request_uri: typeof parBody?.request_uri === 'string',
+    request_uri_is_urn: (parBody?.request_uri ?? '').startsWith('urn:ietf:params:oauth:request_uri:'),
+    expires_in: typeof parBody?.expires_in === 'number',
+  });
+  const parReuse = await request(null, 'GET', `${base}/auth?client_id=diff-web&request_uri=${encodeURIComponent(parBody?.request_uri ?? '')}`);
+  put('par.use_request_uri', { status: parReuse.status });
+
+  // ---- device authorization (RFC 8628) ----
+  const device = await request(null, 'POST', `${base}/device/auth`, {
+    body: new URLSearchParams({ client_id: 'diff-web', scope: 'openid profile' }).toString(),
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+  });
+  const deviceBody = json(device.text);
+  put('device.authorize', {
+    status: device.status,
+    has_device_code: typeof deviceBody?.device_code === 'string',
+    has_user_code: typeof deviceBody?.user_code === 'string',
+    verification_uri: deviceBody?.verification_uri === undefined
+      ? undefined
+      : 'present',
+    interval: deviceBody?.interval,
+    expires_in: deviceBody?.expires_in,
+  });
+  const devicePending = await request(null, 'POST', `${base}/token`, {
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+      device_code: deviceBody?.device_code ?? '',
+      client_id: 'diff-web',
+    }).toString(),
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+  });
+  put('device.pending', { status: devicePending.status, error: json(devicePending.text)?.error ?? '' });
+
   // ---- end_session ----
   const logoutJar = new Jar();
   const logoutLogin = await obtainCode(base, logoutJar, { extra: [['prompt', 'login']] });

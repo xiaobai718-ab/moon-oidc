@@ -385,7 +385,7 @@ pub fn AuthorizationServer::pre_authorized_code_token(
         "Bearer"
       },
     ),
-    "expires_in": Json::number(self.ttl().access_token.to_double()),
+    "expires_in": Json::number(self.ttl_of("AccessToken").to_double()),
     "scope": Json::string(configuration.scope),
     "c_nonce": Json::string(nonce),
     "c_nonce_expires_in": Json::number(vci_nonce_lifetime.to_double()),

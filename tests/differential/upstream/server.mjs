@@ -58,8 +58,13 @@ const configuration = {
       client_id: 'diff-web',
       redirect_uris: ['http://127.0.0.1:8099/callback'],
       post_logout_redirect_uris: ['http://127.0.0.1:8099/after-logout'],
-      grant_types: ['authorization_code', 'refresh_token', 'client_credentials'],
+      grant_types: [
+        'authorization_code', 'refresh_token', 'client_credentials',
+        'urn:ietf:params:oauth:grant-type:device_code',
+      ],
       response_types: ['code', 'code id_token'],
+      // A public client, matching the MoonOIDC differential config: the comparison is
+      // about protocol behaviour, and a public client needs no credential on /token.
       token_endpoint_auth_method: 'none',
       'urn:example:client:tier': 'corporate',
     },

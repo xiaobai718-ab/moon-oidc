@@ -145,6 +145,11 @@ pub struct Provider {
   priv pkce_required : ((Client) -> Bool)?
   /// Artifact lifetimes (upstream `configuration.ttl`), with upstream defaults.
   priv ttl : Ttl
+  /// Upstream `ttl.<Artifact>` is a function of the request context and the
+  /// artifact. A deployment that needs that supplies this callback; it receives
+  /// the artifact name and the table in effect, and answers the lifetime to use
+  /// (None keeps the table's value).
+  priv ttl_callback : ((String, Ttl) -> Int64?)?
   /// Refresh token rotation policy (upstream `configuration.rotateRefreshToken`).
   /// None applies the upstream default policy; a deployment may replace it.
   priv rotate_refresh_token : ((RefreshTokenFacts) -> Bool)?
@@ -307,6 +312,7 @@ pub fn Provider::new(
   registration_rules~ : Array[RegistrationRule] = [],
   pkce_required~ : ((Client) -> Bool)? = None,
   ttl~ : Ttl = Ttl::default(),
+  ttl_callback~ : ((String, Ttl) -> Int64?)? = None,
   rotate_refresh_token~ : ((RefreshTokenFacts) -> Bool)? = None,
   issue_refresh_token~ : ((IssueRefreshTokenFacts) -> Bool)? = None,
   routes~ : Routes = Routes::default(),
@@ -772,6 +778,7 @@ pub fn Provider::new(
     registration_rules: registration_rules.copy(),
     pkce_required,
     ttl,
+    ttl_callback,
     rotate_refresh_token,
     issue_refresh_token,
     routes,
@@ -956,6 +963,22 @@ pub fn Provider::rotate_refresh_token(
   match self.rotate_refresh_token {
     Some(policy) => policy(facts)
     None => default_rotate_refresh_token(facts)
+  }
+}
+
+///|
+/// The lifetimes in effect for one artifact (upstream `ttl.<Artifact>` being a
+/// function). Without a configured callback this is just the table; with one, its
+/// answer replaces that artifact's entry.
+pub fn Provider::ttl_for(self : Provider, artifact : String) -> Ttl {
+  match self.ttl_callback {
+    Some(callback) =>
+      match callback(artifact, self.ttl) {
+        Some(seconds) if seconds > 0L =>
+          self.ttl.override_artifact(artifact, seconds)
+        _ => self.ttl
+      }
+    None => self.ttl
   }
 }
 

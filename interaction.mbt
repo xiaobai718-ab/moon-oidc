@@ -222,3 +222,107 @@ pub fn reasons_need_login(reasons : Array[InteractionReason]) -> Bool {
 pub fn reasons_need_consent(reasons : Array[InteractionReason]) -> Bool {
   reasons.any(reason => reason is ConsentRequired)
 }
+
+///|
+/// Upstream `interactions.policy`: a list of Prompts, each with a name, whether the
+/// request may ask for it, and its own checks. A deployment groups checks this way so a
+/// prompt's failure reports that prompt's OAuth error (`login_required`,
+/// `consent_required`, ...) instead of a generic one, and so it can register a prompt of
+/// its own (`mfa`) with its own checks.
+pub struct InteractionPrompt {
+  name : String
+  /// Whether `prompt=<name>` may request this prompt directly.
+  requestable : Bool
+  checks : Array[InteractionCheck]
+}
+
+///|
+pub fn InteractionPrompt::new(
+  name : String,
+  checks : Array[InteractionCheck],
+  requestable~ : Bool = false,
+) -> InteractionPrompt {
+  { name, requestable, checks, }
+}
+
+///|
+/// The OAuth error a failed prompt reports, as upstream `Prompt` derives it: `none` is
+/// special and cannot be registered, `login`/`consent` report their own error,
+/// `select_account` reports account selection, anything else is `interaction_required`.
+pub fn InteractionPrompt::error(self : InteractionPrompt) -> String {
+  match self.name {
+    "login" => "login_required"
+    "consent" => "consent_required"
+    "select_account" => "account_selection_required"
+    _ => "interaction_required"
+  }
+}
+
+///|
+/// Upstream's default policy: one `login` prompt carrying the sign-in checks and one
+/// `consent` prompt carrying the consent checks, both requestable. The same checks the
+/// flat default set uses, only grouped.
+pub fn default_interaction_policy() -> Array[InteractionPrompt] {
+  let checks = default_interaction_checks()
+  let login_checks : Array[InteractionCheck] = []
+  let consent_checks : Array[InteractionCheck] = []
+  for check in checks {
+    match check.name {
+      "no_session" | "login_required" | "max_age" | "essential_acr" =>
+        login_checks.push(check)
+      "consent_required" => consent_checks.push(check)
+      _ => login_checks.push(check)
+    }
+  }
+  [
+    InteractionPrompt::new("login", login_checks, requestable=true),
+    InteractionPrompt::new("consent", consent_checks, requestable=true),
+  ]
+}
+
+///|
+/// What a structured policy decided: which prompt failed, its error, and every check
+/// that applied across the whole policy (upstream reports the first failing prompt, but
+/// keeps the per-prompt check names available to the host).
+pub(all) struct PolicyDecision {
+  /// The name of the first prompt whose checks applied, or None when nothing did.
+  prompt : String?
+  /// That prompt's OAuth error, empty when no prompt failed.
+  error : String
+  /// Every check name that applied, in policy order.
+  names : Array[String]
+  /// Every reason behind them.
+  reasons : Array[InteractionReason]
+}
+
+///|
+/// Evaluate a structured policy. Prompts are consulted in order; the first one with an
+/// applying check decides the error, and every applying check across the policy is
+/// collected so the host can show all of them.
+pub fn evaluate_policy(
+  policy : Array[InteractionPrompt],
+  context : InteractionContext,
+) -> PolicyDecision {
+  let names : Array[String] = []
+  let reasons : Array[InteractionReason] = []
+  let mut prompt : String? = None
+  let mut error = ""
+  for entry in policy {
+    // A requestable prompt fails when the request asked for it and its checks still
+    // apply (upstream prepends a `<name>_prompt` check for requestable prompts).
+    let requested = entry.requestable && context.prompts.contains(entry.name)
+    let decision = evaluate_interaction(entry.checks, context)
+    let applies = !decision.reasons.is_empty() || requested
+    if applies && prompt is None {
+      prompt = Some(entry.name)
+      error = entry.error()
+    }
+    for name in decision.names {
+      names.push(name)
+    }
+    for reason in decision.reasons {
+      reasons.push(reason)
+    }
+  }
+  { prompt, error, names, reasons, }
+}

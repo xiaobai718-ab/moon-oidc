@@ -66,6 +66,8 @@ pub let credential_offer_uri_lifetime : Int64
 
 pub fn default_interaction_checks() -> Array[InteractionCheck]
 
+pub fn default_interaction_policy() -> Array[InteractionPrompt]
+
 pub fn default_issue_refresh_token(IssueRefreshTokenFacts) -> Bool
 
 pub fn default_response_types() -> Array[String]
@@ -87,6 +89,8 @@ pub fn dpop_nonce_challenge(Int32) -> String
 pub fn dpop_nonce_for(DpopNonce, () -> String, Int64) -> String
 
 pub fn evaluate_interaction(Array[InteractionCheck], InteractionContext) -> InteractionDecision
+
+pub fn evaluate_policy(Array[InteractionPrompt], InteractionContext) -> PolicyDecision
 
 pub fn evaluate_registration(Array[RegistrationRule], RegistrationContext) -> Result[Unit, String]
 
@@ -205,6 +209,28 @@ pub fn store_key(String, String) -> String
 pub fn store_prefix(String) -> String
 
 pub let token_type_access : String
+
+pub let ttl_access_token : String
+
+pub let ttl_authorization_code : String
+
+pub let ttl_backchannel_authentication_request : String
+
+pub let ttl_client_credentials : String
+
+pub let ttl_device_code : String
+
+pub let ttl_grant : String
+
+pub let ttl_id_token : String
+
+pub let ttl_interaction : String
+
+pub let ttl_pre_authorized_code : String
+
+pub let ttl_refresh_token : String
+
+pub let ttl_session : String
 
 pub fn validate_client_id_metadata_document(@json.Json, String) -> Result[Map[String, @json.Json], String]
 
@@ -378,6 +404,7 @@ pub fn AuthorizationServer::find_grant(Self, String) -> GrantEntity?
 pub fn AuthorizationServer::find_refresh_token(Self, String) -> RefreshTokenEntity?
 pub fn AuthorizationServer::interaction_details(Self, String, String) -> Result[InteractionDetails, OAuthError]
 pub fn AuthorizationServer::interaction_finished(Self, String, String, InteractionResult, merge_with_last_submission? : Bool, session_id? : String?) -> Result[AuthorizationResponse, OAuthError]
+pub fn AuthorizationServer::interaction_policy(Self) -> Array[InteractionPrompt]
 pub fn AuthorizationServer::interaction_reasons(Self, String) -> Array[String]?
 pub fn AuthorizationServer::interaction_result(Self, String, String, InteractionResult, merge_with_last_submission? : Bool) -> Result[String, OAuthError]
 pub fn AuthorizationServer::introspect(Self, String, String) -> @json.Json
@@ -387,7 +414,7 @@ pub fn AuthorizationServer::issue_credential(Self, String, @json.Json, dpop_jkt?
 pub fn AuthorizationServer::list_grants(Self) -> Array[GrantEntity]
 pub fn AuthorizationServer::login(Self, String, String, String?, consent~ : Bool, session_id? : String?, acr? : String?, amr? : Array[String]) -> Result[AuthorizationResponse, OAuthError]
 pub fn AuthorizationServer::logout_token(Self, String, String, String) -> Result[String, OAuthError]
-pub fn AuthorizationServer::new(Provider, accounts~ : AccountStore, clock~ : () -> Int64, random~ : () -> String, sign~ : (@json.Json) -> String, store? : Store, request_decrypt? : ((String) -> Result[String, String])?, observe? : ((String) -> Unit)?, mdoc_sign? : ((Bytes) -> Bytes)?, interaction_checks? : Array[InteractionCheck]) -> Self
+pub fn AuthorizationServer::new(Provider, accounts~ : AccountStore, clock~ : () -> Int64, random~ : () -> String, sign~ : (@json.Json) -> String, store? : Store, request_decrypt? : ((String) -> Result[String, String])?, observe? : ((String) -> Unit)?, mdoc_sign? : ((Bytes) -> Bytes)?, interaction_checks? : Array[InteractionCheck], interaction_policy? : Array[InteractionPrompt]) -> Self
 pub fn AuthorizationServer::open_request_object(Self, String) -> Result[String, OAuthError]
 pub fn AuthorizationServer::open_session(Self, String, acr? : String?, amr? : Array[String]) -> Session
 pub fn AuthorizationServer::pre_authorized_code_token(Self, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, attestation? : String?, attestation_pop? : String?, dpop_proof? : String?, dpop_jkt? : String?, mtls_cert? : String?) -> Result[@json.Json, OAuthError]
@@ -402,6 +429,7 @@ pub fn AuthorizationServer::revoke_grant(Self, String) -> Bool
 pub fn AuthorizationServer::session(Self, String) -> Session?
 pub fn AuthorizationServer::set_access_token_signer(Self, (@json.Json) -> String) -> Unit
 pub fn AuthorizationServer::set_interaction_checks(Self, Array[InteractionCheck]) -> Unit
+pub fn AuthorizationServer::set_interaction_policy(Self, Array[InteractionPrompt]) -> Unit
 pub fn AuthorizationServer::set_introspection_signer(Self, (@json.Json) -> String) -> Unit
 pub fn AuthorizationServer::set_response_signer(Self, (@json.Json) -> String) -> Unit
 pub fn AuthorizationServer::snapshot(Self) -> @json.Json
@@ -693,6 +721,14 @@ pub(all) struct InteractionDetails {
   result : InteractionResult?
 }
 
+pub struct InteractionPrompt {
+  name : String
+  requestable : Bool
+  checks : Array[InteractionCheck]
+}
+pub fn InteractionPrompt::error(Self) -> String
+pub fn InteractionPrompt::new(String, Array[InteractionCheck], requestable? : Bool) -> Self
+
 pub(all) enum InteractionReason {
   NoSession
   LoginRequired
@@ -769,6 +805,13 @@ pub(all) struct OAuthError {
   error_description : String
 }
 
+pub(all) struct PolicyDecision {
+  prompt : String?
+  error : String
+  names : Array[String]
+  reasons : Array[InteractionReason]
+}
+
 pub struct Provider {
   // private fields
 }
@@ -815,7 +858,7 @@ pub fn Provider::global_claims(Self) -> Array[String]
 pub fn Provider::issue_refresh_token(Self, IssueRefreshTokenFacts) -> Bool
 pub fn Provider::issuer(Self) -> String
 pub fn Provider::metadata(Self) -> @json.Json
-pub fn Provider::new(String, Array[Client], allow_loopback_http? : Bool, trust_proxy_client_cert? : Bool, certificate_bound_access_tokens? : Bool, require_dpop_nonce? : Bool, session_bound_tokens? : Bool, fapi? : Bool, request_object_encryption? : Bool, ciba_delivery_modes? : Array[String], credentials? : Array[CredentialConfiguration], resources? : Array[String], registration_rules? : Array[RegistrationRule], pkce_required? : ((Client) -> Bool)?, ttl? : Ttl, rotate_refresh_token? : ((RefreshTokenFacts) -> Bool)?, issue_refresh_token? : ((IssueRefreshTokenFacts) -> Bool)?, routes? : Routes, features? : Features, acr_values? : Array[String], response_types? : Array[String], subject_types? : Array[String], pairwise_identifier? : ((String, Client) -> String)?, discovery? : Map[String, @json.Json], allow_omitting_single_registered_redirect_uri? : Bool, accept_query_param_access_tokens? : Bool, conform_id_token_claims? : Bool, cookies? : Cookies, enable_http_post_methods? : Bool, extra_client_metadata? : ExtraClientMetadata, formats? : Formats, enabled_jwa? : EnabledJwa, extra_params? : Array[String], clock_tolerance? : Int64, client_based_cors? : ((String, Client) -> Bool)?, client_auth_methods? : Array[String]?, scopes? : Array[String]?, claims? : Map[String, Array[String]]?, global_claims? : Array[String]?, client_defaults? : ClientDefaults, fetch_response_body_limits? : Map[String, Int32]?, rar_types? : Array[String], rar_validator? : ((String, @json.Json) -> Bool)?) -> Result[Self, ConfigError]
+pub fn Provider::new(String, Array[Client], allow_loopback_http? : Bool, trust_proxy_client_cert? : Bool, certificate_bound_access_tokens? : Bool, require_dpop_nonce? : Bool, session_bound_tokens? : Bool, fapi? : Bool, request_object_encryption? : Bool, ciba_delivery_modes? : Array[String], credentials? : Array[CredentialConfiguration], resources? : Array[String], registration_rules? : Array[RegistrationRule], pkce_required? : ((Client) -> Bool)?, ttl? : Ttl, ttl_callback? : ((String, Ttl) -> Int64?)?, rotate_refresh_token? : ((RefreshTokenFacts) -> Bool)?, issue_refresh_token? : ((IssueRefreshTokenFacts) -> Bool)?, routes? : Routes, features? : Features, acr_values? : Array[String], response_types? : Array[String], subject_types? : Array[String], pairwise_identifier? : ((String, Client) -> String)?, discovery? : Map[String, @json.Json], allow_omitting_single_registered_redirect_uri? : Bool, accept_query_param_access_tokens? : Bool, conform_id_token_claims? : Bool, cookies? : Cookies, enable_http_post_methods? : Bool, extra_client_metadata? : ExtraClientMetadata, formats? : Formats, enabled_jwa? : EnabledJwa, extra_params? : Array[String], clock_tolerance? : Int64, client_based_cors? : ((String, Client) -> Bool)?, client_auth_methods? : Array[String]?, scopes? : Array[String]?, claims? : Map[String, Array[String]]?, global_claims? : Array[String]?, client_defaults? : ClientDefaults, fetch_response_body_limits? : Map[String, Int32]?, rar_types? : Array[String], rar_validator? : ((String, @json.Json) -> Bool)?) -> Result[Self, ConfigError]
 pub fn Provider::off(Self, String) -> Unit
 pub fn Provider::on(Self, String, (@json.Json) -> Unit) -> Self
 pub fn Provider::pairwise_identifier(Self) -> ((String, Client) -> String)?
@@ -835,6 +878,7 @@ pub fn Provider::scopes_supported(Self) -> Array[String]
 pub fn Provider::subject_identifier(Self, Client, String) -> String
 pub fn Provider::subject_types(Self) -> Array[String]
 pub fn Provider::ttl(Self) -> Ttl
+pub fn Provider::ttl_for(Self, String) -> Ttl
 pub fn Provider::update_dynamic_client(Self, String, ClientRegistration) -> Result[Unit, ConfigError]
 pub fn Provider::url_for(Self, String, uid? : String?) -> String?
 pub fn Provider::validate_authorization(Self, AuthorizationRequest) -> Result[ValidatedAuthorization, OAuthError]
@@ -967,6 +1011,7 @@ pub fn Ttl::grant(Self) -> Int64
 pub fn Ttl::id_token(Self) -> Int64
 pub fn Ttl::interaction(Self) -> Int64
 pub fn Ttl::new(access_token? : Int64?, authorization_code? : Int64?, backchannel_authentication_request? : Int64?, client_credentials? : Int64?, device_code? : Int64?, grant? : Int64?, id_token? : Int64?, interaction? : Int64?, pre_authorized_code? : Int64?, refresh_token? : Int64?, session? : Int64?) -> Result[Self, String]
+pub fn Ttl::override_artifact(Self, String, Int64) -> Self
 pub fn Ttl::pre_authorized_code(Self) -> Int64
 pub fn Ttl::refresh_token(Self) -> Int64
 pub fn Ttl::session(Self) -> Int64

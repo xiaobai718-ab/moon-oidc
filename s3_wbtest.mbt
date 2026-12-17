@@ -60,16 +60,17 @@ test "device authorization polls pending, slow_down and then issues tokens" {
       "device_code": String(device_code),
       "user_code": String(user_code),
       "verification_uri": String(uri),
+      "verification_uri_complete": String(complete),
       "expires_in": Number(expires, ..),
-      "interval": Number(interval, ..),
-      "scope": String("openid profile offline_access"),
       ..
     } else {
     fail("expected a device authorization")
   }
+  // Upstream's device authorization response carries no `interval` and no `scope`
+  // (lib/actions/authorization/device.js#deviceAuthorizationResponse).
   assert_eq(uri, "https://id.example.com/device")
+  assert_true(complete.has_prefix(uri + "?user_code="))
   assert_eq(expires.to_int(), 600)
-  assert_eq(interval.to_int(), 5)
   let info = engine.device_info(user_code).unwrap()
   assert_eq(info.client_id, "demo-web")
   assert_eq(info.status, "pending")
@@ -162,10 +163,9 @@ test "device scopes default to the client scopes and profile-only omits ID Token
     is {
       "device_code": String(device_code),
       "user_code": String(user_code),
-      "scope": String("openid profile email offline_access"),
       ..
     } else {
-    fail("expected default scopes")
+    fail("expected a device authorization")
   }
   engine.device_approve(user_code, "demo-user", 1000L, consent=true).unwrap()
   let tokens = engine.device_token(device_code, "demo-web").unwrap()

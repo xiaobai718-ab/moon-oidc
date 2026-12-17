@@ -21,7 +21,7 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 | D-012 | feature defaults (all-on vs opt-in) | accepted | medium |
 | D-009 | JWT introspection response profile | fixed | medium |
 | D-010 | cookie names/attributes | fixed | medium |
-| D-011 | dynamic TTL / per-client policy hooks | in-progress | high |
+| D-011 | dynamic TTL / per-client policy hooks | fixed | high |
 | D-013 | HTTP POST methods (`enableHttpPostMethods`) | fixed | medium |
 | D-014 | `responseTypes` default and configuration | fixed | high |
 | D-015 | discovery metadata members | fixed | medium |
@@ -42,6 +42,9 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 | D-030 | JOSE `typ` header on access and ID tokens | fixed | medium |
 | D-031 | discovery published `check_session_iframe` and omitted upstream members | fixed | medium |
 | D-032 | JSON error responses lacked the `charset` parameter | fixed | low |
+| D-033 | device authorization echoed `interval`/`scope`, upstream echoes neither | fixed | medium |
+| D-034 | introspection refused a public client instead of answering `active: false` | fixed | medium |
+| D-035 | the interaction page is rendered instead of redirecting to `/interaction/:uid` | open | high |
 
 ---
 
@@ -290,6 +293,22 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
   members (`subject_types`, `pairwise_identifier~: PairwiseIdentifier?`) with the
   upstream `public` default, and pairwise clients derive per-sector identifiers; see
   D-019.
+- **Fixed (dynamic TTL and structured policy)**: the two remaining callback ports are in.
+  - `Provider::new(ttl_callback~)` receives the artifact name and the table in effect and
+    answers the lifetime to use; `Provider::ttl_for` applies it and every issue site in the
+    engine reads the lifetime through `AuthorizationServer::ttl_of(artifact)`, so a
+    deployment can make one artifact's lifetime depend on the request. A non-positive
+    answer is ignored rather than minting an already-expired artifact.
+  - `interaction.mbt` adds `InteractionPrompt` (name, requestable, checks) and
+    `evaluate_policy`, the upstream `Prompt`/`Check` shape; `default_interaction_policy()`
+    groups the default checks into upstream's `login` and `consent` prompts, and
+    `AuthorizationServer::set_interaction_policy` installs a deployment's own prompts. The
+    first failing prompt decides the OAuth error, so a custom prompt reports its own error
+    (`interaction_required` for an unknown name) under `prompt=none`.
+- **Evidence**: `ttl_wbtest.mbt` (a callback replaces one artifact, the table value is kept
+  when it declines, a non-positive answer is ignored) and `s67_wbtest.mbt` (default policy
+  grouping, a failing prompt's error, a deployment prompt's own error under `prompt=none`,
+  installing a policy replaces the flat checks it groups). The suite is 388/388.
 - **Decision**: introduce the remaining callback ports so the engine stops hardcoding
   decisions that upstream leaves to the deployment.
 
@@ -936,3 +955,62 @@ rather than by reading source alone.
 - **Reproduction**: `GET /me` without a token on both servers.
 - **Fixed**: the error writer sets `application/json; charset=utf-8`.
 - **Evidence**: `userinfo.get` agrees in the differential run; the suite is 381/381.
+
+---
+
+## D-033 — The device authorization response echoed `interval` and `scope`
+
+- **Upstream** (`lib/actions/authorization/device.js#deviceAuthorizationResponse`): the
+  body is exactly `device_code`, `user_code`, `verification_uri`,
+  `verification_uri_complete` and `expires_in`. The polling interval is internal, and the
+  granted scope is not echoed.
+- **MoonOIDC before the fix** (`device.mbt`): also returned `interval` and `scope`.
+- **How observed**: `device.authorize` in the differential run.
+- **Reproduction**: `POST /device/auth` on both servers.
+- **Fixed**: the response carries upstream's five members.
+- **Evidence**: `device.authorize` agrees in the differential run; `s3_wbtest.mbt` asserts
+  the upstream shape (no `interval`, no `scope`, `verification_uri_complete` present); the
+  suite is 388/388.
+
+---
+
+## D-034 — Introspection refused a public client instead of answering `active: false`
+
+- **Upstream** (`lib/helpers/defaults.js#introspectionAllowedPolicy`): the default policy
+  returns `false` — which renders `{ "active": false }` — only when a public client
+  (`clientAuthMethod === 'none'`) asks about a token belonging to a *different* client.
+  It never refuses a public client outright.
+- **MoonOIDC before the fix** (`cmd/server/main.mbt`): answered `401 invalid_client` for
+  any public caller.
+- **How observed**: `introspection.active_token` in the differential run — upstream
+  `200 {"active":false}`, MoonOIDC `401`.
+- **Reproduction**: `POST /token/introspection` with `client_id` of a public client.
+- **Fixed**: a public caller is answered by the engine, which scopes its answer to the
+  calling client, so another client's token reads `active: false`.
+- **Evidence**: `introspection.active_token` agrees in the differential run; the suite is
+  388/388.
+
+---
+
+## D-035 — The interaction page is rendered instead of redirecting to `/interaction/:uid`
+
+- **Upstream** (`lib/actions/authorization/interactions.js`): when an authorization request
+  needs user interaction, the endpoint sets `303` and redirects to the configured
+  interaction URL (`/interaction/:uid` by default), storing the uid behind the short-lived
+  interaction cookie. The HTML is served by that route, not by `/auth`.
+- **MoonOIDC** (`cmd/server/main_part2.mbt`): `/auth` renders the login page inline and
+  `POST /login` completes the interaction; there is no `/interaction/:uid` route and no
+  303 on the authorization request.
+- **How observed**: `authorization.http_post` and `par.use_request_uri` in the differential
+  run — upstream `303`, MoonOIDC `200` with the rendered page.
+- **Reproduction**: `POST /auth` with valid parameters, or
+  `GET /auth?request_uri=<pushed request>`, on both servers.
+- **Status**: **open**. The protocol decisions (which interaction is needed, and the checks
+  behind it) already match; what differs is the host's rendering step. Moving the page
+  behind `/interaction/:uid` changes the host's routing, cookie handling and the demo RP,
+  so it is a separate slice with its own end-to-end verification rather than a quick edit.
+  `Provider::url_for`/`path_for` already resolve the interaction route, so the engine side
+  is ready.
+- **Impact**: a client that follows redirects reaches the same page either way, which is why
+  the existing end-to-end scripts pass; a client that asserts on the status code or the
+  `Location` header sees the difference.

@@ -900,7 +900,7 @@ pub fn AuthorizationServer::redeem(
     "sub": Json::string(self.subject_for(client_id, ticket.subject)),
     "aud": Json::string(client_id),
     "iat": Json::number(now.to_double()),
-    "exp": Json::number((now + self.ttl().access_token).to_double()),
+    "exp": Json::number((now + self.ttl_of("AccessToken")).to_double()),
   }
   // Upstream lib/actions/authorization/claims.js#assignClaims: auth_time is
   // assigned when the request carried max_age, the client requires it, or the
@@ -1033,7 +1033,7 @@ pub fn AuthorizationServer::redeem(
       acr: ticket.acr,
       amr: ticket.amr.copy(),
       scopes: ticket.scopes.copy(),
-      expires: now + self.ttl().refresh_token,
+      expires: now + self.ttl_of("RefreshToken"),
       issued_at: now,
       initial_issued_at: now,
       rotations: 0,
@@ -1071,7 +1071,7 @@ pub fn AuthorizationServer::redeem(
     "access_token": access_token,
     "token_type": token_type,
     "id_token": id_token,
-    "expires_in": Json::number(self.ttl().access_token.to_double()),
+    "expires_in": Json::number(self.ttl_of("AccessToken").to_double()),
     "scope": ticket.scopes.join(" "),
   }
   match refresh_token {
@@ -1321,7 +1321,7 @@ pub fn AuthorizationServer::refresh(
       "sub": Json::string(self.subject_for(client_id, grant.subject)),
       "aud": Json::string(client_id),
       "iat": Json::number(now.to_double()),
-      "exp": Json::number((now + self.ttl().id_token).to_double()),
+      "exp": Json::number((now + self.ttl_of("IdToken")).to_double()),
       // Upstream keeps authTime on the refresh token and repeats it, so a rotated
       // ID Token says what the first one did.
       "auth_time": Json::number(grant.auth_time.to_double()),
@@ -1458,7 +1458,7 @@ pub fn AuthorizationServer::refresh(
     let expires = if preserve_expiry {
       grant.expires
     } else {
-      now + self.ttl().refresh_token
+      now + self.ttl_of("RefreshToken")
     }
     let rotated_grant = {
       family: grant.family,
@@ -1535,7 +1535,7 @@ pub fn AuthorizationServer::refresh(
   let response : Map[String, Json] = {
     "access_token": access_token,
     "token_type": token_type,
-    "expires_in": Json::number(self.ttl().access_token.to_double()),
+    "expires_in": Json::number(self.ttl_of("AccessToken").to_double()),
     "refresh_token": returned_refresh,
     "scope": scopes.join(" "),
   }

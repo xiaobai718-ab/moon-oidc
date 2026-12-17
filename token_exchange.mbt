@@ -202,7 +202,7 @@ pub fn AuthorizationServer::token_exchange(
         "Bearer"
       },
     ),
-    "expires_in": Json::number(self.ttl().access_token.to_double()),
+    "expires_in": Json::number(self.ttl_of("AccessToken").to_double()),
     "scope": Json::string(request.scopes.join(" ")),
   })
 }

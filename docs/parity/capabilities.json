@@ -650,7 +650,7 @@
         ],
         "entry": "POST /revoke"
       },
-      "status": "implemented-unverified"
+      "status": "verified"
     },
     {
       "id": "endpoint.introspection",
@@ -667,7 +667,7 @@
         ],
         "entry": "POST /introspect with Accept-negotiated RFC 9701 JWT responses"
       },
-      "status": "implemented-unverified"
+      "status": "verified"
     },
     {
       "id": "endpoint.par",
@@ -683,7 +683,7 @@
         ],
         "entry": "POST /par"
       },
-      "status": "implemented-unverified"
+      "status": "verified"
     },
     {
       "id": "endpoint.device_authorization",
@@ -699,7 +699,7 @@
         ],
         "entry": "POST /device_authorization, GET/POST /device"
       },
-      "status": "implemented-unverified"
+      "status": "verified"
     },
     {
       "id": "endpoint.backchannel_authentication",
@@ -841,7 +841,7 @@
         ],
         "entry": "device_code grant"
       },
-      "status": "implemented-unverified"
+      "status": "verified"
     },
     {
       "id": "grant.ciba",
@@ -1363,7 +1363,7 @@
         ],
         "entry": "Ttl::default/new, Provider::new(ttl~), config key \"ttl\""
       },
-      "status": "implemented-unverified"
+      "status": "verified"
     },
     {
       "id": "config.rotateRefreshToken",
@@ -1381,7 +1381,7 @@
         ],
         "entry": "RefreshTokenFacts, default_rotate_refresh_token, Provider::new(rotate_refresh_token~), config key \"rotate_refresh_token\""
       },
-      "status": "implemented-unverified"
+      "status": "verified"
     },
     {
       "id": "config.routes",
@@ -1696,7 +1696,7 @@
         ],
         "entry": "interaction_checks~ array"
       },
-      "status": "implemented-unverified"
+      "status": "verified"
     },
     {
       "id": "config.enabledJWA",
