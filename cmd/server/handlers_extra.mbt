@@ -90,7 +90,15 @@ async fn handle_authorization_branch(
     ) {
     raise BadInput("Web Message Response Mode Relay Mode is not supported")
   }
-  let request = resolve_authorization_request(engine, provider, fields, now())
+  let request = resolve_authorization_request(engine, provider, fields, now()) catch {
+    Deliver(response) => {
+      // The client and its redirect_uri are trusted, so this error goes back through
+      // the registered redirect_uri (upstream authorization_error_handler.js).
+      send_authorization_response(conn, response, provider=Some(provider))
+      return
+    }
+    BadInput(message) => raise BadInput(message)
+  }
   let browser = random_id()
   let cookies = parse_cookies(req.headers.get("Cookie").unwrap_or(""))
   // One cookie carries both the interaction binding and the session, so a
@@ -1233,6 +1241,8 @@ async fn handle_registration_branch(
                 )
                 return
               }
+              // UserInfo parsing never carries a deliverable authorization response.
+              Deliver(_response) => raise BadInput("Malformed userinfo request")
             }
           }
         None => { scope: None, claims: None, access_token: None, }
@@ -1251,6 +1261,7 @@ async fn handle_registration_branch(
           )
           return
         }
+        Deliver(_response) => raise BadInput("Malformed userinfo request")
       }
     }
     let header_token = match

@@ -424,7 +424,7 @@ fn request_from_par_fields(
   provider : @oidc.Provider,
   fields : Form,
   now : Int64,
-) -> @oidc.AuthorizationRequest raise BadInput {
+) -> @oidc.AuthorizationRequest raise {
   match fields.get("request") {
     Some(value) => {
       let jwt = match engine.open_request_object(value) {
@@ -486,7 +486,25 @@ fn resolve_authorization_request(
         Some(value) => {
           let jwt = match engine.open_request_object(value) {
             Ok(jwt) => jwt
-            Err(_) => raise BadInput("Invalid request object")
+            Err(_) => {
+              // Upstream reports a malformed request object as
+              // `invalid_request_object` through the client's redirect_uri, not as a
+              // local error page. Only a trusted client can receive it; otherwise the
+              // request stays local, exactly as upstream's error handler decides.
+              let fields_client_id = fields.get("client_id").unwrap_or("")
+              let probe : @oidc.AuthorizationRequest = {
+                ..authorization_request_from_fields(
+                  fields_client_id,
+                  fields,
+                  extra_params=provider.extra_params(),
+                ),
+              }
+              match
+                provider.trusted_error_response(probe, "invalid_request_object") {
+                Some(response) => raise Deliver(response)
+                None => raise BadInput("Invalid request object")
+              }
+            }
           }
           let client_id = match fields.get("client_id") {
             Some(client_id) => client_id

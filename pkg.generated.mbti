@@ -877,6 +877,7 @@ pub fn Provider::routes(Self) -> Routes
 pub fn Provider::scopes_supported(Self) -> Array[String]
 pub fn Provider::subject_identifier(Self, Client, String) -> String
 pub fn Provider::subject_types(Self) -> Array[String]
+pub fn Provider::trusted_error_response(Self, AuthorizationRequest, String) -> AuthorizationResponse?
 pub fn Provider::ttl(Self) -> Ttl
 pub fn Provider::ttl_for(Self, String) -> Ttl
 pub fn Provider::update_dynamic_client(Self, String, ClientRegistration) -> Result[Unit, ConfigError]

@@ -149,7 +149,7 @@
         ],
         "entry": "JWE ID Token, UserInfo, introspection and authorization responses plus encrypted request object"
       },
-      "status": "implemented-unverified"
+      "status": "verified"
     },
     {
       "id": "feature.fapi",
@@ -347,7 +347,7 @@
         ],
         "entry": "openid_credential plus configured features.richAuthorizationRequests.types"
       },
-      "status": "implemented-unverified"
+      "status": "verified"
     },
     {
       "id": "feature.revocation",

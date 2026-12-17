@@ -4,9 +4,8 @@
 > `tests/differential/upstream/` 用同一套逻辑配置启动 `oidc-provider@9.16.1`（commit
 > `6b5d64a`），`drive.mjs` 对两边跑同一组步骤并逐成员比对。首次比对 42/58 一致，
 > 暴露出 7 个此前未被发现的行为分歧（D-026..D-032），随后又扩展到 device、PAR、
-> introspection、revocation 并修复 D-033、D-034、D-035。当前双边 75 项观测 61 项一致，
-> `docs/parity/capabilities.json` 中 30 项为 `verified`，`DIVERGENCES.md` 只剩 1 条 open
-> （D-036，畸形 request object 的报错通道），测试 388/388。剩余未一致的观测是上游 HTML 错误页、部署配置差异和
+> introspection、revocation 并修复 D-033、D-034、D-035。当前双边 75 项观测 62 项一致，
+> `docs/parity/capabilities.json` 中 32 项为 `verified`，`DIVERGENCES.md` 没有 open 条目，测试 388/388。剩余未一致的观测是上游 HTML 错误页、部署配置差异和
 > 已接受的 D-020，不是行为分歧。
 
 > **2026-12-14：目标已扩大为 node-oidc-provider v9.16.1 的完整功能与行为移植。** 旧交接里的“本期边界/不要求全部扩展”不再生效。能力清单与缺口以 `docs/parity/PARITY.md`（由 `docs/parity/capabilities.json` 渲染）、`docs/parity/DIVERGENCES.md`、`docs/parity/upstream-baseline.json` 与 `tests/differential/` 为准；本文件保留为历史背景与工程注意事项。

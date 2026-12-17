@@ -1062,6 +1062,11 @@ pub fn Provider::metadata(self : Provider) -> Json {
     ),
     "response_modes_supported": response_modes,
     "authorization_signing_alg_values_supported": self.enabled_jwa.authorization_signing_alg_values(),
+    // Upstream discovery.js publishes the JARM encryption algorithms only while
+    // `features.encryption` is on; this build serves JARM encryption through the
+    // same RSA-OAEP + AEAD inventory as the other encrypted responses.
+    "authorization_encryption_alg_values_supported": self.enabled_jwa.id_token_encryption_alg_values(),
+    "authorization_encryption_enc_values_supported": self.enabled_jwa.id_token_encryption_enc_values(),
     "subject_types_supported": self.subject_types,
     "id_token_signing_alg_values_supported": self.enabled_jwa.id_token_signing_alg_values(),
     "id_token_encryption_alg_values_supported": self.enabled_jwa.id_token_encryption_alg_values(),
@@ -1085,7 +1090,13 @@ pub fn Provider::metadata(self : Provider) -> Json {
   // asks for a front-channel access token, `authorization_code` only when one
   // asks for a code.
   let grants : Array[String] = []
-  if self.response_types.any(rt => response_type_requests(rt, "token")) {
+  // Upstream lib/helpers/client_schema.js treats `id_token` like `token` here: a
+  // response type that returns an ID Token without a code is an implicit flow, so
+  // the grant is advertised whenever either component is configured.
+  if self.response_types.any(rt => {
+      response_type_requests(rt, "token") ||
+      response_type_requests(rt, "id_token")
+    }) {
     grants.push("implicit")
   }
   if self.response_types.any(rt => response_type_requests(rt, "code")) {

@@ -661,6 +661,26 @@ fn known_prompt(value : String) -> Bool {
 }
 
 ///|
+/// Report an error for a request whose client and redirect_uri are trusted but whose
+/// authorization parameters could not be parsed — a malformed request object, for
+/// example. Upstream answers `invalid_request_object` through the client's
+/// registered redirect_uri (lib/shared/authorization_error_handler.js), and this is
+/// the entry a host uses to do the same. `None` means the client or the redirect
+/// could not be trusted, so the caller must answer locally.
+pub fn Provider::trusted_error_response(
+  self : Provider,
+  request : AuthorizationRequest,
+  error : String,
+) -> AuthorizationResponse? {
+  match self.validate_client_and_redirect(request) {
+    Err(_) => None
+    // The host renders the response (including sealing it for a JARM client), the
+    // same way it renders every other authorization response.
+    Ok(trusted) => Some(trusted.error_response(error))
+  }
+}
+
+///|
 /// The client-facing error response for a request that passed the first phase.
 /// A malformed request must not dictate where its own error is delivered, so the
 /// mode is re-resolved and falls back to this response type's default.

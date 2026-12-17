@@ -7,8 +7,13 @@ fn random_id() -> String {
 }
 
 ///|
+/// A malformed request. `Deliver` carries an authorization error the host already knows
+/// how to deliver: the client and its redirect_uri were trusted, so the response must
+/// reach the client instead of a local error page (upstream
+/// authorization_error_handler.js).
 suberror BadInput {
   BadInput(String)
+  Deliver(@oidc.AuthorizationResponse)
 }
 
 ///|

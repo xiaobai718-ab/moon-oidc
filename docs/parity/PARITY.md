@@ -11,8 +11,8 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 
 | status | count |
 | --- | --- |
-| verified | 30 |
-| implemented-unverified | 92 |
+| verified | 32 |
+| implemented-unverified | 90 |
 | partial | 0 |
 | missing | 0 |
 | blocked | 0 |
@@ -22,7 +22,7 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 
 | dimension | total | verified | implemented-unverified | partial | missing | blocked |
 | --- | --- | --- | --- | --- | --- | --- |
-| feature | 29 | 3 | 26 | 0 | 0 | 0 |
+| feature | 29 | 5 | 24 | 0 | 0 | 0 |
 | endpoint | 17 | 15 | 2 | 0 | 0 | 0 |
 | grant | 6 | 4 | 2 | 0 | 0 | 0 |
 | response_mode | 5 | 2 | 3 | 0 | 0 | 0 |
@@ -44,7 +44,7 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | `feature.deviceFlow` | stable | **implemented-unverified** | lib/helpers/features.js#deviceFlow; lib/actions/authorization/device.js; lib/actions/grants/device_code.js | /device_authorization, /device, device_code grant (device.mbt, cmd/server/main.mbt) |  |
 | `feature.devInteractions` | stable | **implemented-unverified** | lib/helpers/features.js#devInteractions; lib/actions/interaction.js; lib/views/* | GET/POST /interaction/:uid and GET /interaction/:uid/abort plus POST /login form flow (flow.mbt, cmd/server/main.mbt) | The devInteractions route set exists: GET /interaction/:uid and /auth/:uid render login/consent forms, POST submits decisions, and abort denies. The login form uses the local account password; custom view templates and URL policy remain host-owned per D-024. |
 | `feature.dPoP` | stable | **implemented-unverified** | lib/helpers/features.js#dPoP; lib/actions/authorization/sender_constraints.js | DPoP proof validation, jkt binding, nonce (dpop.mbt) |  |
-| `feature.encryption` | stable | **implemented-unverified** | lib/helpers/features.js#encryption | JWE ID Token, UserInfo, introspection and authorization responses plus encrypted request object (jwe.mbt, flow.mbt, request_encryption.mbt) | ID Token, UserInfo, introspection and JARM encryption exist alongside request-object encryption; the supported RSA-OAEP/AES-GCM/CBC matrix and first registered JWK selection are documented in D-024. |
+| `feature.encryption` | stable | **verified** | lib/helpers/features.js#encryption | JWE ID Token, UserInfo, introspection and authorization responses plus encrypted request object (jwe.mbt, flow.mbt, request_encryption.mbt) | ID Token, UserInfo, introspection and JARM encryption exist alongside request-object encryption; the supported RSA-OAEP/AES-GCM/CBC matrix and first registered JWK selection are documented in D-024. |
 | `feature.fapi` | stable | **implemented-unverified** | lib/helpers/features.js#fapi; lib/helpers/features/fapi.js | Provider::fapi guards asymmetric client auth, code-only responses and sender-constrained tokens (config.mbt, flow.mbt) | The engine-enforceable FAPI rules (asymmetric client auth, plain code response type, sender-constrained tokens, PKCE) are implemented; PAR-only and other deployment policies remain host-owned per D-024. |
 | `feature.introspection` | stable | **implemented-unverified** | lib/helpers/features.js#introspection; lib/actions/introspection.js | AuthorizationServer::introspect (flow.mbt) |  |
 | `feature.jwtResponseModes` | stable | **implemented-unverified** | lib/helpers/features.js#jwtResponseModes; lib/response_modes/jwt.js | jwt/query.jwt/fragment.jwt/form_post.jwt/web_message.jwt with client authorization_signed_response_alg and authorization_encrypted_response_* (authorization.mbt, flow.mbt, request_object.mbt) | Client authorization_signed_response_alg is validated against enabledJWA.authorizationSigningAlgValues and authorization_encrypted_response_* seals the signed response as a JWE. |
@@ -56,7 +56,7 @@ Status vocabulary: `missing` | `partial` | `implemented-unverified` | `verified`
 | `feature.registrationManagement` | stable | **verified** | lib/helpers/features.js#registrationManagement; lib/actions/registration.js | GET/PUT/DELETE /register/:id (registration.mbt, cmd/server/registration.mbt) |  |
 | `feature.requestObjects` | stable | **implemented-unverified** | lib/helpers/features.js#requestObjects; lib/actions/authorization/process_request_object.js | request= signed/encrypted JWT (request_object.mbt, request_encryption.mbt) |  |
 | `feature.resourceIndicators` | stable | **implemented-unverified** | lib/helpers/features.js#resourceIndicators; lib/actions/authorization/scopes.js | resource parameter, audience handling (flow.mbt, config.mbt) |  |
-| `feature.richAuthorizationRequests` | stable | **implemented-unverified** | lib/helpers/features.js#richAuthorizationRequests | openid_credential plus configured features.richAuthorizationRequests.types (authorization.mbt, flow.mbt, config.mbt, config_file.mbt) | Deployment-defined authorization_details types are accepted opaquely and returned on tokens; an optional Provider::new(rar_validator~) callback can validate each detail. |
+| `feature.richAuthorizationRequests` | stable | **verified** | lib/helpers/features.js#richAuthorizationRequests | openid_credential plus configured features.richAuthorizationRequests.types (authorization.mbt, flow.mbt, config.mbt, config_file.mbt) | Deployment-defined authorization_details types are accepted opaquely and returned on tokens; an optional Provider::new(rar_validator~) callback can validate each detail. |
 | `feature.revocation` | stable | **implemented-unverified** | lib/helpers/features.js#revocation; lib/actions/revocation.js | AuthorizationServer::revoke, POST /revoke (flow.mbt) |  |
 | `feature.rpInitiatedLogout` | stable | **implemented-unverified** | lib/helpers/features.js#rpInitiatedLogout; lib/actions/end_session.js | GET/POST /session/end confirmation, POST /session/end/confirm, GET /session/end/success (flow.mbt, cmd/server/main.mbt, cmd/server/logout.mbt, cmd/server/session_hint.mbt) | GET/POST end_session, confirmation with XSRF, full and single-client logout, back-channel logout, success route and single-client grant revocation are implemented; custom view hooks and locale propagation are host-owned per D-024. |
 | `feature.rpMetadataChoices` | stable | **implemented-unverified** | lib/helpers/features.js#rpMetadataChoices | response-shape metadata: id_token/introspection/userinfo/authorization signed and encrypted choices, request_object_signing_alg, default_acr_values, require_auth_time (registration.mbt, config_file.mbt, config.mbt) | Configured and dynamically registered clients store and echo the response-shape metadata choices and validate signing algorithms against enabledJWA; authorization_encrypted_response_* is sealed by the engine. |

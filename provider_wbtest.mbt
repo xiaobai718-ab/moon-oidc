@@ -293,9 +293,10 @@ test "metadata reports configured issuer scopes and only supported grants" {
     "email", "openid", "profile", "offline_access",
   ])
   // Refresh, device, client-credentials and CIBA grants are implemented, so they
-  // appear alongside the code grant.
+  // appear alongside the code grant. `implicit` is there because the default
+  // response types include `id_token` (upstream lib/helpers/client_schema.js).
   assert_eq(fields["grant_types_supported"], [
-    "authorization_code", "refresh_token", "client_credentials", grant_type_device_code,
+    "implicit", "authorization_code", "refresh_token", "client_credentials", grant_type_device_code,
     grant_type_ciba, grant_type_token_exchange, grant_type_pre_authorized_code,
   ])
   assert_eq(

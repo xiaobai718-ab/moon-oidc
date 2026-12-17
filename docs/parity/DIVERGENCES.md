@@ -45,7 +45,10 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 | D-033 | device authorization echoed `interval`/`scope`, upstream echoes neither | fixed | medium |
 | D-034 | introspection refused a public client instead of answering `active: false` | fixed | medium |
 | D-035 | the interaction page is rendered instead of redirecting to `/interaction/:uid` | fixed | high |
-| D-036 | a malformed request object is answered locally instead of through the client redirect | open | medium |
+| D-038 | `implicit` advertised only for a `token` response type | fixed | medium |
+| D-039 | OID4VCI grants advertised by default | accepted | low |
+| D-040 | token exchange built in rather than a custom grant | accepted | low |
+| D-036 | a malformed request object is answered locally instead of through the client redirect | fixed | medium |
 
 ---
 
@@ -1031,12 +1034,68 @@ rather than by reading source alone.
 - **How observed**: `jar.malformed_request_object` in the differential run — upstream
   `303` with `error=invalid_request_object` on the callback, MoonOIDC `400`.
 - **Reproduction**: `GET /auth?client_id=<public client>&request=not-a-jwt`.
-- **Status**: **open**. The fix is to let the failure carry the trusted client so it can be
-  reported through `AuthorizationServer::reported`, which already seals JARM responses
-  correctly. That means moving request-object resolution behind the point where the client
-  is trusted, or returning a typed failure from it; either way it touches the host's
-  authorization entry point, so it is a separate slice.
-- **Impact**: a client that follows the redirect sees the error either way; a client
-  asserting on the status code sees the difference.
+- **Fixed**: `Provider::trusted_error_response` runs only the first validation phase (the
+  client and its registered redirect_uri) and returns the error response for a trusted
+  pair; the host raises it as a `BadInput::Deliver` value, which
+  `handle_authorization_branch` sends through the registered redirect_uri. A client that
+  cannot be trusted still gets the local answer, which is upstream's own split.
+- **Evidence**: `jar.malformed_request_object` now agrees in the bilateral run — both
+  answer `303` with `error=invalid_request_object`; the suite is 388/388.
 
 ---
+
+---
+
+## D-038 — `implicit` was advertised only for a `token` response type
+
+- **Upstream** (`lib/helpers/client_schema.js`): a client whose `response_types` contain
+  `token` **or** `id_token` gets the `implicit` grant, because a response type that
+  returns an ID Token without a code is an implicit flow. `lib/helpers/configuration.js`
+  adds `implicit` for a configured response type containing `token`.
+- **MoonOIDC before the fix** (`config.mbt`): only `token` was checked, so with the
+  default response types (`code id_token`, `code`, `id_token`, `none`) it did not
+  advertise `implicit` while upstream did.
+- **How observed**: `discovery.metadata` in the bilateral run compared
+  `grant_types_supported`; a direct probe of the reference server confirmed that
+  `responseTypes: ['code', 'id_token']` yields `implicit` while `['code']` does not.
+- **Reproduction**: `GET /.well-known/openid-configuration` on both servers with the
+  default response types.
+- **Fixed**: the derivation treats `id_token` like `token`, matching upstream.
+- **Evidence**: `discovery.metadata` now differs only in the accepted OID4VCI grants
+  (D-039); `s50_wbtest.mbt` and `provider_wbtest.mbt` assert the corrected list; the
+  suite is 388/388.
+
+---
+
+## D-039 — OID4VCI grants are advertised by default
+
+- **Upstream** (`lib/helpers/features.js#EXPERIMENTS`): `openid4vci` is an experimental
+  feature that is off unless a deployment enables it, so `pre-authorized_code` does not
+  appear in `grant_types_supported` by default.
+- **MoonOIDC** (`features.mbt`): `openid4vci` defaults to on, so the grant is advertised.
+- **How observed**: `discovery.metadata` in the bilateral run.
+- **Decision**: accepted, and the same shape as D-012 (this build defaults implemented
+  features on rather than following upstream's opt-in defaults). The grant is only
+  advertised because the capability is implemented; a deployment that wants upstream's
+  surface sets `"features": {"openid4vci": false}`.
+- **Not a divergence**: `token_exchange` is likewise advertised because this build
+  implements RFC 8693 as a built-in grant, while upstream v9.16.1 ships it only as a
+  `registerGrantType` example (see D-040).
+
+---
+
+## D-040 — Token exchange is a built-in grant rather than a custom one
+
+- **Upstream** (`types/oidc-provider-tests.ts`, `lib/actions/grants/`): v9.16.1 has six
+  grant handlers and no RFC 8693 handler; token exchange appears only as a
+  `provider.registerGrantType('urn:ietf:params:oauth:grant-type:token-exchange', …)`
+  example in the type tests.
+- **MoonOIDC** (`token_exchange.mbt`): RFC 8693 is implemented as a built-in grant, with
+  narrowing-only semantics (the requested scope must be a subset of the subject token's,
+  the audience must be a registered resource, and no refresh token is issued).
+- **How observed**: `token_exchange.deployment_support` in the bilateral run — the
+  reference server answers `unsupported_grant_type`, MoonOIDC issues a narrowed token.
+- **Decision**: accepted as a capability beyond the baseline, not a divergence. Matching
+  upstream here would mean deleting working functionality. A deployment that wants the
+  upstream surface registers nothing and gets the same `unsupported_grant_type`; the
+  differential driver records the two answers instead of comparing them.

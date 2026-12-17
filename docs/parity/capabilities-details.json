@@ -68,7 +68,8 @@
   "feature.encryption": {
     "evidence": [
       "s46_wbtest.mbt: signed and encrypted UserInfo responses",
-      "s63_wbtest.mbt: JARM encrypted response metadata seals the authorization response"
+      "s63_wbtest.mbt: JARM encrypted response metadata seals the authorization response",
+      "tests/differential/upstream/drive.mjs (bilateral run): the JARM encryption algorithm members are published and match the reference server (D-031)."
     ],
     "note": "ID Token, UserInfo, introspection and JARM encryption exist alongside request-object encryption; the supported RSA-OAEP/AES-GCM/CBC matrix and first registered JWK selection are documented in D-024.",
     "remaining": [
@@ -174,7 +175,8 @@
   },
   "feature.richAuthorizationRequests": {
     "evidence": [
-      "s64_wbtest.mbt: rich authorization request types accept opaque details"
+      "s64_wbtest.mbt: rich authorization request types accept opaque details",
+      "tests/differential/upstream/drive.mjs (bilateral run): authorization_details_types_supported is published from the configured types and matches."
     ],
     "note": "Deployment-defined authorization_details types are accepted opaquely and returned on tokens; an optional Provider::new(rar_validator~) callback can validate each detail.",
     "remaining": [
@@ -327,7 +329,8 @@
       "s51_wbtest.mbt: discovery publishes upstream boolean and endpoint-auth members",
       "provider_wbtest.mbt: metadata reports configured issuer scopes and only supported grants",
       "tests/differential/run.mbtx: discovery.claims_and_iss_metadata, discovery.request_uri_parameter_supported_false, discovery.no_unsupported_members, discovery.response_modes_order, cors.discovery_open, cors.discovery_preflight",
-      "tests/differential/upstream/drive.mjs (bilateral run): GET /.well-known/openid-configuration: status, content type and every compared metadata member/value agreed after D-031."
+      "tests/differential/upstream/drive.mjs (bilateral run): GET /.well-known/openid-configuration: status, content type and every compared metadata member/value agreed after D-031.",
+      "tests/differential/upstream/drive.mjs (bilateral run): every discovery member and its value agreed after the encryption, RAR and implicit-grant fixes (D-031, D-038); the remaining grant-list difference is the accepted D-039."
     ],
     "note": "Member-for-member alignment with lib/actions/discovery.js for the implemented feature set; remaining differences are recorded in DIVERGENCES D-015.",
     "remaining": [
@@ -337,7 +340,8 @@
   "endpoint.discovery_oauth": {
     "evidence": [
       "tests/differential/run.mbtx: discovery.oauth_metadata_route, cors.discovery_open, cors.discovery_preflight",
-      "tests/differential/upstream/drive.mjs (bilateral run): GET /.well-known/oauth-authorization-server served the same document as the OIDC route, as upstream mounts both."
+      "tests/differential/upstream/drive.mjs (bilateral run): GET /.well-known/oauth-authorization-server served the same document as the OIDC route, as upstream mounts both.",
+      "tests/differential/upstream/drive.mjs (bilateral run): the RFC 8414 route serves the same document, so it agreed with the OIDC route."
     ],
     "note": "RFC 8414 metadata route served by the reference host from the same metadata document upstream uses, with the Open CORS profile shared with openid-configuration.",
     "remaining": [
