@@ -104,6 +104,8 @@ fn verify_client_assertion(
   audience : String,
   issuer : String,
   now : Int64,
+  allowed_algs~ : Array[String] = ["HS256", "RS256"],
+  clock_tolerance~ : Int64 = 0,
 ) -> AssertionClaims? {
   guard assertion.length() <= 8192 else { return None }
   let parts = assertion.split(".").collect()
@@ -116,6 +118,11 @@ fn verify_client_assertion(
     Some(payload) => payload
     None => return None
   }
+  let header_alg = match header {
+    { "alg": String(alg), .. } => alg
+    _ => return None
+  }
+  guard allowed_algs.contains(header_alg) else { return None }
   let signature = decode_b64url(parts[2]) catch { _ => return None }
   let signing_input = parts[0].to_owned() + "." + parts[1].to_owned()
   let signature_ok = match client.auth_method {
@@ -157,13 +164,13 @@ fn verify_client_assertion(
     Some(expires) => expires
     None => return None
   }
-  guard expires > now else { return None }
+  guard expires + clock_tolerance > now else { return None }
   match json_time_field(claims, "iat") {
-    Some(issued) => if issued > now + 60 { return None }
+    Some(issued) => if issued > now + clock_tolerance { return None }
     None => ()
   }
   match json_time_field(claims, "nbf") {
-    Some(not_before) => if not_before > now + 60 { return None }
+    Some(not_before) => if not_before > now + clock_tolerance { return None }
     None => ()
   }
   Some({ jti, expires, })
