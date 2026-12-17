@@ -40,7 +40,16 @@ fn authorization_request_entry(request : AuthorizationRequest) -> Json {
   if request.max_age is Some(max_age) {
     fields["max_age"] = Json::number(max_age.to_double())
   }
+  if request.acr_values is Some(acr_values) {
+    fields["acr_values"] = Json::string(acr_values)
+  }
+  if request.claims is Some(claims) {
+    fields["claims"] = Json::string(claims)
+  }
   write_resources(fields, request.resources)
+  if !request.extra.is_empty() {
+    fields["extra"] = Json::object(request.extra)
+  }
   Json::object(fields)
 }
 
@@ -78,7 +87,23 @@ fn authorization_request_restore(json : Json) -> AuthorizationRequest? {
     { "max_age": Number(value, ..), .. } => Some(value.to_int64())
     _ => None
   }
+  let acr_values = match json {
+    { "acr_values": String(value), .. } => Some(value)
+    _ => None
+  }
+  let claims = match json {
+    { "claims": String(value), .. } => Some(value)
+    _ => None
+  }
   let resources = read_resources(json)
+  let extra : Map[String, Json] = Map([])
+  match json {
+    { "extra": Object(items), .. } =>
+      for name, value in items {
+        extra[name] = value
+      }
+    _ => ()
+  }
   Some({
     client_id,
     redirect_uri,
@@ -91,8 +116,11 @@ fn authorization_request_restore(json : Json) -> AuthorizationRequest? {
     nonce,
     prompt,
     max_age,
+    acr_values,
+    claims,
     resources,
     authorization_details: [],
+    extra,
   })
 }
 
