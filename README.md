@@ -53,7 +53,7 @@ python scripts/client_demo.py --report docs/mvp-example.json
 {
   "allow_loopback_http": true,
   "clients": [
-    {"client_id": "demo-web", "redirect_uris": ["http://127.0.0.1:8080/callback"], "scopes": ["openid", "profile", "email"]},
+    {"client_id": "demo-web", "redirect_uris": ["http://127.0.0.1:8080/callback"], "scopes": ["openid", "profile", "email", "offline_access"], "grant_types": ["authorization_code", "refresh_token"]},
     {"client_id": "demo-app", "redirect_uris": ["http://127.0.0.1:8081/callback"], "scopes": ["openid", "profile"]},
     {"client_id": "demo-confidential", "redirect_uris": ["http://127.0.0.1:8082/callback"], "scopes": ["openid", "profile"],
      "token_endpoint_auth_method": "client_secret_basic", "client_secret_hash": "pbkdf2-sha256$..."}
