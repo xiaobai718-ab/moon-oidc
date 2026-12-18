@@ -57,7 +57,9 @@ node tests/differential/upstream/drive.mjs --compare   _build/differential/upstr
 observation whose value differs — which is exactly a divergence. The first bilateral run
 agreed on 42/58 observations and found seven real divergences, recorded as D-026 through
 D-032; after fixing them the run agrees on 47/58, and the rest are deployment-configuration
-differences (key inventory, RAR types, encryption members) rather than behaviour.
+differences (key inventory, RAR types, encryption members) rather than behaviour. Those
+remaining differences are recorded as D-041 (untrusted-client error page, to fix) and
+D-042/D-043/D-044 (deployment key inventory, RAR types, encryption members — accepted).
 
 `run.mbtx` remains the MoonOIDC-only HTTP harness: it records the MoonOIDC side against
 expectations read from upstream source and is what CI runs where no Node is available.

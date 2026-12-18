@@ -49,6 +49,10 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 | D-039 | OID4VCI grants advertised by default | accepted | low |
 | D-040 | token exchange built in rather than a custom grant | accepted | low |
 | D-036 | a malformed request object is answered locally instead of through the client redirect | fixed | medium |
+| D-041 | untrusted-client errors are JSON instead of an HTML page | fixed | medium |
+| D-042 | JWKS key inventory differs (deployment keys) | accepted | low |
+| D-043 | RAR `authorization_details_types_supported` differs | accepted | low |
+| D-044 | encryption discovery members differ | accepted | low |
 
 ---
 
@@ -1099,3 +1103,62 @@ rather than by reading source alone.
   upstream here would mean deleting working functionality. A deployment that wants the
   upstream surface registers nothing and gets the same `unsupported_grant_type`; the
   differential driver records the two answers instead of comparing them.
+
+---
+
+## D-041 — Untrusted-client errors are JSON instead of an HTML page
+
+- **Upstream** (`lib/actions/authorization/*`, `lib/shared/re_render_errors.js`): when a
+  request has no trusted redirect recipient (unregistered `client_id`, unregistered or
+  unsafe `redirect_uri`, malformed request object), the authorization server renders an
+  HTML error page (`text/html`) rather than returning a JSON error.
+- **MoonOIDC** (`cmd/server/main.mbt`): the reference host answers the same cases with a
+  JSON error body (`application/json`; the `charset` parameter was aligned in D-032).
+- **How observed**: bilateral run — the `unconfigured` / `unknown client` / `bad redirect`
+  observations differ in content type and body.
+- **Decision**: fixed — `handle_authorization_branch` (`cmd/server/handlers_extra.mbt`)
+  now answers `Untrusted` and the un-trusted `BadInput` cases on `/auth` with the upstream
+  `renderError` HTML page (`send_authorization_error_page`), status 400 `text/html`. The
+  engine's accept/reject decision is unchanged; only the host rendering changed.
+
+---
+
+## D-042 — JWKS key inventory differs
+
+- **Upstream**: the reference host uses the fixed `example/support/configuration.js`
+  JWKS.
+- **MoonOIDC** (`keystore.mbt`, `cmd/server/main.mbt`): the host generates its own RSA-2048
+  signing key at first start and keeps a separate request-object encryption key.
+- **How observed**: bilateral run — the `jwks` observation differs (kid and key material).
+- **Decision**: accepted — signing key material is per-deployment and must never be
+  copied into the comparison; the driver compares the JWKS shape (RSA `sig` RS256 key
+  present), not the bytes. Not a behaviour divergence.
+
+---
+
+## D-043 — RAR `authorization_details_types_supported` differs
+
+- **Upstream**: the reference host config defines no `authorization_details_types`, so the
+  discovery member is absent.
+- **MoonOIDC** (`config.mbt`, `flow.mbt`): rich authorization requests are on by default
+  and publish the deployment's configured `authorization_details_types`.
+- **How observed**: bilateral run — the discovery member differs.
+- **Decision**: accepted — both sides implement RAR; the member reflects deployment
+  configuration, not a behaviour difference. The differential harness can align the two
+  configs (declare the same types, or none) to make the observation agree; no engine
+  change.
+
+---
+
+## D-044 — Encryption discovery members differ
+
+- **Upstream**: the reference host enables `encryption`, publishing the algorithm members
+  for its example configuration.
+- **MoonOIDC** (`jwe.mbt`, `config_part2.mbt`): publishes the encryption members for the
+  algorithms this build implements (RSA-OAEP(-256) with A256GCM and the CBC-HMAC family),
+  enabled by default.
+- **How observed**: bilateral run — `*_encryption_alg_values_supported` /
+  `id_token_encryption_*` members differ.
+- **Decision**: accepted — both sides implement JWE; the members reflect the deployment's
+  enabled algorithms, not a behaviour difference. Aligning the differential configs would
+  make them agree; no engine change.

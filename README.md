@@ -19,7 +19,7 @@ node tests/differential/upstream/drive.mjs --base http://127.0.0.1:43181 --out m
 node tests/differential/upstream/drive.mjs --compare upstream.json moonoidc.json
 ```
 
-双边比对目前 75 项观测中 62 项一致；其余是上游对不可信客户端返回 HTML 错误页、部署配置差异（密钥清单、RAR types、encryption 成员）以及已记录的 access token 默认格式差异（D-020）。
+双边比对目前 75 项观测中 62 项一致；其余 13 项已归类为正式条目：不可信客户端的错误页格式（D-041，已修）、部署配置差异（密钥清单 D-042、RAR types D-043、encryption 成员 D-044）以及 access token 默认格式（D-020，已接受）。
 
 功能覆盖：登录与授权同意、一次性授权码 + PKCE S256、RS256 ID Token、JWT/不透明 Access Token、Discovery/JWKS/UserInfo、可配置多客户端（public/confidential）与多账号、PBKDF2 密码记录、文件持久化与可重启的密钥连续性、Refresh Token 轮换与重放撤销、撤销/内省端点、浏览器会话 SSO 与 RP 发起退出、PAR、JAR、动态注册、device、CIBA、token exchange、DPoP、mTLS 绑定、JWE、JARM、OID4VCI，以及两个真实回调示例应用与 Authlib 第三方客户端互操作。
 

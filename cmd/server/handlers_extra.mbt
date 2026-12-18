@@ -97,7 +97,17 @@ async fn handle_authorization_branch(
       send_authorization_response(conn, response, provider=Some(provider))
       return
     }
-    BadInput(message) => raise BadInput(message)
+    BadInput(message) => {
+      send_authorization_error_page(
+        conn,
+        @oidc.OAuthError::{
+          error: "invalid_request",
+          error_description: message,
+        },
+        issuer,
+      )
+      return
+    }
   }
   let browser = random_id()
   let cookies = parse_cookies(req.headers.get("Cookie").unwrap_or(""))
@@ -116,7 +126,7 @@ async fn handle_authorization_branch(
   match engine.authorize(request, cookie_browser, session) {
     // Only the client's own registered redirect_uri may receive an
     // error response; anything rejected before that stays local.
-    Err(@oidc.Untrusted(e)) => respond(conn, 400, @json.ToJson::to_json(e))
+    Err(@oidc.Untrusted(e)) => send_authorization_error_page(conn, e, issuer)
     Err(@oidc.Reported(response, _)) =>
       send_authorization_response(conn, response, provider=Some(provider))
     Ok(@oidc.Denied(response)) =>
@@ -1416,4 +1426,57 @@ async fn handle_registration_branch(
       }
     }
   }
+}
+
+///|
+/// Render the upstream `renderError` page for an authorization request that has
+/// no trusted redirect recipient (unregistered client or redirect_uri, or a
+/// missing client_id/redirect_uri). D-041.
+fn authorization_error_page(
+  error : @oidc.OAuthError,
+  issuer : String,
+) -> String {
+  let entry = fn(key : String, value : String) -> String {
+    "<pre><strong>" +
+    html_escape(key) +
+    "</strong>: " +
+    html_escape(value) +
+    "</pre>"
+  }
+  let style = "@import url(https://fonts.googleapis.com/css?family=Roboto:400,100);h1{font-weight:100;text-align:center;font-size:2.3em}body{font-family:Roboto,sans-serif;margin-top:25px;margin-bottom:25px}.container{padding:0 40px 10px;width:274px;background-color:#F7F7F7;margin:0 auto 10px;border-radius:2px;box-shadow:0 2px 2px rgba(0,0,0,.3);overflow:hidden}pre{white-space:pre-wrap;white-space:-moz-pre-wrap;white-space:-pre-wrap;white-space:-o-pre-wrap;word-wrap:break-word;margin:0 0 0 1em;text-indent:-1em}"
+  "<!DOCTYPE html>\n<html>\n<head>\n" +
+  "  <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\">\n" +
+  "  <meta charset=\"utf-8\">\n" +
+  "  <title>oops! something went wrong</title>\n" +
+  "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, shrink-to-fit=no\">\n" +
+  "  <style>\n    " +
+  style +
+  "\n  </style>\n" +
+  "</head>\n<body>\n  <div class=\"container\">\n" +
+  "    <h1>oops! something went wrong</h1>\n" +
+  entry("error", error.error) +
+  "\n" +
+  entry("error_description", error.error_description) +
+  "\n" +
+  entry("iss", issuer) +
+  "\n" +
+  "  </div>\n</body>\n</html>"
+}
+
+///|
+/// Answer an authorization request that has no trusted redirect recipient with
+/// the upstream HTML error page instead of a JSON error. D-041.
+async fn send_authorization_error_page(
+  conn : @http.ServerConnection,
+  error : @oidc.OAuthError,
+  issuer : String,
+) -> Unit {
+  let headers : Map[@http.CaseInsensitiveString, String] = {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Connection": "close",
+  }
+  conn.send_response(400, "Bad Request", extra_headers=headers)
+  conn.write(@utf8.encode(authorization_error_page(error, issuer)))
+  conn.end_response()
 }
