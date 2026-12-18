@@ -18,6 +18,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from interaction_client import follow_interaction, interaction_form, interaction_id
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -31,7 +33,7 @@ def unb64(value):
 def verify_id_token(token, jwks, issuer, nonce):
     head, body, signature = token.split('.')
     header, claims = json.loads(unb64(head)), json.loads(unb64(body))
-    assert header['alg'] == 'RS256' and header['typ'] == 'JWT'
+    assert header['alg'] == 'RS256' and 'typ' not in header, header
     key = next(k for k in jwks['keys'] if k['kid'] == header['kid'])
     n, e = int.from_bytes(unb64(key['n']), 'big'), int.from_bytes(unb64(key['e']), 'big')
     sig = unb64(signature)
@@ -61,18 +63,25 @@ class Client:
         with response:
             body = response.read().decode()
             return response.status, body, response.headers
-    def start(self, extra=''):
+    def interaction_page(self, response):
+        return follow_interaction(self.base, response,
+            lambda url: self.request(urllib.parse.urlsplit(url).path))
+    def start(self, extra='', scope='openid profile email', prompt=None):
         verifier = b64(secrets.token_bytes(32))
         params = dict(client_id='demo-web', redirect_uri='http://127.0.0.1:8080/callback',
-            response_type='code', scope='openid profile email',
+            response_type='code', scope=scope,
             code_challenge=b64(hashlib.sha256(verifier.encode()).digest()),
             code_challenge_method='S256', state=secrets.token_urlsafe(16), nonce=secrets.token_urlsafe(16))
-        status, html, _ = self.request('/auth?' + urllib.parse.urlencode(params) + extra)
-        assert status == 200, (status, html)
-        interaction = re.search("name='interaction' value='([^']+)'", html).group(1)
-        return params, verifier, interaction
+        if prompt is not None: params['prompt'] = prompt
+        _, html, _ = self.interaction_page(
+            self.request('/auth?' + urllib.parse.urlencode(params) + extra))
+        return params, verifier, interaction_id(html)
     def login(self, interaction, password='demo-password', consent='yes', username='alice'):
-        return self.request('/login', dict(interaction=interaction, username=username,
+        action = '/interaction/' + interaction
+        status, page, _ = self.request(action)
+        if status != 200: return status, page, {}
+        _, prompt = interaction_form(page)
+        return self.request(action, dict(prompt=prompt, username=username,
             password=password, consent=consent), {'Origin': self.base})
     def exchange(self, code, verifier, **updates):
         form = dict(grant_type='authorization_code', client_id='demo-web', code=code,
@@ -86,7 +95,8 @@ class Client:
         params = dict(client_id=client_id, redirect_uri=redirect_uri, response_type='code',
             scope=scope, code_challenge=b64(hashlib.sha256(verifier.encode()).digest()),
             code_challenge_method='S256', state=secrets.token_urlsafe(16), nonce=secrets.token_urlsafe(16))
-        status, html, _ = self.request('/auth?' + urllib.parse.urlencode(params))
+        status, html, _ = self.interaction_page(
+            self.request('/auth?' + urllib.parse.urlencode(params)))
         return status, html, params, verifier
     def exchange_for(self, client_id, redirect_uri, code, verifier):
         status, body, _ = self.request('/token', dict(grant_type='authorization_code',
@@ -103,9 +113,9 @@ def scenario_m2(base):
         client = Client(base)
         status, html, _, verifier = client.start_for(web[0], web[1], 'openid profile email')
         assert status == 200, (status, html)
-        interaction = re.search("name='interaction' value='([^']+)'", html).group(1)
+        interaction = interaction_id(html)
         status, _, headers = client.login(interaction, password=password, username=username)
-        assert status == 302, (username, status)
+        assert status == 303, (username, status)
         code = urllib.parse.parse_qs(urllib.parse.urlparse(headers['Location']).query)['code'][0]
         status, tokens = client.exchange_for(web[0], web[1], code, verifier)
         assert status == 200, (username, tokens)
@@ -125,9 +135,9 @@ def scenario_m2(base):
     client = Client(base)
     status, html, _, verifier = client.start_for(app[0], app[1], 'openid profile')
     assert status == 200, (status, html)
-    interaction = re.search("name='interaction' value='([^']+)'", html).group(1)
+    interaction = interaction_id(html)
     status, _, headers = client.login(interaction, username='alice')
-    assert status == 302
+    assert status == 303
     code = urllib.parse.parse_qs(urllib.parse.urlparse(headers['Location']).query)['code'][0]
     status, tokens = client.exchange_for(app[0], app[1], code, verifier)
     assert status == 200, tokens
@@ -145,13 +155,13 @@ def scenario_m2(base):
     # RFC 6749 §4.1.2.1: a trusted client learns about a parameter error through
     # its own redirect_uri, so the answer is a redirect and not a local 400.
     location = urllib.parse.urlparse(headers['Location'])
-    assert status == 302 and (location.netloc, location.path) == ('127.0.0.1:8081', '/callback'), (status, location)
+    assert status == 303 and (location.netloc, location.path) == ('127.0.0.1:8081', '/callback'), (status, location)
     error = urllib.parse.parse_qs(location.query)
     assert error['error'] == ['invalid_scope'] and 'code' not in error, error
     checks.append('unregistered scope refused per client through its redirect')
     client = Client(base)
     status, html, _, verifier = client.start_for(web[0], web[1], 'openid profile')
-    interaction = re.search("name='interaction' value='([^']+)'", html).group(1)
+    interaction = interaction_id(html)
     status, _, headers = client.login(interaction)
     code = urllib.parse.parse_qs(urllib.parse.urlparse(headers['Location']).query)['code'][0]
     status, _ = client.exchange_for(app[0], web[1], code, verifier)
@@ -170,9 +180,9 @@ def scenario_m2(base):
         holder = Client(base)
         status, html, _, verifier = holder.start_for('demo-confidential', conf_redirect, 'openid profile')
         assert status == 200, (status, html)
-        interaction = re.search("name='interaction' value='([^']+)'", html).group(1)
+        interaction = interaction_id(html)
         status, _, headers = holder.login(interaction)
-        assert status == 302, status
+        assert status == 303, status
         code = urllib.parse.parse_qs(urllib.parse.urlparse(headers['Location']).query)['code'][0]
         return holder, code, verifier
 
@@ -192,7 +202,7 @@ def scenario_m2(base):
     checks.append('wrong client secret rejected with 401')
     client = Client(base)
     status, html, _, verifier = client.start_for(web[0], web[1], 'openid profile')
-    interaction = re.search("name='interaction' value='([^']+)'", html).group(1)
+    interaction = interaction_id(html)
     status, _, headers = client.login(interaction)
     code = urllib.parse.parse_qs(urllib.parse.urlparse(headers['Location']).query)['code'][0]
     status, body, _ = client.request('/token', dict(grant_type='authorization_code',
@@ -206,9 +216,10 @@ def scenario_m4(base):
     """Refresh rotation, replay handling and revocation over HTTP."""
     checks = []
     client = Client(base)
-    _, verifier, interaction = client.start()
+    _, verifier, interaction = client.start(
+        scope='openid profile email offline_access', prompt='consent')
     status, _, headers = client.login(interaction)
-    assert status == 302
+    assert status == 303
     code = urllib.parse.parse_qs(urllib.parse.urlparse(headers['Location']).query)['code'][0]
     status, tokens = client.exchange(code, verifier)
     assert status == 200 and 'refresh_token' in tokens, tokens
@@ -239,7 +250,7 @@ def scenario(base, password):
     status, body, _ = client.request('/.well-known/openid-configuration', headers={'Host': 'evil.example'})
     metadata = json.loads(body)
     assert status == 200 and metadata['issuer'] == base
-    assert set(metadata['grant_types_supported']) == {'authorization_code', 'refresh_token',
+    assert set(metadata['grant_types_supported']) == {'implicit', 'authorization_code', 'refresh_token',
         'client_credentials', 'urn:ietf:params:oauth:grant-type:device_code',
         'urn:openid:params:grant-type:ciba',
         'urn:ietf:params:oauth:grant-type:token-exchange',
@@ -253,10 +264,11 @@ def scenario(base, password):
     # Incorrect credentials and cross-browser attempts cannot obtain a code.
     assert client.login(interaction, password='incorrect')[0] == 400
     assert Client(base).login(interaction, password=password)[0] == 400
-    assert client.request('/login', dict(interaction=interaction, username='alice', password=password,
-        consent='yes'), {'Origin': 'https://evil.example'})[0] == 400
+    assert client.request('/interaction/' + interaction,
+        dict(prompt='login', username='alice', password=password, consent='yes'),
+        {'Origin': 'https://evil.example'})[0] == 400
     status, _, headers = client.login(interaction, password=password)
-    assert status == 302
+    assert status == 303
     location = urllib.parse.urlparse(headers['Location'])
     assert location.netloc == '127.0.0.1:8080' and location.path == '/callback'
     callback = urllib.parse.parse_qs(location.query)
@@ -289,7 +301,7 @@ def scenario(base, password):
         fresh = Client(base)
         _, v, i = fresh.start()
         status, _, h = fresh.login(i, password=password)
-        assert status == 302
+        assert status == 303
         c = urllib.parse.parse_qs(urllib.parse.urlparse(h['Location']).query)['code'][0]
         # An unknown client fails client authentication (401); a wrong verifier
         # or redirect fails the grant binding (400). Either way the code burns.
@@ -299,7 +311,7 @@ def scenario(base, password):
     denier = Client(base)
     _, _, i = denier.start()
     status, _, h = denier.login(i, password=password, consent='no')
-    assert status == 302 and 'error=access_denied' in h['Location'] and 'code=' not in h['Location']
+    assert status == 303 and 'error=access_denied' in h['Location'] and 'code=' not in h['Location']
     assert client.request('/auth?client_id=demo-web&client_id=evil')[0] == 400
     checks += ['consent denial', 'duplicate parameter rejection']
     checks += scenario_m2(base)

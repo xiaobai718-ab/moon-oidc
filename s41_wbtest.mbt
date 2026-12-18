@@ -116,9 +116,12 @@ test "the authorization response carries a checkable session state" {
     )
     is Changed,
   )
-  // Discovery tells the RP where the iframe lives.
-  guard provider().metadata() is { "check_session_iframe": String(iframe), .. } else {
-    fail("expected check_session_iframe in discovery")
-  }
-  assert_eq(iframe, "https://id.example.com/session/check")
+  // Upstream discovery.js never emits `check_session_iframe`, so neither does this
+  // build: the session_state value is published in authorization responses only.
+  assert_true(
+    match provider().metadata() {
+      Object(fields) => !fields.contains("check_session_iframe")
+      _ => false
+    },
+  )
 }

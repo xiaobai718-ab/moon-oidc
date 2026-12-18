@@ -133,6 +133,10 @@ pub(all) struct CodeTicket {
   /// The `claims` parameter as the client sent it, so the token endpoint mints the ID
   /// Token the authorization promised.
   claims : String?
+  /// The `prompt` values and `max_age` the authorization carried: upstream reads them
+  /// again at the token endpoint to decide whether `auth_time` belongs in the ID Token.
+  prompt : Array[String]
+  max_age : Int64?
 }
 
 ///|
@@ -201,6 +205,13 @@ fn grant_snapshot(grant : CodeGrant) -> Json {
   if grant.request.claims is Some(raw) {
     fields["claims"] = Json::string(raw)
   }
+  if !grant.request.prompt.is_empty() {
+    fields["prompt"] = Json::array(grant.request.prompt.map(Json::string))
+  }
+  match grant.request.max_age {
+    Some(value) => fields["max_age"] = Json::number(value.to_double())
+    None => ()
+  }
   if !grant.request.extra.is_empty() {
     fields["extra"] = Json::object(grant.request.extra)
   }
@@ -252,6 +263,15 @@ fn grant_restore(json : Json) -> CodeGrant? {
     { "claims": String(raw), .. } => Some(raw)
     _ => None
   }
+  let prompt = match read_optional_string_array(json, "prompt") {
+    Ok(Some(items)) => items
+    Ok(None) => []
+    Err(_) => return None
+  }
+  let max_age = match json {
+    { "max_age": Number(value, ..), .. } => Some(value.to_int64())
+    _ => None
+  }
   let acr = match json {
     { "acr": String(value), .. } => Some(value)
     _ => None
@@ -281,8 +301,8 @@ fn grant_restore(json : Json) -> CodeGrant? {
       code_challenge,
       state: None,
       nonce,
-      prompt: [],
-      max_age: None,
+      prompt,
+      max_age,
       resources,
       authorization_details,
       claims,
@@ -674,6 +694,24 @@ pub fn AuthorizationServer::restore(
 }
 
 ///|
+/// Upstream `assignClaims` (lib/actions/authorization/claims.js): the ID Token
+/// carries `auth_time` only when the request asked for it — through `max_age`,
+/// a client with `require_auth_time`, or `prompt=login`.
+fn AuthorizationServer::auth_time_is_requested(
+  self : AuthorizationServer,
+  client_id : String,
+  request : ValidatedAuthorization,
+) -> Bool {
+  if request.max_age is Some(_) || request.prompt.contains("login") {
+    return true
+  }
+  match self.provider.client(client_id) {
+    Some(client) => client.require_auth_time
+    None => false
+  }
+}
+
+///|
 fn CodeGrant::ticket(self : CodeGrant, code : String) -> CodeTicket {
   {
     code,
@@ -691,6 +729,8 @@ fn CodeGrant::ticket(self : CodeGrant, code : String) -> CodeTicket {
     resources: self.request.resources,
     authorization_details: self.request.authorization_details.copy(),
     claims: self.request.claims,
+    prompt: self.request.prompt.copy(),
+    max_age: self.request.max_age,
   }
 }
 
@@ -706,8 +746,8 @@ fn CodeTicket::grant(self : CodeTicket) -> CodeGrant {
       code_challenge: self.code_challenge,
       state: None,
       nonce: self.nonce,
-      prompt: [],
-      max_age: None,
+      prompt: self.prompt.copy(),
+      max_age: self.max_age,
       resources: self.resources,
       authorization_details: self.authorization_details.copy(),
       claims: self.claims,
@@ -860,14 +900,28 @@ pub fn AuthorizationServer::redeem(
     "sub": Json::string(self.subject_for(client_id, ticket.subject)),
     "aud": Json::string(client_id),
     "iat": Json::number(now.to_double()),
-    "exp": Json::number((now + self.ttl().access_token).to_double()),
-    "auth_time": Json::number(ticket.auth_time.to_double()),
+    "exp": Json::number((now + self.ttl_of("AccessToken")).to_double()),
+  }
+  // Upstream lib/actions/authorization/claims.js#assignClaims: auth_time is
+  // assigned when the request carried max_age, the client requires it, or the
+  // request prompted for login.
+  if self.auth_time_is_requested(client_id, ticket.grant().request) {
+    claims["auth_time"] = Json::number(ticket.auth_time.to_double())
   }
   if ticket.nonce is Some(nonce) {
     claims["nonce"] = Json::string(nonce)
   }
-  if ticket.sid is Some(sid) {
-    claims["sid"] = Json::string(sid)
+  // Upstream `Client#includeSid()`: sid is released only for a client that
+  // registered a backchannel logout URI and asked for the session identifier.
+  let include_sid = match self.provider.client(client_id) {
+    Some(client) => client.include_sid()
+    None => false
+  }
+  if include_sid {
+    match ticket.sid {
+      Some(sid) => claims["sid"] = Json::string(sid)
+      None => ()
+    }
   }
   // Configuration.conformIdTokenClaims at the token endpoint: scope claims stay in
   // UserInfo unless UserInfo is disabled, the token targets a resource, or the
@@ -952,54 +1006,77 @@ pub fn AuthorizationServer::redeem(
     Err(error) => return Err(error)
   }
   (self.store.put)(store_key("used", ticket.code), Json::string(access_token))
-  // Offline access: a rotating refresh token that starts a new family.
-  let family = (self.random)()
-  let refresh_token = (self.random)()
-  let refresh_grant = {
-    family,
-    client_id,
-    subject: ticket.subject,
-    auth_time: ticket.auth_time,
-    acr: ticket.acr,
-    amr: ticket.amr.copy(),
-    scopes: ticket.scopes.copy(),
-    expires: now + self.ttl().refresh_token,
-    issued_at: now,
-    initial_issued_at: now,
-    rotations: 0,
-    sid: ticket.sid,
-    jkt: dpop_jkt,
-    cert,
-    resources: ticket.grant().request.resources,
-    act: None,
-    details: ticket.authorization_details.copy(),
-    claims: ticket.claims,
-    nonce: ticket.nonce,
-    used: false,
+  // Upstream `issueRefreshToken`: a refresh token is not unconditional. The
+  // default policy issues one only for an `offline_access` grant without a
+  // resource audience, to a client allowed the `refresh_token` grant.
+  let wants_refresh = match self.provider.client(client_id) {
+    Some(client) =>
+      self.provider.issue_refresh_token({
+        client_id,
+        scopes: ticket.scopes.copy(),
+        refresh_token_grant_allowed: client.grant_types.contains(
+          "refresh_token",
+        ),
+        has_resource_audience: !ticket.grant().request.resources.is_empty(),
+      })
+    None => false
   }
-  (self.store.put)(store_key("family", access_token), Json::string(family))
-  (self.store.put)(
-    store_key("refresh", refresh_token),
-    refresh_entry(refresh_token, refresh_grant),
-  )
-  self.tell("refresh_token.saved", data={
-    "client_id": Json::string(client_id),
-    "subject": Json::string(ticket.subject),
-    "grant_id": Json::string(family),
-  })
-  self.tell("grant.saved", data={
-    "client_id": Json::string(client_id),
-    "subject": Json::string(ticket.subject),
-    "grant_id": Json::string(family),
-  })
+  let refresh_token = if wants_refresh {
+    // Offline access: a rotating refresh token that starts a new family.
+    let family = (self.random)()
+    let refresh_token = (self.random)()
+    let refresh_grant = {
+      family,
+      client_id,
+      subject: ticket.subject,
+      auth_time: ticket.auth_time,
+      acr: ticket.acr,
+      amr: ticket.amr.copy(),
+      scopes: ticket.scopes.copy(),
+      expires: now + self.ttl_of("RefreshToken"),
+      issued_at: now,
+      initial_issued_at: now,
+      rotations: 0,
+      sid: ticket.sid,
+      jkt: dpop_jkt,
+      cert,
+      resources: ticket.grant().request.resources,
+      act: None,
+      details: ticket.authorization_details.copy(),
+      claims: ticket.claims,
+      nonce: ticket.nonce,
+      used: false,
+    }
+    (self.store.put)(store_key("family", access_token), Json::string(family))
+    (self.store.put)(
+      store_key("refresh", refresh_token),
+      refresh_entry(refresh_token, refresh_grant),
+    )
+    self.tell("refresh_token.saved", data={
+      "client_id": Json::string(client_id),
+      "subject": Json::string(ticket.subject),
+      "grant_id": Json::string(family),
+    })
+    self.tell("grant.saved", data={
+      "client_id": Json::string(client_id),
+      "subject": Json::string(ticket.subject),
+      "grant_id": Json::string(family),
+    })
+    Some(refresh_token)
+  } else {
+    None
+  }
   let token_type = if dpop_jkt is Some(_) { "DPoP" } else { "Bearer" }
   let response : Map[String, Json] = {
     "access_token": access_token,
     "token_type": token_type,
     "id_token": id_token,
-    "expires_in": Json::number(self.ttl().access_token.to_double()),
-    "refresh_token": refresh_token,
+    "expires_in": Json::number(self.ttl_of("AccessToken").to_double()),
     "scope": ticket.scopes.join(" "),
+  }
+  match refresh_token {
+    Some(value) => response["refresh_token"] = Json::string(value)
+    None => ()
   }
   // OID4VCI §6.1: the authorization-code variant hands out its `c_nonce` here, so
   // the wallet can go straight to the credential endpoint.
@@ -1244,11 +1321,20 @@ pub fn AuthorizationServer::refresh(
       "sub": Json::string(self.subject_for(client_id, grant.subject)),
       "aud": Json::string(client_id),
       "iat": Json::number(now.to_double()),
-      "exp": Json::number((now + self.ttl().id_token).to_double()),
+      "exp": Json::number((now + self.ttl_of("IdToken")).to_double()),
+      // Upstream keeps authTime on the refresh token and repeats it, so a rotated
+      // ID Token says what the first one did.
       "auth_time": Json::number(grant.auth_time.to_double()),
     }
-    if grant.sid is Some(sid) {
-      id_claims["sid"] = Json::string(sid)
+    let include_sid = match self.provider.client(client_id) {
+      Some(client) => client.include_sid()
+      None => false
+    }
+    if include_sid {
+      match grant.sid {
+        Some(sid) => id_claims["sid"] = Json::string(sid)
+        None => ()
+      }
     }
     if grant.nonce is Some(nonce) {
       id_claims["nonce"] = Json::string(nonce)
@@ -1372,7 +1458,7 @@ pub fn AuthorizationServer::refresh(
     let expires = if preserve_expiry {
       grant.expires
     } else {
-      now + self.ttl().refresh_token
+      now + self.ttl_of("RefreshToken")
     }
     let rotated_grant = {
       family: grant.family,
@@ -1449,7 +1535,7 @@ pub fn AuthorizationServer::refresh(
   let response : Map[String, Json] = {
     "access_token": access_token,
     "token_type": token_type,
-    "expires_in": Json::number(self.ttl().access_token.to_double()),
+    "expires_in": Json::number(self.ttl_of("AccessToken").to_double()),
     "refresh_token": returned_refresh,
     "scope": scopes.join(" "),
   }

@@ -21,7 +21,7 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 | D-012 | feature defaults (all-on vs opt-in) | accepted | medium |
 | D-009 | JWT introspection response profile | fixed | medium |
 | D-010 | cookie names/attributes | fixed | medium |
-| D-011 | dynamic TTL / per-client policy hooks | in-progress | high |
+| D-011 | dynamic TTL / per-client policy hooks | fixed | high |
 | D-013 | HTTP POST methods (`enableHttpPostMethods`) | fixed | medium |
 | D-014 | `responseTypes` default and configuration | fixed | high |
 | D-015 | discovery metadata members | fixed | medium |
@@ -35,6 +35,20 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 | D-023 | extraParams validator callbacks in JSON config | accepted | low |
 | D-024 | host-owned network/keys/views and static model surfaces | accepted | medium |
 | D-025 | flattened host-shaped interaction result | accepted | low |
+| D-026 | authorization response status (302 vs 303) | fixed | medium |
+| D-027 | refresh token issued unconditionally; `offline_access` kept unconditionally | fixed | high |
+| D-028 | `auth_time` and `sid` were unconditional ID Token claims | fixed | high |
+| D-029 | `client_credentials` demanded a confidential client | fixed | medium |
+| D-030 | JOSE `typ` header on access and ID tokens | fixed | medium |
+| D-031 | discovery published `check_session_iframe` and omitted upstream members | fixed | medium |
+| D-032 | JSON error responses lacked the `charset` parameter | fixed | low |
+| D-033 | device authorization echoed `interval`/`scope`, upstream echoes neither | fixed | medium |
+| D-034 | introspection refused a public client instead of answering `active: false` | fixed | medium |
+| D-035 | the interaction page is rendered instead of redirecting to `/interaction/:uid` | fixed | high |
+| D-038 | `implicit` advertised only for a `token` response type | fixed | medium |
+| D-039 | OID4VCI grants advertised by default | accepted | low |
+| D-040 | token exchange built in rather than a custom grant | accepted | low |
+| D-036 | a malformed request object is answered locally instead of through the client redirect | fixed | medium |
 
 ---
 
@@ -283,6 +297,22 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
   members (`subject_types`, `pairwise_identifier~: PairwiseIdentifier?`) with the
   upstream `public` default, and pairwise clients derive per-sector identifiers; see
   D-019.
+- **Fixed (dynamic TTL and structured policy)**: the two remaining callback ports are in.
+  - `Provider::new(ttl_callback~)` receives the artifact name and the table in effect and
+    answers the lifetime to use; `Provider::ttl_for` applies it and every issue site in the
+    engine reads the lifetime through `AuthorizationServer::ttl_of(artifact)`, so a
+    deployment can make one artifact's lifetime depend on the request. A non-positive
+    answer is ignored rather than minting an already-expired artifact.
+  - `interaction.mbt` adds `InteractionPrompt` (name, requestable, checks) and
+    `evaluate_policy`, the upstream `Prompt`/`Check` shape; `default_interaction_policy()`
+    groups the default checks into upstream's `login` and `consent` prompts, and
+    `AuthorizationServer::set_interaction_policy` installs a deployment's own prompts. The
+    first failing prompt decides the OAuth error, so a custom prompt reports its own error
+    (`interaction_required` for an unknown name) under `prompt=none`.
+- **Evidence**: `ttl_wbtest.mbt` (a callback replaces one artifact, the table value is kept
+  when it declines, a non-positive answer is ignored) and `s67_wbtest.mbt` (default policy
+  grouping, a failing prompt's error, a deployment prompt's own error under `prompt=none`,
+  installing a policy replaces the flat checks it groups). The suite is 388/388.
 - **Decision**: introduce the remaining callback ports so the engine stops hardcoding
   decisions that upstream leaves to the deployment.
 
@@ -744,3 +774,328 @@ These are known unknowns that need a measurement before they can become entries:
   the authorization response is issued.
 - **Evidence**: `s65_wbtest.mbt` (`interactionResult merges submissions and
   interactionFinished completes`).
+
+---
+
+## D-026 — The authorization response redirected with 302 instead of 303
+
+- **Upstream** (`lib/response_modes/query.js`, `lib/response_modes/fragment.js`): both
+  response modes set `ctx.status = 303` before redirecting to the client.
+- **MoonOIDC before the fix** (`cmd/server/main_part2.mbt`): the authorization response
+  answered `302 Found` for query and fragment modes, and `@oidc.Redirect` from a custom
+  response mode did the same.
+- **How observed**: `tests/differential/upstream/drive.mjs` drove both servers with the
+  same request and compared the observation `authorization.unconfigured_response_type`:
+  upstream answered 303, MoonOIDC 302. The status code is part of the compared contract
+  (`docs/parity/upstream-baseline.json#comparison_rules.compared`).
+- **Reproduction**: `GET /auth?response_type=code+token&...` → upstream `303` with
+  `error=unsupported_response_type` in the fragment, MoonOIDC `302` with the same body.
+- **Fixed**: the host now answers `303 See Other` for the query/fragment redirect and for
+  a custom response mode's `Redirect` result. `form_post` and `web_message` were already
+  correct (200/400 with a rendered body).
+- **Evidence**: `tests/differential/upstream/drive.mjs --compare` — the observation
+  `authorization.unconfigured_response_type` now agrees; the whole suite stays green
+  (`moon test`, 381 passed).
+
+---
+
+## D-027 — Refresh tokens were issued unconditionally, and `offline_access` was never dropped
+
+Two related upstream rules were missing. Both were found by running the reference server
+rather than by reading source alone.
+
+- **Upstream, issuance** (`lib/helpers/defaults.js#issueRefreshToken`,
+  `lib/helpers/grant_refresh_token.js#shouldIssueRefreshToken`): a token response carries a
+  refresh token only when the client is allowed the `refresh_token` grant *and*
+  `hasOfflineAccess(ctx, source)` — the grant includes `offline_access`, the token has no
+  resource audience (`source.aud === undefined`), and the grant's filtered OIDC scope still
+  contains `offline_access`. Otherwise the response has no `refresh_token` member at all.
+- **Upstream, scope admission** (`lib/actions/authorization/scopes.js`): an
+  `offline_access` request is silently removed from the granted scope unless the response
+  type returns a code, the request prompts for consent, and the client is allowed the
+  `refresh_token` grant.
+- **MoonOIDC before the fix**: `flow_part2.mbt#redeem` and `device.mbt` issued a refresh
+  token on every code/device/CIBA grant regardless of scope, and `authorization.mbt` kept
+  `offline_access` in the granted scope unconditionally.
+- **How observed**: `tests/differential/upstream/drive.mjs` compared
+  `token.members` for a plain `openid profile` code flow — upstream returned
+  `access_token, expires_in, id_token, scope, token_type`, MoonOIDC added
+  `refresh_token`. A follow-up probe against the reference server (a client allowed
+  `refresh_token`, `scope=openid profile offline_access`) showed the two upstream
+  behaviours together: without `prompt=consent` the response is
+  `scope="openid profile"` and no refresh token; with `prompt=consent` it is
+  `scope="openid profile offline_access"` and a refresh token is issued.
+- **Reproduction**: `POST /token` with `grant_type=authorization_code` for a code granted
+  `openid profile` → upstream has no `refresh_token` member; MoonOIDC had one.
+- **Fixed**:
+  - `refresh_rotation.mbt` adds `IssueRefreshTokenFacts` and
+    `default_issue_refresh_token`, the upstream policy verbatim;
+  - `Provider::new(issue_refresh_token~)` accepts a deployment callback, mirroring
+    `configuration.issueRefreshToken`;
+  - `flow_part2.mbt#redeem` and `device.mbt#issue_grant_tokens` (which also serves CIBA)
+    ask the policy before minting a refresh token and omit the member when it declines;
+  - `authorization.mbt` drops `offline_access` under the upstream conditions.
+- **Evidence**: 41 existing tests had silently depended on the unconditional issuance and
+  were moved onto the upstream semantics: a shared `refresh_request()` helper (scope
+  `openid profile offline_access` + `prompt=consent`) plus `issue_refreshable_code`, and a
+  `diff_offline_code` helper in `tests/differential/differential_test.mbt`. The resource
+  suites (`s15_wbtest.mbt`) exercise binding across rotation, so they opt in explicitly
+  through the new `issue_refresh_token` callback, which is exactly the upstream extension
+  point. `moon test --target native --deny-warn` is 381/381.
+
+### Still not modelled
+
+- The upstream callback receives the live `ctx` and `source`; the MoonBit port passes the
+  facts a policy needs (`client_id`, `scopes`, `refresh_token_grant_allowed`,
+  `has_resource_audience`) as a typed value, consistent with D-011 and D-024.
+
+---
+
+## D-028 — `auth_time` and `sid` were unconditional ID Token claims
+
+- **Upstream**:
+  - `auth_time` — `lib/actions/authorization/claims.js#assignClaims` assigns it only
+    when the request carried `max_age`, the client has `require_auth_time`, or the
+    request prompted for `login`.
+  - `sid` — `lib/helpers/process_response_types.js` sets it only when
+    `Client#includeSid()`, which is `backchannelLogoutUri && backchannelLogoutSessionRequired`
+    (`lib/models/client.js`, default `false`).
+- **MoonOIDC before the fix**: `flow_part2.mbt#redeem` put both `auth_time` and `sid`
+  into every ID Token; the refresh path did the same for `sid`. `Client.require_auth_time`
+  was parsed from configuration and never read.
+- **How observed**: `tests/differential/upstream/drive.mjs` compared `id_token.claims`
+  for a plain `code` flow — upstream `names` were
+  `aud, exp, iat, iss, nonce, sub`, MoonOIDC added `auth_time` and `sid`.
+- **Reproduction**: `POST /token` for a `code` granted `openid profile` → upstream's ID
+  Token has no `auth_time` and no `sid`.
+- **Fixed**:
+  - `Client.backchannel_logout_session_required` is now client metadata (config file and
+    RFC 7591 registration), with `Client::include_sid()` implementing upstream's rule;
+  - `AuthorizationServer::auth_time_is_requested` implements `assignClaims`, and both the
+    code-exchange and refresh ID Token paths consult it;
+  - `CodeTicket` carries `prompt` and `max_age` (and persists them), because the token
+    endpoint decides `auth_time` from the authorization request it is completing.
+- **Evidence**: `tests/differential/upstream/drive.mjs --compare` — `id_token.claims` now
+  agrees on every claim name and value; `moon test --target native --deny-warn` is
+  381/381. Three tests that asserted the unconditional behaviour (`s8_wbtest.mbt`,
+  `flow_wbtest.mbt`, `s6_wbtest.mbt`) were updated to request what upstream requires:
+  `prompt=login` for `auth_time`, and `backchannel_logout_session_required` for `sid`.
+
+---
+
+## D-029 — `client_credentials` demanded a confidential client
+
+- **Upstream** (`lib/actions/token.js`): the only client-side gate is
+  `allowedGrantTypeCheck` — `ctx.oidc.client.grantTypeAllowed('client_credentials')`.
+  There is no confidentiality requirement; a client that lists the grant may use it.
+- **MoonOIDC before the fix** (`device.mbt#client_credentials`): refused any client whose
+  `auth_method` was `none` with `unauthorized_client`.
+- **How observed**: `tests/differential/upstream/drive.mjs` sent
+  `grant_type=client_credentials&client_id=diff-web` (a public client) — upstream answered
+  `200`, MoonOIDC `400 unauthorized_client`.
+- **Reproduction**: the same request against both servers.
+- **Fixed**: the guard is now `client.grant_types.contains("client_credentials")`, which is
+  upstream's rule, with upstream's error description.
+- **Evidence**: `client_credentials` now agrees in the differential run. Tests whose clients
+  relied on the old behaviour (`s3_wbtest.mbt`, `s7_wbtest.mbt`, `s65_wbtest.mbt`,
+  `s56_wbtest.mbt`, `client_auth_wbtest.mbt`) declare the grant explicitly, which is what
+  upstream requires of a client that uses it.
+
+---
+
+## D-030 — The JOSE `typ` header on access and ID tokens
+
+- **Upstream**:
+  - JWT access tokens carry `typ: at+jwt` (`lib/models/formats/jwt.js:155,186`);
+  - ID Tokens carry only `alg` and `kid` — no `typ` (`lib/models/id_token.js` sets
+    `signOptions.fields = { kid }` and nothing else).
+- **MoonOIDC before the fix** (`cmd/server/main.mbt`): one signer produced `typ: "JWT"`
+  for both, so access tokens said `JWT` instead of `at+jwt` and ID Tokens carried a `typ`
+  upstream does not send.
+- **How observed**: the differential driver decoded the JOSE header of both tokens. The
+  ID Token header differed by `typ`; the access token's `typ` is part of the compared
+  token semantics (`docs/parity/upstream-baseline.json#comparison_rules.compared`).
+- **Reproduction**: decode the header of `access_token` and `id_token` from `POST /token`.
+- **Fixed**: `AuthorizationServer::set_access_token_signer` mirrors the existing
+  `set_response_signer`/`set_introspection_signer` pattern, the host signs access tokens
+  with `typ: at+jwt`, and `sign_jwt` omits `typ` when the caller passes an empty value, so
+  ID Tokens carry only `alg` and `kid`.
+- **Evidence**: `id_token.claims` agrees on the header in the differential run;
+  `moon test --target native --deny-warn` is 381/381.
+
+---
+
+## D-031 — Discovery published `check_session_iframe` and omitted several upstream members
+
+- **Upstream** (`lib/actions/discovery.js`, `lib/helpers/defaults.js#discovery`):
+  - never emits `check_session_iframe`;
+  - emits `claim_types_supported: ['normal']` from the discovery defaults;
+  - emits `backchannel_user_code_parameter_supported` and
+    `backchannel_authentication_request_signing_alg_values_supported` (the asymmetric
+    request-object algorithms) with CIBA;
+  - emits `authorization_details_types_supported` when rich authorization requests are on.
+- **MoonOIDC before the fix**: published `check_session_iframe` (a Session Management 1.0
+  addition upstream does not make) and none of the four members above.
+- **How observed**: `discovery.metadata` member sets in the differential run.
+- **Reproduction**: `GET /.well-known/openid-configuration` on both servers.
+- **Fixed**: `check_session_iframe` is no longer published (the `session_state` value still
+  travels in authorization responses), `claim_types_supported` is emitted, the two CIBA
+  members are emitted with CIBA, and `authorization_details_types_supported` is emitted when
+  `rar_types` is configured.
+- **Evidence**: `discovery.metadata` now differs only by members that depend on
+  configuration the differential harness does not enable (the four encryption/algorithm
+  members, and RAR types, which need `rar_types`); `s41_wbtest.mbt` asserts the absence of
+  `check_session_iframe`; the suite is 381/381.
+
+---
+
+## D-032 — JSON error responses lacked the `charset` parameter
+
+- **Upstream** (Koa, the host framework): an error answered as JSON carries
+  `Content-Type: application/json; charset=utf-8`.
+- **MoonOIDC before the fix** (`cmd/server/main_part2.mbt`): `application/json`.
+- **How observed**: `userinfo.get` in the differential run compared the content type of a
+  `401`.
+- **Reproduction**: `GET /me` without a token on both servers.
+- **Fixed**: the error writer sets `application/json; charset=utf-8`.
+- **Evidence**: `userinfo.get` agrees in the differential run; the suite is 381/381.
+
+---
+
+## D-033 — The device authorization response echoed `interval` and `scope`
+
+- **Upstream** (`lib/actions/authorization/device.js#deviceAuthorizationResponse`): the
+  body is exactly `device_code`, `user_code`, `verification_uri`,
+  `verification_uri_complete` and `expires_in`. The polling interval is internal, and the
+  granted scope is not echoed.
+- **MoonOIDC before the fix** (`device.mbt`): also returned `interval` and `scope`.
+- **How observed**: `device.authorize` in the differential run.
+- **Reproduction**: `POST /device/auth` on both servers.
+- **Fixed**: the response carries upstream's five members.
+- **Evidence**: `device.authorize` agrees in the differential run; `s3_wbtest.mbt` asserts
+  the upstream shape (no `interval`, no `scope`, `verification_uri_complete` present); the
+  suite is 388/388.
+
+---
+
+## D-034 — Introspection refused a public client instead of answering `active: false`
+
+- **Upstream** (`lib/helpers/defaults.js#introspectionAllowedPolicy`): the default policy
+  returns `false` — which renders `{ "active": false }` — only when a public client
+  (`clientAuthMethod === 'none'`) asks about a token belonging to a *different* client.
+  It never refuses a public client outright.
+- **MoonOIDC before the fix** (`cmd/server/main.mbt`): answered `401 invalid_client` for
+  any public caller.
+- **How observed**: `introspection.active_token` in the differential run — upstream
+  `200 {"active":false}`, MoonOIDC `401`.
+- **Reproduction**: `POST /token/introspection` with `client_id` of a public client.
+- **Fixed**: a public caller is answered by the engine, which scopes its answer to the
+  calling client, so another client's token reads `active: false`.
+- **Evidence**: `introspection.active_token` agrees in the differential run; the suite is
+  388/388.
+
+---
+
+## D-035 — The interaction page is rendered instead of redirecting to `/interaction/:uid`
+
+- **Upstream** (`lib/actions/authorization/interactions.js`): when an authorization request
+  needs user interaction, the endpoint sets `303` and redirects to the configured
+  interaction URL (`/interaction/:uid` by default), storing the uid behind the short-lived
+  interaction cookie. The HTML is served by that route, not by `/auth`.
+- **MoonOIDC** (`cmd/server/main_part2.mbt`): `/auth` renders the login page inline and
+  `POST /login` completes the interaction; there is no `/interaction/:uid` route and no
+  303 on the authorization request.
+- **How observed**: `authorization.http_post` and `par.use_request_uri` in the differential
+  run — upstream `303`, MoonOIDC `200` with the rendered page.
+- **Reproduction**: `POST /auth` with valid parameters, or
+  `GET /auth?request_uri=<pushed request>`, on both servers.
+- **Fixed**: `/auth` (and a pushed authorization request used through `/auth`) now answers
+  `303 See Other` with `Location: /interaction/<uid>` when an interaction is needed, and
+  binds that interaction to the browser through the short-lived resume cookie
+  (`<uid>:<browser>`), exactly as upstream stores it. The page is served by the existing
+  `/interaction/:uid` route, which accepts either the session cookie (a signed-in browser)
+  or the resume cookie (a browser that has not signed in yet).
+- **Evidence**: the bilateral run's `authorization.http_post` and `par.use_request_uri`
+  observations now agree (both `303`), and a full manual walk — `/auth` → 303 →
+  `/interaction/:uid` 200 → POST → 303 to the client with a code — completes. The suite is
+  388/388.
+
+---
+
+## D-036 — A malformed request object is answered locally
+
+- **Upstream** (`lib/actions/authorization/process_request_object.js`,
+  `lib/helpers/errors.js#InvalidRequestObject`): a `request` parameter that cannot be
+  parsed is `invalid_request_object`, delivered through the client's registered
+  `redirect_uri` like every other authorization error.
+- **MoonOIDC** (`cmd/server/main_part2.mbt#resolve_authorization_request`): the request
+  object is opened before the engine sees the request, and a failure raises `BadInput`,
+  which the host answers locally as `400`.
+- **How observed**: `jar.malformed_request_object` in the differential run — upstream
+  `303` with `error=invalid_request_object` on the callback, MoonOIDC `400`.
+- **Reproduction**: `GET /auth?client_id=<public client>&request=not-a-jwt`.
+- **Fixed**: `Provider::trusted_error_response` runs only the first validation phase (the
+  client and its registered redirect_uri) and returns the error response for a trusted
+  pair; the host raises it as a `BadInput::Deliver` value, which
+  `handle_authorization_branch` sends through the registered redirect_uri. A client that
+  cannot be trusted still gets the local answer, which is upstream's own split.
+- **Evidence**: `jar.malformed_request_object` now agrees in the bilateral run — both
+  answer `303` with `error=invalid_request_object`; the suite is 388/388.
+
+---
+
+---
+
+## D-038 — `implicit` was advertised only for a `token` response type
+
+- **Upstream** (`lib/helpers/client_schema.js`): a client whose `response_types` contain
+  `token` **or** `id_token` gets the `implicit` grant, because a response type that
+  returns an ID Token without a code is an implicit flow. `lib/helpers/configuration.js`
+  adds `implicit` for a configured response type containing `token`.
+- **MoonOIDC before the fix** (`config.mbt`): only `token` was checked, so with the
+  default response types (`code id_token`, `code`, `id_token`, `none`) it did not
+  advertise `implicit` while upstream did.
+- **How observed**: `discovery.metadata` in the bilateral run compared
+  `grant_types_supported`; a direct probe of the reference server confirmed that
+  `responseTypes: ['code', 'id_token']` yields `implicit` while `['code']` does not.
+- **Reproduction**: `GET /.well-known/openid-configuration` on both servers with the
+  default response types.
+- **Fixed**: the derivation treats `id_token` like `token`, matching upstream.
+- **Evidence**: `discovery.metadata` now differs only in the accepted OID4VCI grants
+  (D-039); `s50_wbtest.mbt` and `provider_wbtest.mbt` assert the corrected list; the
+  suite is 388/388.
+
+---
+
+## D-039 — OID4VCI grants are advertised by default
+
+- **Upstream** (`lib/helpers/features.js#EXPERIMENTS`): `openid4vci` is an experimental
+  feature that is off unless a deployment enables it, so `pre-authorized_code` does not
+  appear in `grant_types_supported` by default.
+- **MoonOIDC** (`features.mbt`): `openid4vci` defaults to on, so the grant is advertised.
+- **How observed**: `discovery.metadata` in the bilateral run.
+- **Decision**: accepted, and the same shape as D-012 (this build defaults implemented
+  features on rather than following upstream's opt-in defaults). The grant is only
+  advertised because the capability is implemented; a deployment that wants upstream's
+  surface sets `"features": {"openid4vci": false}`.
+- **Not a divergence**: `token_exchange` is likewise advertised because this build
+  implements RFC 8693 as a built-in grant, while upstream v9.16.1 ships it only as a
+  `registerGrantType` example (see D-040).
+
+---
+
+## D-040 — Token exchange is a built-in grant rather than a custom one
+
+- **Upstream** (`types/oidc-provider-tests.ts`, `lib/actions/grants/`): v9.16.1 has six
+  grant handlers and no RFC 8693 handler; token exchange appears only as a
+  `provider.registerGrantType('urn:ietf:params:oauth:grant-type:token-exchange', …)`
+  example in the type tests.
+- **MoonOIDC** (`token_exchange.mbt`): RFC 8693 is implemented as a built-in grant, with
+  narrowing-only semantics (the requested scope must be a subset of the subject token's,
+  the audience must be a registered resource, and no refresh token is issued).
+- **How observed**: `token_exchange.deployment_support` in the bilateral run — the
+  reference server answers `unsupported_grant_type`, MoonOIDC issues a narrowed token.
+- **Decision**: accepted as a capability beyond the baseline, not a divergence. Matching
+  upstream here would mean deleting working functionality. A deployment that wants the
+  upstream surface registers nothing and gets the same `unsupported_grant_type`; the
+  differential driver records the two answers instead of comparing them.

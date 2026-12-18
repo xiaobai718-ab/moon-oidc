@@ -33,6 +33,8 @@ test "formats configuration selects opaque access tokens and validates values" {
 test "an opaque client-credentials token never calls the JWT signer" {
   let client = {
     ..demo_client(),
+    // Upstream gates client_credentials on grant_types alone.
+    grant_types: ["authorization_code", "refresh_token", "client_credentials"],
     auth_method: client_auth_basic,
     secret_hash: Some(
       hash_password("client-secret", b"0123456789abcdef", iterations=10_000),
@@ -95,7 +97,7 @@ test "an opaque code-flow access token works with UserInfo, refresh and introspe
     },
     sign=claims => claims.stringify(),
   )
-  let code = issue_code(engine)
+  let code = issue_refreshable_code(engine)
   let tokens = engine
     .exchange(code, "demo-web", valid_request().redirect_uri, verifier)
     .unwrap()

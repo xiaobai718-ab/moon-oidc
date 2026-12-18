@@ -46,8 +46,9 @@ test "a code flow reports the token and the refresh it issued" {
     observe=Some(event => events.record(event)),
   )
   let session = engine.open_session("demo-user")
+  let request = refresh_request()
   let outcome = engine
-    .begin_session(valid_request(), "browser", Some(session.sid))
+    .begin_session(request, "browser", Some(session.sid))
     .unwrap()
   let id = match outcome {
     NeedsConsent(id) => id
@@ -56,7 +57,7 @@ test "a code flow reports the token and the refresh it issued" {
   let response = engine.approve(id, "browser", consent=true).unwrap()
   let code = response.parameter("code").unwrap()
   let tokens = engine
-    .exchange(code, "demo-web", valid_request().redirect_uri, verifier)
+    .exchange(code, "demo-web", request.redirect_uri, verifier)
     .unwrap()
   assert_eq(events.count("token.issued"), 1L)
   let refresh_token = match tokens {

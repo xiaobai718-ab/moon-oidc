@@ -18,3 +18,29 @@
 不要编造测试、凭据、移植率或生产安全承诺，不删测试掩盖失败，不为了万行而填充代码。当前目标是完成约定的通用、功能成套、可运行可测试项目，通过本期验收；不要求移植上游所有扩展，也不以季度奖为优先目标。截止日期和正式材料要求以用户及赛事通知为准。
 
 现在先简要汇报你核对到的实际状态，复现基线，然后直接开始 M2 的第一个可运行切片。若某阶段实际已完成，则验证后从下一未完成项接续，不重复已做工作。
+
+---
+
+## 2026-12-17 状态（双边差分已跑通）
+
+上游参考实现已经真正跑起来：`.reference/node-oidc-provider` 是 gitignored 的
+`oidc-provider@9.16.1`（commit `6b5d64a`），`npm ci` 已装好；
+`tests/differential/upstream/server.mjs` 用与 `run.mbtx` 相同的逻辑配置启动它，
+`tests/differential/upstream/drive.mjs` 用同一套步骤分别打两边并逐成员比对。
+
+首次双边比对 42/58 一致，暴露出 7 个此前未被发现的真实分歧（D-026..D-032），均已修复：
+授权响应应为 303；refresh token 仅在 `offline_access` + `prompt=consent` + 客户端允许
+`refresh_token` grant 时签发（device/CIBA 同规则）；`auth_time`/`sid` 只在请求要求时进入
+ID Token；`client_credentials` 只看客户端 grant 而不要求 confidential；JWT access token 的
+`typ` 是 `at+jwt` 而 ID Token 不带 `typ`；discovery 不发布 `check_session_iframe` 且需补
+`claim_types_supported`、CIBA 两个成员与 `authorization_details_types_supported`；JSON 错误
+响应带 `charset=utf-8`。
+
+修复后双边比对 47/58，测试 381/381，`docs/parity/capabilities.json` 中 17 项能力从
+`implemented-unverified` 提升为 `verified`（PARITY.md 由生成器重写，`--check` 通过）。
+剩余未一致的观测是部署配置差异（密钥清单、RAR types、encryption 成员），不是行为分歧。
+
+下一步：继续扩大 `drive.mjs` 的场景覆盖（PAR、JAR、动态注册管理、device、CIBA、token
+exchange、DPoP、mTLS、UserInfo JWT、introspection JWT 等），每覆盖一块就把对应能力标为
+`verified`；再处理 DIVERGENCES 里仍为 `in-progress` 的 D-011（动态 TTL 回调与结构化
+`interactions.policy`）。

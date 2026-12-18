@@ -17,7 +17,7 @@ test "grant entities can be listed and revoked by grant id" {
     },
     sign=claims => claims.stringify(),
   )
-  let id = engine.begin(valid_request(), "browser").unwrap()
+  let id = engine.begin(refresh_request(), "browser").unwrap()
   let response = engine
     .login(id, "browser", Some("demo-user"), consent=true)
     .unwrap()

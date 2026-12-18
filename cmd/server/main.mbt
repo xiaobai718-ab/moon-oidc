@@ -7,8 +7,13 @@ fn random_id() -> String {
 }
 
 ///|
+/// A malformed request. `Deliver` carries an authorization error the host already knows
+/// how to deliver: the client and its redirect_uri were trusted, so the response must
+/// reach the client instead of a local error page (upstream
+/// authorization_error_handler.js).
 suberror BadInput {
   BadInput(String)
+  Deliver(@oidc.AuthorizationResponse)
 }
 
 ///|
@@ -175,7 +180,10 @@ async fn main {
     accounts~,
     clock=now,
     random=random_id,
-    sign=claims => sign_jwt(signing_key, active_key.kid, "JWT", claims),
+    // Upstream signs ID Tokens with only `alg` and `kid` in the header
+    // (lib/models/id_token.js), and JWT access tokens with `typ: at+jwt`
+    // (lib/models/formats/jwt.js).
+    sign=claims => sign_jwt(signing_key, active_key.kid, "", claims),
     // OID4VCI mdoc: the same credential key signs the COSE Sig_structure, so an
     // issued document verifies against the key this deployment already publishes.
     mdoc_sign=Some(bytes => signing_key.sign(bytes)),
@@ -190,6 +198,9 @@ async fn main {
     // the host gave, so the two together cover successes and failures.
     observe=Some(event => metrics.record(event)),
   )
+  engine.set_access_token_signer(claims => {
+    sign_jwt(signing_key, active_key.kid, "at+jwt", claims)
+  })
   engine.set_response_signer(claims => {
     sign_jwt(signing_key, active_key.kid, "oauth-authz-resp+jwt", claims)
   })
@@ -1078,45 +1089,41 @@ async fn main {
                 )
                 return
               }
-              // Introspection reveals token metadata, so it requires a
-              // confidential client rather than a bare public client_id.
-              if client.auth_method == @oidc.client_auth_none {
-                respond(conn, 401, {
-                  "error": "invalid_client",
-                  "error_description": "Introspection requires client authentication",
-                })
-              } else {
-                // `features.jwtIntrospection`: a client that registered an algorithm gets
-                // the same object wrapped in a `token-introspection+jwt` when the request
-                // negotiates it; a client requiring encryption is refused without that
-                // Accept value.
-                let accept_jwt = accepts_introspection_jwt(
-                  req.headers.get("Accept").unwrap_or(""),
-                )
-                match
-                  engine.introspect_response(
-                    fields.get("token").unwrap_or(""),
-                    client_id,
-                    accept_jwt~,
-                  ) {
-                  Ok(@oidc.Plain(answer)) => respond(conn, 200, answer)
-                  Ok(@oidc.Signed(jwt)) =>
-                    respond_jwt(
-                      conn,
-                      jwt,
-                      cors_headers,
-                      content_type="application/token-introspection+jwt; charset=utf-8",
-                    )
-                  Err(e) =>
-                    respond_error_with_event(
-                      provider,
-                      path,
-                      conn,
-                      e,
-                      cors_headers,
-                      basic=req.headers.get("Authorization") is Some(_),
-                    )
-                }
+              // Upstream's default `features.introspection.allowedPolicy`
+              // (lib/helpers/defaults.js) does not refuse a public client outright: a
+              // token that belongs to another client is answered `active: false`, so a
+              // caller cannot learn whether it exists. The engine already scopes its
+              // answer to the calling client.
+              // `features.jwtIntrospection`: a client that registered an algorithm gets
+              // the same object wrapped in a `token-introspection+jwt` when the request
+              // negotiates it; a client requiring encryption is refused without that
+              // Accept value.
+              let accept_jwt = accepts_introspection_jwt(
+                req.headers.get("Accept").unwrap_or(""),
+              )
+              match
+                engine.introspect_response(
+                  fields.get("token").unwrap_or(""),
+                  client_id,
+                  accept_jwt~,
+                ) {
+                Ok(@oidc.Plain(answer)) => respond(conn, 200, answer)
+                Ok(@oidc.Signed(jwt)) =>
+                  respond_jwt(
+                    conn,
+                    jwt,
+                    cors_headers,
+                    content_type="application/token-introspection+jwt; charset=utf-8",
+                  )
+                Err(e) =>
+                  respond_error_with_event(
+                    provider,
+                    path,
+                    conn,
+                    e,
+                    cors_headers,
+                    basic=req.headers.get("Authorization") is Some(_),
+                  )
               }
             }
             Err(e) =>

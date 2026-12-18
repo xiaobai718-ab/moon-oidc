@@ -18,6 +18,8 @@ import urllib.parse
 import urllib.request
 import http.cookiejar
 
+from interaction_client import follow_interaction, interaction_form
+
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -108,8 +110,8 @@ def stop(process):
         process.wait()
 
 
-def interaction(html):
-    return re.search("name='interaction' value='([^']+)'", html).group(1)
+def interaction_page(browser, authorize, provider):
+    return follow_interaction(provider, browser.get(authorize), browser.get)
 
 
 def follow_to_callback(browser, start_url, provider):
@@ -158,12 +160,13 @@ def main():
             browser = Browser()
             # First app: password login, callback, identity page.
             authorize = follow_to_callback(browser, 'http://127.0.0.1:8080/', provider)
-            status, page, _ = browser.get(authorize)
+            status, page, _ = interaction_page(browser, authorize, provider)
             assert status == 200 and "name='password'" in page, status
-            status, _, headers = browser.post(provider + '/login', dict(
-                interaction=interaction(page), username='alice',
-                password='demo-password', consent='yes'), origin=provider)
-            assert status == 302, (status, headers)
+            action, prompt = interaction_form(page)
+            status, _, headers = browser.post(provider + action, dict(
+                prompt=prompt, username='alice', password='demo-password', consent='yes'),
+                origin=provider)
+            assert status == 303, (status, headers)
             callback = headers['Location']
             assert callback.startswith('http://127.0.0.1:8080/callback?'), callback
             status, page, _ = browser.get(callback)
@@ -172,13 +175,14 @@ def main():
             checks.append('demo-web callback shows the signed in identity')
             # Second app on the same browser: consent only, no password.
             authorize = follow_to_callback(browser, 'http://127.0.0.1:8081/', provider)
-            status, page, _ = browser.get(authorize)
+            status, page, _ = interaction_page(browser, authorize, provider)
             assert status == 200 and "name='password'" not in page, (status, page[:300])
             assert "value='consent'" in page, page[:300]
-            status, _, headers = browser.post(provider + '/login', dict(
-                mode='consent', interaction=interaction(page), consent='yes'),
-                origin=provider)
-            assert status == 302, (status, headers)
+            action, prompt = interaction_form(page)
+            assert prompt == 'consent', prompt
+            status, _, headers = browser.post(provider + action,
+                dict(prompt=prompt, consent='yes'), origin=provider)
+            assert status == 303, (status, headers)
             status, page, _ = browser.get(headers['Location'])
             assert status == 200 and '登录成功' in page, (status, page[:200])
             # demo-app was only granted openid profile.
@@ -201,7 +205,7 @@ def main():
             checks.append('RP-initiated logout returns to the registered page')
             # After logout the next request asks for a password again.
             authorize = follow_to_callback(browser, 'http://127.0.0.1:8080/', provider)
-            status, page, _ = browser.get(authorize)
+            status, page, _ = interaction_page(browser, authorize, provider)
             assert status == 200 and "name='password'" in page, status
             checks.append('logout forces a new login')
         finally:

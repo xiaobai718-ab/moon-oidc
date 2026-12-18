@@ -96,6 +96,118 @@ pub fn Ttl::new(
 }
 
 ///|
+/// The artifact a TTL applies to (upstream passes the model instance to the
+/// `ttl.<Artifact>` callback; this profile names the artifact instead).
+pub let ttl_access_token : String = "AccessToken"
+
+///|
+pub let ttl_authorization_code : String = "AuthorizationCode"
+
+///|
+pub let ttl_backchannel_authentication_request : String = "BackchannelAuthenticationRequest"
+
+///|
+pub let ttl_client_credentials : String = "ClientCredentials"
+
+///|
+pub let ttl_device_code : String = "DeviceCode"
+
+///|
+pub let ttl_grant : String = "Grant"
+
+///|
+pub let ttl_id_token : String = "IdToken"
+
+///|
+pub let ttl_interaction : String = "Interaction"
+
+///|
+pub let ttl_pre_authorized_code : String = "PreAuthorizedCode"
+
+///|
+pub let ttl_refresh_token : String = "RefreshToken"
+
+///|
+pub let ttl_session : String = "Session"
+
+///|
+/// A copy with one artifact's lifetime replaced. Upstream's `ttl` members are
+/// functions; a deployment callback answers per artifact and this applies the
+/// answer to the table the engine reads.
+pub fn Ttl::override_artifact(
+  self : Ttl,
+  artifact : String,
+  seconds : Int64,
+) -> Ttl {
+  let base = self
+  let pick = fn(keep : Int64) -> Int64 {
+    if seconds > 0L {
+      seconds
+    } else {
+      keep
+    }
+  }
+  {
+    access_token: if artifact == "AccessToken" {
+      pick(base.access_token)
+    } else {
+      base.access_token
+    },
+    authorization_code: if artifact == "AuthorizationCode" {
+      pick(base.authorization_code)
+    } else {
+      base.authorization_code
+    },
+    backchannel_authentication_request: if artifact ==
+      "BackchannelAuthenticationRequest" {
+      pick(base.backchannel_authentication_request)
+    } else {
+      base.backchannel_authentication_request
+    },
+    client_credentials: if artifact == "ClientCredentials" {
+      pick(base.client_credentials)
+    } else {
+      base.client_credentials
+    },
+    device_code: if artifact == "DeviceCode" {
+      pick(base.device_code)
+    } else {
+      base.device_code
+    },
+    grant: if artifact == "Grant" {
+      pick(base.grant)
+    } else {
+      base.grant
+    },
+    id_token: if artifact == "IdToken" {
+      pick(base.id_token)
+    } else {
+      base.id_token
+    },
+    interaction: if artifact == "Interaction" {
+      pick(base.interaction)
+    } else {
+      base.interaction
+    },
+    pre_authorized_code: if artifact == "PreAuthorizedCode" {
+      pick(base.pre_authorized_code)
+    } else {
+      base.pre_authorized_code
+    },
+    refresh_token: if artifact == "RefreshToken" {
+      pick(base.refresh_token)
+    } else {
+      base.refresh_token
+    },
+    session: if artifact == "Session" {
+      pick(base.session)
+    } else {
+      base.session
+    },
+  }
+}
+
+///|
 pub fn Ttl::access_token(self : Ttl) -> Int64 {
   self.access_token
 }

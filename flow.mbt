@@ -11,6 +11,9 @@ pub struct AuthorizationServer {
   /// Signs an introspection JWT with its own JOSE type
   /// (`token-introspection+jwt`), which a signer that only sees the claims cannot do.
   priv mut sign_introspection : JwtSigner
+  /// Signs a JWT access token with its own JOSE type (`at+jwt`, upstream
+  /// lib/models/formats/jwt.js). The ID Token uses `sign` and carries no `typ`.
+  priv mut sign_access_token : JwtSigner
   /// Opens an encrypted request object (a JWE compact value) into the signed JWT
   /// it wraps. Absent when the deployment publishes no encryption key.
   priv request_decrypt : ((String) -> Result[String, String])?
@@ -22,6 +25,9 @@ pub struct AuthorizationServer {
   priv mdoc_sign : ((Bytes) -> Bytes)?
   /// The interaction policy: which user interaction a request needs, and why.
   priv mut interaction_checks : Array[InteractionCheck]
+  /// The structured policy behind those checks (upstream `interactions.policy`), so a
+  /// failing prompt reports its own OAuth error.
+  priv mut interaction_policy : Array[InteractionPrompt]
   pending : Map[String, Interaction]
   store : Store
 }
@@ -180,8 +186,30 @@ priv struct RefreshGrant {
 
 ///|
 /// The artifact lifetimes this deployment applies (upstream `configuration.ttl`).
-fn AuthorizationServer::ttl(self : AuthorizationServer) -> Ttl {
-  self.provider.ttl()
+
+///|
+/// The lifetime in effect for one artifact, through the deployment's
+/// `ttl_callback` when it configured one (upstream `ttl.<Artifact>`).
+fn AuthorizationServer::ttl_of(
+  self : AuthorizationServer,
+  artifact : String,
+) -> Int64 {
+  let table = self.provider.ttl_for(artifact)
+  match artifact {
+    "AccessToken" => table.access_token()
+    "AuthorizationCode" => table.authorization_code()
+    "BackchannelAuthenticationRequest" =>
+      table.backchannel_authentication_request()
+    "ClientCredentials" => table.client_credentials()
+    "DeviceCode" => table.device_code()
+    "Grant" => table.grant()
+    "IdToken" => table.id_token()
+    "Interaction" => table.interaction()
+    "PreAuthorizedCode" => table.pre_authorized_code()
+    "RefreshToken" => table.refresh_token()
+    "Session" => table.session()
+    _ => 0L
+  }
 }
 
 ///|
@@ -261,6 +289,7 @@ pub fn AuthorizationServer::new(
   observe~ : ((String) -> Unit)? = None,
   mdoc_sign~ : ((Bytes) -> Bytes)? = None,
   interaction_checks~ : Array[InteractionCheck] = default_interaction_checks(),
+  interaction_policy~ : Array[InteractionPrompt] = default_interaction_policy(),
 ) -> AuthorizationServer {
   {
     provider,
@@ -270,10 +299,12 @@ pub fn AuthorizationServer::new(
     sign,
     sign_response: sign,
     sign_introspection: sign,
+    sign_access_token: sign,
     request_decrypt,
     observe,
     mdoc_sign,
     interaction_checks,
+    interaction_policy,
     pending: Map([]),
     store,
   }
@@ -299,6 +330,17 @@ pub fn AuthorizationServer::set_introspection_signer(
   sign : JwtSigner,
 ) -> Unit {
   self.sign_introspection = sign
+}
+
+///|
+/// JWT access tokens announce their own JOSE type (`at+jwt`, upstream
+/// lib/models/formats/jwt.js). A deployment that needs that header supplies a
+/// dedicated signer here; the default keeps using `sign`.
+pub fn AuthorizationServer::set_access_token_signer(
+  self : AuthorizationServer,
+  sign : JwtSigner,
+) -> Unit {
+  self.sign_access_token = sign
 }
 
 ///|
@@ -489,6 +531,33 @@ pub fn AuthorizationServer::set_interaction_checks(
   checks : Array[InteractionCheck],
 ) -> Unit {
   self.interaction_checks = checks
+}
+
+///|
+/// Install a structured interaction policy (upstream `interactions.policy`): prompts,
+/// each with its own checks and its own OAuth error. The policy decides which prompt
+/// fails and therefore which error `/auth` reports under `prompt=none`; the checks also
+/// become the flat list the rest of the engine consults.
+pub fn AuthorizationServer::set_interaction_policy(
+  self : AuthorizationServer,
+  policy : Array[InteractionPrompt],
+) -> Unit {
+  let checks : Array[InteractionCheck] = []
+  for entry in policy {
+    for check in entry.checks {
+      checks.push(check)
+    }
+  }
+  self.interaction_policy = policy.copy()
+  self.interaction_checks = checks
+}
+
+///|
+/// The structured policy in effect (the default policy until a deployment replaces it).
+pub fn AuthorizationServer::interaction_policy(
+  self : AuthorizationServer,
+) -> Array[InteractionPrompt] {
+  self.interaction_policy.copy()
 }
 
 ///|
@@ -717,14 +786,27 @@ fn AuthorizationServer::decide(
   let decision = evaluate_interaction(self.interaction_checks, context)
   let reasons = decision.reasons
   let names = decision.names.copy()
+  // The structured policy names the prompt that failed and its OAuth error, so a
+  // deployment that registered its own prompt reports its own error here.
+  let policy = evaluate_policy(self.interaction_policy, context)
   // `prompt=none` forbids any UI, so a request that would need one answers with
   // an error response instead of a form (OIDC Core 3.1.2.6).
   if request.prompt.contains("none") {
     guard signed_in is Some(session) && !reasons_need_login(reasons) else {
-      return Ok(Denied(self.authorization_error(request, "login_required")))
+      let error = if policy.error.is_empty() {
+        "login_required"
+      } else {
+        policy.error
+      }
+      return Ok(Denied(self.authorization_error(request, error)))
     }
     guard !reasons_need_consent(reasons) else {
-      return Ok(Denied(self.authorization_error(request, "consent_required")))
+      let error = if policy.error.is_empty() {
+        "consent_required"
+      } else {
+        policy.error
+      }
+      return Ok(Denied(self.authorization_error(request, error)))
     }
     return match
       self.authorization_response(
@@ -776,7 +858,7 @@ fn AuthorizationServer::decide(
   self.pending[id] = {
     request,
     browser,
-    expires: now + self.ttl().interaction,
+    expires: now + self.ttl_of("Interaction"),
     attempts: 0,
     session: keep,
     reasons: names,
@@ -861,7 +943,7 @@ fn AuthorizationServer::issue_access_token(
     "client_id": Json::string(request.client_id),
     "scope": Json::string(request.scopes.join(" ")),
     "iat": Json::number(now.to_double()),
-    "exp": Json::number((now + self.ttl().access_token).to_double()),
+    "exp": Json::number((now + self.ttl_of("AccessToken")).to_double()),
     "jti": Json::string((self.random)()),
   }
   if sid is Some(sid) {
@@ -899,7 +981,7 @@ fn AuthorizationServer::issue_access_token(
       builder.to_string()[:needed].to_owned()
     }
   } else {
-    (self.sign)(Json::object(claims))
+    (self.sign_access_token)(Json::object(claims))
   }
   let grant = {
     request,
@@ -907,7 +989,7 @@ fn AuthorizationServer::issue_access_token(
     auth_time,
     acr: None,
     amr: [],
-    expires: now + self.ttl().access_token,
+    expires: now + self.ttl_of("AccessToken"),
     sid,
     jkt,
     cert,
@@ -999,7 +1081,7 @@ fn AuthorizationServer::authorization_response(
     access_token = Some(token)
     parameters.push(("access_token", token))
     parameters.push(("token_type", "Bearer"))
-    parameters.push(("expires_in", self.ttl().access_token.to_string()))
+    parameters.push(("expires_in", self.ttl_of("AccessToken").to_string()))
   }
   if request.has_response_type("id_token") {
     let id_token = match
@@ -1141,7 +1223,7 @@ fn AuthorizationServer::id_token_for(
     "sub": Json::string(self.subject_for(request.client_id, subject)),
     "aud": Json::string(request.client_id),
     "iat": Json::number(now.to_double()),
-    "exp": Json::number((now + self.ttl().id_token).to_double()),
+    "exp": Json::number((now + self.ttl_of("IdToken")).to_double()),
     "auth_time": Json::number(auth_time.to_double()),
   }
   if sid is Some(sid) {
@@ -1481,7 +1563,7 @@ pub fn AuthorizationServer::open_session(
     auth_time: now,
     acr,
     amr: amr.copy(),
-    expires: now + self.ttl().session,
+    expires: now + self.ttl_of("Session"),
   }
   (self.store.put)(store_key("session", sid), session_entry(session))
   self.tell("session.saved", data={

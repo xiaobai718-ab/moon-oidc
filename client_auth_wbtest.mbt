@@ -7,11 +7,13 @@ fn confidential_client() -> Client {
     client_id: "confidential-app",
     application_type: "web",
     client_name: None,
-    grant_types: ["authorization_code"],
+    // Upstream gates client_credentials on the client's grant_types alone, so a
+    // client that wants it declares it (lib/actions/token.js#allowedGrantTypeCheck).
+    grant_types: ["authorization_code", "refresh_token", "client_credentials"],
     response_modes: [],
     default_max_age: None,
     redirect_uris: ["http://127.0.0.1:8082/callback"],
-    scopes: ["openid", "profile"],
+    scopes: ["openid", "profile", "offline_access"],
     response_types: [],
     subject_type: "public",
     sector_identifier_uri: None,
@@ -24,6 +26,7 @@ fn confidential_client() -> Client {
     jwks: [],
     tls_client_subject: None,
     backchannel_logout_uri: None,
+    backchannel_logout_session_required: false,
     post_logout_redirect_uris: [],
     client_notification_endpoint: None,
     id_token_encrypted_response_alg: None,
@@ -153,7 +156,8 @@ fn confidential_code(engine : AuthorizationServer) -> String {
     ..valid_request(),
     client_id: "confidential-app",
     redirect_uri: "http://127.0.0.1:8082/callback",
-    scope: "openid profile",
+    scope: "openid profile offline_access",
+    prompt: Some("consent"),
   }
   let id = engine.begin(request, "browser").unwrap()
   let response = engine
@@ -273,6 +277,7 @@ fn client_secret_jwt_client() -> Client {
     jwks: [],
     tls_client_subject: None,
     backchannel_logout_uri: None,
+    backchannel_logout_session_required: false,
     post_logout_redirect_uris: [],
     client_notification_endpoint: None,
     id_token_encrypted_response_alg: None,
@@ -314,6 +319,7 @@ fn private_key_jwt_client(jwk : Jwk) -> Client {
     jwks: [jwk],
     tls_client_subject: None,
     backchannel_logout_uri: None,
+    backchannel_logout_session_required: false,
     post_logout_redirect_uris: [],
     client_notification_endpoint: None,
     id_token_encrypted_response_alg: None,
@@ -355,6 +361,7 @@ fn tls_client_auth_client() -> Client {
     jwks: [],
     tls_client_subject: Some("CN=mtls-app"),
     backchannel_logout_uri: None,
+    backchannel_logout_session_required: false,
     post_logout_redirect_uris: [],
     client_notification_endpoint: None,
     id_token_encrypted_response_alg: None,

@@ -43,6 +43,7 @@ test "resolve_client refuses two credential kinds at once" {
   let rejected = Ref(false)
   (resolve_client("", fields, None) |> ignore) catch {
     BadInput(_) => rejected.val = true
+    Deliver(_) => ()
   }
   assert_true(rejected.val)
 }
@@ -127,6 +128,7 @@ test "request_uri parameters cannot be tampered with at authorize" {
     jwks: [],
     tls_client_subject: None,
     backchannel_logout_uri: None,
+    backchannel_logout_session_required: false,
     post_logout_redirect_uris: [],
     client_notification_endpoint: None,
     id_token_encrypted_response_alg: None,
@@ -249,11 +251,13 @@ test "id_token_hint verifies signature issuer and expiry" {
   (verify_id_token_hint(token, key.public(), "https://other.example.com", 1000L)
   |> ignore) catch {
     BadInput(_) => rejected.val = true
+    Deliver(_) => ()
   }
   assert_true(rejected.val)
   let expired = Ref(false)
   (verify_id_token_hint(token, key.public(), issuer, 2001L) |> ignore) catch {
     BadInput(_) => expired.val = true
+    Deliver(_) => ()
   }
   assert_true(expired.val)
 }
@@ -401,6 +405,7 @@ test "the client certificate thumbprint hashes the decoded certificate" {
   let rejected = Ref(false)
   (client_cert_thumbprint(true, Some("")) |> ignore) catch {
     BadInput(_) => rejected.val = true
+    Deliver(_) => ()
   }
   assert_true(rejected.val)
 }
@@ -691,6 +696,7 @@ fn logout_client() -> @oidc.Client {
     jwks: [],
     tls_client_subject: None,
     backchannel_logout_uri: None,
+    backchannel_logout_session_required: false,
     post_logout_redirect_uris: ["http://127.0.0.1:8080/after-logout"],
     client_notification_endpoint: None,
     id_token_encrypted_response_alg: None,
@@ -816,6 +822,7 @@ test "userinfo POST parameters carry an access token and reject duplicates" {
   )
   |> ignore) catch {
     BadInput(message) => duplicate_token.val = message
+    Deliver(_) => ()
   }
   assert_eq(
     duplicate_token.val,
@@ -828,6 +835,7 @@ test "userinfo POST parameters carry an access token and reject duplicates" {
   )
   |> ignore) catch {
     BadInput(_) => duplicate_scope.val = true
+    Deliver(_) => ()
   }
   assert_true(duplicate_scope.val)
   // An empty body is fine, as upstream parses it to an empty object.

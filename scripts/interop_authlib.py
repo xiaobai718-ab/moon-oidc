@@ -11,7 +11,6 @@ import http.cookiejar
 import json
 import os
 from pathlib import Path
-import re
 import secrets
 import socket
 import subprocess
@@ -23,6 +22,8 @@ import urllib.request
 
 from authlib.integrations.requests_client import OAuth2Session
 from authlib.jose import JsonWebKey, JsonWebToken
+
+from interaction_client import follow_interaction, interaction_form
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -106,7 +107,7 @@ def main():
         try:
             wait_health(base, server, log)
             session = OAuth2Session('demo-web', redirect_uri=redirect_uri,
-                scope='openid profile email')
+                scope='openid profile email offline_access')
             # RFC 7636 parameters are passed explicitly so the check does not
             # depend on how the library generates PKCE material internally.
             verifier = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b'=').decode()
@@ -115,15 +116,16 @@ def main():
             state = secrets.token_urlsafe(16)
             authorize_url, _ = session.create_authorization_url(
                 base + '/auth', state=state, code_challenge=challenge,
-                code_challenge_method='S256')
-            status, page, headers = request(authorize_url)
-            assert status == 200 and "name='interaction'" in page, (status, page[:200])
+                code_challenge_method='S256', prompt='consent')
+            status, page, headers = follow_interaction(
+                base, request(authorize_url), lambda url: request(url))
+            assert "name='password'" in page, (status, page[:200])
             checks.append('Authlib authorization request accepted by /auth')
-            interaction = re.search("name='interaction' value='([^']+)'", page).group(1)
-            status, _, headers = request(base + '/login', dict(
-                interaction=interaction, username='alice',
+            action, prompt = interaction_form(page)
+            status, _, headers = request(base + action, dict(
+                prompt=prompt, username='alice',
                 password='demo-password', consent='yes'), {'Origin': base})
-            assert status == 302, (status, headers)
+            assert status == 303, (status, headers)
             callback = headers['Location']
             assert callback.startswith(redirect_uri), callback
             # Authlib parses the code from the authorization response and adds
@@ -131,6 +133,7 @@ def main():
             token = session.fetch_token(base + '/token',
                 authorization_response=callback, code_verifier=verifier)
             assert token.get('access_token') and token.get('id_token'), token
+            assert token.get('refresh_token'), 'offline_access grant did not yield a refresh token'
             checks.append('Authlib exchanged the code with PKCE')
             jwks = json.loads(request(base + '/jwks')[1])
             key_set = JsonWebKey.import_key_set(jwks)

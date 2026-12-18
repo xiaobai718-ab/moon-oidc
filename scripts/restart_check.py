@@ -70,7 +70,7 @@ def obtain(base):
     client = Client(base)
     _, verifier, interaction = client.start()
     status, _, headers = client.login(interaction)
-    assert status == 302, status
+    assert status == 303, status
     code = urllib.parse.parse_qs(urllib.parse.urlparse(headers['Location']).query)['code'][0]
     status, tokens = client.exchange(code, verifier)
     assert status == 200, tokens

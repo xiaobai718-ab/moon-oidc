@@ -59,11 +59,28 @@ fn hybrid_engine(now : Ref[Int64]) -> AuthorizationServer {
 
 ///|
 fn issue_code(engine : AuthorizationServer) -> String {
-  let id = engine.begin(valid_request(), "browser").unwrap()
+  issue_code_for(engine, valid_request())
+}
+
+///|
+/// Issue a code for a specific request, for scenarios that need a scope or
+/// prompt other than `valid_request`'s (for example a refresh-token grant).
+fn issue_code_for(
+  engine : AuthorizationServer,
+  request : AuthorizationRequest,
+) -> String {
+  let id = engine.begin(request, "browser").unwrap()
   let response = engine
     .login(id, "browser", Some("demo-user"), consent=true)
     .unwrap()
   response.parameter("code").unwrap()
+}
+
+///|
+/// A code whose exchange carries a refresh token: upstream issues one only for an
+/// `offline_access` grant that prompted for consent.
+fn issue_refreshable_code(engine : AuthorizationServer) -> String {
+  issue_code_for(engine, refresh_request())
 }
 
 ///|
@@ -214,10 +231,9 @@ test "ID Token NumericDate values are JSON numbers" {
       claims.stringify()
     },
   )
-  let code = issue_code(engine)
-  engine
-  .exchange(code, "demo-web", valid_request().redirect_uri, verifier)
-  .unwrap()
+  let request = { ..valid_request(), prompt: Some("login"), }
+  let code = issue_code_for(engine, request)
+  engine.exchange(code, "demo-web", request.redirect_uri, verifier).unwrap()
   |> ignore
   assert_true(
     captured.val is Object(fields) &&

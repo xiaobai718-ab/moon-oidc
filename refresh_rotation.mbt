@@ -68,3 +68,30 @@ pub fn default_rotate_refresh_token(facts : RefreshTokenFacts) -> Bool {
     facts.ttl_percentage_passed() >= 70L
   }
 }
+
+///|
+/// What a deployment's `issueRefreshToken` policy may decide on (upstream
+/// `issueRefreshToken(ctx, client, source)`). Upstream reads the grant's scopes
+/// and the client's allowed grant types; both are surfaced here.
+pub(all) struct IssueRefreshTokenFacts {
+  /// The client the token response belongs to.
+  client_id : String
+  /// The scopes the grant covers, as space-separated tokens would be split.
+  scopes : Array[String]
+  /// Whether the client may use the `refresh_token` grant
+  /// (`client.grantTypeAllowed('refresh_token')`).
+  refresh_token_grant_allowed : Bool
+  /// Whether the grant targets a registered resource (upstream `source.aud`).
+  /// An audience-bound token is never considered offline access.
+  has_resource_audience : Bool
+}
+
+///|
+/// Upstream's default `issueRefreshToken` (`lib/helpers/defaults.js`): a refresh
+/// token is issued only when the grant carries `offline_access`, the token has no
+/// resource audience, and the client is allowed the `refresh_token` grant.
+pub fn default_issue_refresh_token(facts : IssueRefreshTokenFacts) -> Bool {
+  facts.refresh_token_grant_allowed &&
+  !facts.has_resource_audience &&
+  facts.scopes.contains("offline_access")
+}

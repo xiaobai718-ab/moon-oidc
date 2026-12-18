@@ -21,7 +21,7 @@ fn s46_engine(provider : Provider) -> AuthorizationServer {
 
 ///|
 fn s46_access_token(engine : AuthorizationServer) -> String raise {
-  let code = issue_code(engine)
+  let code = issue_refreshable_code(engine)
   let tokens = engine
     .exchange(code, "demo-web", valid_request().redirect_uri, verifier)
     .unwrap()
@@ -33,7 +33,7 @@ fn s46_access_token(engine : AuthorizationServer) -> String raise {
 
 ///|
 fn s46_exchange_tokens(engine : AuthorizationServer) -> Map[String, Json] raise {
-  let code = issue_code(engine)
+  let code = issue_refreshable_code(engine)
   match
     engine.exchange(code, "demo-web", valid_request().redirect_uri, verifier) {
     Ok(Json::Object(fields)) => fields
@@ -280,7 +280,7 @@ test "a single registered redirect_uri may be omitted at authorization and token
   )
   // At the token endpoint the redirect_uri may be omitted after S256 PKCE.
   let engine = s46_engine(provider)
-  let code = issue_code(engine)
+  let code = issue_refreshable_code(engine)
   let tokens = engine.exchange(code, "demo-web", "", verifier).unwrap()
   assert_true(tokens is { "access_token": String(_), .. })
 }
@@ -622,7 +622,7 @@ test "protocol events cover interaction, session and token lifecycle" {
   )
   let session = engine.open_session("demo-user")
   assert_true(counter.count("session.saved") == 1L)
-  let id = engine.begin(valid_request(), "browser").unwrap()
+  let id = engine.begin(refresh_request(), "browser").unwrap()
   assert_true(counter.count("interaction.started") == 1L)
   let response = engine
     .login(

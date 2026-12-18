@@ -27,7 +27,7 @@ fn mtls_engine(now : Ref[Int64], bound : Bool) -> AuthorizationServer {
 ///|
 test "a certificate-bound token needs the same certificate" {
   let engine = mtls_engine(Ref(1000L), true)
-  let code = issue_code(engine)
+  let code = issue_refreshable_code(engine)
   let tokens = engine
     .exchange(
       code,
@@ -56,7 +56,7 @@ test "a certificate-bound token needs the same certificate" {
 ///|
 test "a certificate-bound refresh token needs the same certificate" {
   let engine = mtls_engine(Ref(1000L), true)
-  let code = issue_code(engine)
+  let code = issue_refreshable_code(engine)
   let tokens = engine
     .exchange(
       code,

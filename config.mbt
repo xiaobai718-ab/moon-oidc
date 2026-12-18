@@ -68,6 +68,10 @@ pub(all) struct Client {
   jwks : Array[Jwk]
   tls_client_subject : String?
   backchannel_logout_uri : String?
+  /// Upstream `backchannel_logout_session_required` (default false). A `sid`
+  /// claim is only put in an ID Token when this is true and the client has a
+  /// `backchannel_logout_uri` — upstream `Client#includeSid()`.
+  backchannel_logout_session_required : Bool
   /// CIBA §10: where this client wants to be told that a backchannel request
   /// finished (ping and push delivery modes).
   client_notification_endpoint : String?
@@ -141,9 +145,19 @@ pub struct Provider {
   priv pkce_required : ((Client) -> Bool)?
   /// Artifact lifetimes (upstream `configuration.ttl`), with upstream defaults.
   priv ttl : Ttl
+  /// Upstream `ttl.<Artifact>` is a function of the request context and the
+  /// artifact. A deployment that needs that supplies this callback; it receives
+  /// the artifact name and the table in effect, and answers the lifetime to use
+  /// (None keeps the table's value).
+  priv ttl_callback : ((String, Ttl) -> Int64?)?
   /// Refresh token rotation policy (upstream `configuration.rotateRefreshToken`).
   /// None applies the upstream default policy; a deployment may replace it.
   priv rotate_refresh_token : ((RefreshTokenFacts) -> Bool)?
+  /// Whether a token response carries a refresh token (upstream
+  /// `configuration.issueRefreshToken`). None applies the upstream default: a
+  /// refresh token is issued only when the grant carries `offline_access` and
+  /// the client is allowed the `refresh_token` grant.
+  priv issue_refresh_token : ((IssueRefreshTokenFacts) -> Bool)?
   /// Endpoint paths (upstream `configuration.routes`), with upstream defaults.
   priv routes : Routes
   /// Feature switches (upstream `configuration.features`).
@@ -298,7 +312,9 @@ pub fn Provider::new(
   registration_rules~ : Array[RegistrationRule] = [],
   pkce_required~ : ((Client) -> Bool)? = None,
   ttl~ : Ttl = Ttl::default(),
+  ttl_callback~ : ((String, Ttl) -> Int64?)? = None,
   rotate_refresh_token~ : ((RefreshTokenFacts) -> Bool)? = None,
+  issue_refresh_token~ : ((IssueRefreshTokenFacts) -> Bool)? = None,
   routes~ : Routes = Routes::default(),
   features~ : Features = Features::default(),
   acr_values~ : Array[String] = [],
@@ -726,6 +742,7 @@ pub fn Provider::new(
       jwks: client.jwks.copy(),
       tls_client_subject: client.tls_client_subject,
       backchannel_logout_uri: client.backchannel_logout_uri,
+      backchannel_logout_session_required: client.backchannel_logout_session_required,
       client_notification_endpoint: client.client_notification_endpoint,
       post_logout_redirect_uris: client.post_logout_redirect_uris.copy(),
       id_token_encrypted_response_alg: client.id_token_encrypted_response_alg,
@@ -761,7 +778,9 @@ pub fn Provider::new(
     registration_rules: registration_rules.copy(),
     pkce_required,
     ttl,
+    ttl_callback,
     rotate_refresh_token,
+    issue_refresh_token,
     routes,
     features,
     acr_values: acr_values.copy(),
@@ -948,6 +967,37 @@ pub fn Provider::rotate_refresh_token(
 }
 
 ///|
+/// The lifetimes in effect for one artifact (upstream `ttl.<Artifact>` being a
+/// function). Without a configured callback this is just the table; with one, its
+/// answer replaces that artifact's entry.
+pub fn Provider::ttl_for(self : Provider, artifact : String) -> Ttl {
+  match self.ttl_callback {
+    Some(callback) =>
+      match callback(artifact, self.ttl) {
+        Some(seconds) if seconds > 0L =>
+          self.ttl.override_artifact(artifact, seconds)
+        _ => self.ttl
+      }
+    None => self.ttl
+  }
+}
+
+///|
+/// Upstream `issueRefreshToken`: whether this token response gets a refresh
+/// token. Without a configured callback the upstream default decides: only a
+/// grant carrying `offline_access`, without a resource audience, for a client
+/// allowed the `refresh_token` grant.
+pub fn Provider::issue_refresh_token(
+  self : Provider,
+  facts : IssueRefreshTokenFacts,
+) -> Bool {
+  match self.issue_refresh_token {
+    Some(policy) => policy(facts)
+    None => default_issue_refresh_token(facts)
+  }
+}
+
+///|
 /// Whether this deployment accepts a resource indicator (RFC 8707). Tokens are
 /// only minted for audiences the operator listed.
 pub fn Provider::accepts_resource(self : Provider, resource : String) -> Bool {
@@ -999,6 +1049,8 @@ pub fn Provider::metadata(self : Provider) -> Json {
     "issuer": self.issuer,
     "authorization_endpoint": self.issuer + routes.authorization(),
     "claims_parameter_supported": true,
+    // Upstream discovery defaults (lib/helpers/defaults.js#discovery).
+    "claim_types_supported": ["normal"],
     "authorization_response_iss_parameter_supported": true,
     "request_parameter_supported": true,
     "request_uri_parameter_supported": false,
@@ -1010,6 +1062,11 @@ pub fn Provider::metadata(self : Provider) -> Json {
     ),
     "response_modes_supported": response_modes,
     "authorization_signing_alg_values_supported": self.enabled_jwa.authorization_signing_alg_values(),
+    // Upstream discovery.js publishes the JARM encryption algorithms only while
+    // `features.encryption` is on; this build serves JARM encryption through the
+    // same RSA-OAEP + AEAD inventory as the other encrypted responses.
+    "authorization_encryption_alg_values_supported": self.enabled_jwa.id_token_encryption_alg_values(),
+    "authorization_encryption_enc_values_supported": self.enabled_jwa.id_token_encryption_enc_values(),
     "subject_types_supported": self.subject_types,
     "id_token_signing_alg_values_supported": self.enabled_jwa.id_token_signing_alg_values(),
     "id_token_encryption_alg_values_supported": self.enabled_jwa.id_token_encryption_alg_values(),
@@ -1017,8 +1074,6 @@ pub fn Provider::metadata(self : Provider) -> Json {
     "dpop_signing_alg_values_supported": self.enabled_jwa.dpop_signing_alg_values(),
     "token_endpoint_auth_methods_supported": methods,
     "code_challenge_methods_supported": ["S256"],
-    // OIDC Session Management 1.0: the RP embeds this in a hidden iframe.
-    "check_session_iframe": self.issuer + "/session/check",
     "scopes_supported": scopes,
     "claims_supported": self.claims_supported(),
   }
@@ -1035,7 +1090,13 @@ pub fn Provider::metadata(self : Provider) -> Json {
   // asks for a front-channel access token, `authorization_code` only when one
   // asks for a code.
   let grants : Array[String] = []
-  if self.response_types.any(rt => response_type_requests(rt, "token")) {
+  // Upstream lib/helpers/client_schema.js treats `id_token` like `token` here: a
+  // response type that returns an ID Token without a code is an implicit flow, so
+  // the grant is advertised whenever either component is configured.
+  if self.response_types.any(rt => {
+      response_type_requests(rt, "token") ||
+      response_type_requests(rt, "id_token")
+    }) {
     grants.push("implicit")
   }
   if self.response_types.any(rt => response_type_requests(rt, "code")) {
@@ -1057,6 +1118,15 @@ pub fn Provider::metadata(self : Provider) -> Json {
     fields["backchannel_token_delivery_modes_supported"] = Json::array(
       self.ciba_delivery_modes.map(Json::string),
     )
+    fields["backchannel_user_code_parameter_supported"] = Json::boolean(true)
+    // Upstream filters the asymmetric request-object algorithms for CIBA; request
+    // objects are always available in this build, so the member is always present.
+    fields["backchannel_authentication_request_signing_alg_values_supported"] = Json::array(
+      self.enabled_jwa
+      .request_object_signing_alg_values()
+      .filter(alg => !alg.has_prefix("HS"))
+      .map(Json::string),
+    )
   }
   grants.push(grant_type_token_exchange)
   if features.openid4vci() {
@@ -1066,6 +1136,12 @@ pub fn Provider::metadata(self : Provider) -> Json {
     grants.push(name)
   }
   fields["grant_types_supported"] = Json::array(grants.map(Json::string))
+  // Upstream lib/actions/discovery.js: rich authorization request types.
+  if !self.rar_types.is_empty() {
+    fields["authorization_details_types_supported"] = Json::array(
+      self.rar_types.map(Json::string),
+    )
+  }
   if features.attest_client_auth() {
     fields["challenge_endpoint"] = Json::string(
       self.issuer + routes.challenge(),

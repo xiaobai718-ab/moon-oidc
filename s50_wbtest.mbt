@@ -42,7 +42,10 @@ test "response_types drive discovery, the grant list and the authorize check" {
       items.filter(item => item is String("implicit")).length() > 0
     _ => false
   }
-  assert_false(default_grants)
+  // Upstream advertises `implicit` whenever a configured response type returns an
+  // ID Token or a token without a code (lib/helpers/client_schema.js), and the
+  // default set contains `id_token`.
+  assert_true(default_grants)
   // An implicit-token response type is not configured by default (RFC 9700).
   assert_true(
     defaults.validate_authorization({

@@ -107,7 +107,8 @@ async fn send_authorization_response(
           match handler(response.redirect_uri, response.parameters) {
             @oidc.Redirect(uri) => {
               headers["Location"] = uri
-              conn.send_response(302, "Found", extra_headers=headers)
+              // Upstream response_modes/query.js and fragment.js answer 303.
+              conn.send_response(303, "See Other", extra_headers=headers)
             }
             @oidc.Html(body) => {
               headers["Content-Type"] = "text/html; charset=utf-8"
@@ -152,7 +153,8 @@ async fn send_authorization_response(
     conn.write(@utf8.encode(web_message_page(response)))
   } else {
     headers["Location"] = authorization_location(response)
-    conn.send_response(302, "Found", extra_headers=headers)
+    // Upstream response_modes/query.js and fragment.js answer 303, not 302.
+    conn.send_response(303, "See Other", extra_headers=headers)
   }
   conn.end_response()
 }
@@ -422,7 +424,7 @@ fn request_from_par_fields(
   provider : @oidc.Provider,
   fields : Form,
   now : Int64,
-) -> @oidc.AuthorizationRequest raise BadInput {
+) -> @oidc.AuthorizationRequest raise {
   match fields.get("request") {
     Some(value) => {
       let jwt = match engine.open_request_object(value) {
@@ -484,7 +486,25 @@ fn resolve_authorization_request(
         Some(value) => {
           let jwt = match engine.open_request_object(value) {
             Ok(jwt) => jwt
-            Err(_) => raise BadInput("Invalid request object")
+            Err(_) => {
+              // Upstream reports a malformed request object as
+              // `invalid_request_object` through the client's redirect_uri, not as a
+              // local error page. Only a trusted client can receive it; otherwise the
+              // request stays local, exactly as upstream's error handler decides.
+              let fields_client_id = fields.get("client_id").unwrap_or("")
+              let probe : @oidc.AuthorizationRequest = {
+                ..authorization_request_from_fields(
+                  fields_client_id,
+                  fields,
+                  extra_params=provider.extra_params(),
+                ),
+              }
+              match
+                provider.trusted_error_response(probe, "invalid_request_object") {
+                Some(response) => raise Deliver(response)
+                None => raise BadInput("Invalid request object")
+              }
+            }
           }
           let client_id = match fields.get("client_id") {
             Some(client_id) => client_id
@@ -1108,7 +1128,8 @@ async fn respond_userinfo_json_error(
   description : String,
   headers : Map[@http.CaseInsensitiveString, String],
 ) -> Unit {
-  headers["Content-Type"] = "application/json"
+  // Koa (upstream's host framework) answers JSON errors with an explicit charset.
+  headers["Content-Type"] = "application/json; charset=utf-8"
   headers["Cache-Control"] = "no-store"
   headers["Connection"] = "close"
   headers["X-Content-Type-Options"] = "nosniff"
@@ -1241,10 +1262,15 @@ fn sign_jwt(
   typ : String,
   claims : Json,
 ) -> String {
+  // Upstream omits `typ` for an ID Token and sets it for the other JOSE types;
+  // an empty `typ` means the header carries only alg and kid.
+  let header_fields = if typ.is_empty() {
+    "{\"alg\":\"RS256\",\"kid\":\"" + kid + "\"}"
+  } else {
+    "{\"alg\":\"RS256\",\"typ\":\"" + typ + "\",\"kid\":\"" + kid + "\"}"
+  }
   let header = @base64.encode(
-    @utf8.encode(
-      "{\"alg\":\"RS256\",\"typ\":\"" + typ + "\",\"kid\":\"" + kid + "\"}",
-    ),
+    @utf8.encode(header_fields),
     padding=false,
     url_safe=true,
   )

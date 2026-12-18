@@ -24,6 +24,7 @@ fn encrypted_client(jwk : Jwk) -> Client {
     jwks: [jwk],
     tls_client_subject: None,
     backchannel_logout_uri: None,
+    backchannel_logout_session_required: false,
     post_logout_redirect_uris: [],
     client_notification_endpoint: None,
     id_token_encrypted_response_alg: Some("RSA-OAEP-256"),

@@ -51,6 +51,21 @@ fn optional_string(
 }
 
 ///|
+/// A boolean client-metadata member, absent means no value was registered.
+fn optional_bool(
+  fields : Map[String, Json],
+  name : String,
+) -> Result[Bool?, ConfigError] {
+  match fields.get(name) {
+    Some(True) => Ok(Some(true))
+    Some(False) => Ok(Some(false))
+    Some(Null) => Ok(None)
+    Some(_) => Err(InvalidConfig(name + " must be a boolean"))
+    None => Ok(None)
+  }
+}
+
+///|
 /// A string option that defaults to "" — a credential names its type either with a
 /// `vct` or with an mdoc document type, and the engine decides which one is
 /// required, so the parser leaves that judgement to validation.
@@ -730,6 +745,13 @@ fn parse_clients(
           Ok(value) => value
           Err(error) => return Err(error)
         }
+        // Upstream `backchannel_logout_session_required`: a `sid` claim is only
+        // released when this is true and a backchannel_logout_uri is registered.
+        let backchannel_logout_session_required = match
+          optional_bool(entry, "backchannel_logout_session_required") {
+          Ok(value) => value.unwrap_or(false)
+          Err(error) => return Err(error)
+        }
         let post_logout_redirect_uris = match
           optional_string_array(entry, "post_logout_redirect_uris") {
           Ok(value) => value
@@ -839,6 +861,7 @@ fn parse_clients(
           jwks,
           tls_client_subject,
           backchannel_logout_uri,
+          backchannel_logout_session_required,
           client_notification_endpoint,
           post_logout_redirect_uris,
           id_token_encrypted_response_alg,

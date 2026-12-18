@@ -77,7 +77,7 @@ test "Provider::on listeners receive lifecycle events with JSON payloads" {
     }
     _ => fail("expected a session.saved payload")
   }
-  let id = engine.begin(valid_request(), "browser").unwrap()
+  let id = engine.begin(refresh_request(), "browser").unwrap()
   match s47_last(seen, "interaction.started") {
     Some(
       {

@@ -233,7 +233,7 @@ pub fn AuthorizationServer::backchannel_authenticate(
     )
   }
   // CIBA Core 7.1: never longer than this deployment's backchannel TTL.
-  let lifetime_default = self.ttl().backchannel_authentication_request
+  let lifetime_default = self.ttl_of("BackchannelAuthenticationRequest")
   // A client may ask for a shorter lifetime than the default, never a longer one.
   let lifetime = match requested_expiry {
     Some(value) if value <= 0L =>
@@ -248,7 +248,7 @@ pub fn AuthorizationServer::backchannel_authenticate(
       }
     None => lifetime_default
   }
-  guard lifetime <= self.ttl().backchannel_authentication_request else {
+  guard lifetime <= self.ttl_of("BackchannelAuthenticationRequest") else {
     return Err(
       oauth_error("invalid_request", "requested_expiry exceeds this deployment"),
     )
@@ -370,7 +370,7 @@ fn AuthorizationServer::ciba_notification_token(
     "aud": Json::string(client_id),
     "iat": Json::number(now.to_double()),
     "exp": Json::number(
-      (now + self.ttl().backchannel_authentication_request).to_double(),
+      (now + self.ttl_of("BackchannelAuthenticationRequest")).to_double(),
     ),
     "jti": Json::string((self.random)()),
     "auth_req_id": Json::string(auth_req_id),

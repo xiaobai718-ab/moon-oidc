@@ -67,7 +67,7 @@ test "a DPoP-bound refresh token requires the same key" {
   let now = Ref(1000L)
   let captured = Ref(Json::null())
   let engine = s7_engine(now, captured)
-  let code = issue_code(engine)
+  let code = issue_refreshable_code(engine)
   let tokens = engine
     .exchange(
       code,

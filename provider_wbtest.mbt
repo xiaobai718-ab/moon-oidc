@@ -4,11 +4,11 @@ fn demo_client() -> Client {
     client_id: "demo-web",
     application_type: "web",
     client_name: None,
-    grant_types: ["authorization_code"],
+    grant_types: ["authorization_code", "refresh_token"],
     response_modes: [],
     default_max_age: None,
     redirect_uris: ["http://127.0.0.1:8080/callback"],
-    scopes: ["openid", "profile", "email"],
+    scopes: ["openid", "profile", "email", "offline_access"],
     response_types: [],
     subject_type: "public",
     sector_identifier_uri: None,
@@ -19,6 +19,7 @@ fn demo_client() -> Client {
     jwks: [],
     tls_client_subject: None,
     backchannel_logout_uri: Some("http://127.0.0.1:8080/backchannel-logout"),
+    backchannel_logout_session_required: false,
     post_logout_redirect_uris: ["http://127.0.0.1:8080/after-logout"],
     client_notification_endpoint: None,
     id_token_encrypted_response_alg: None,
@@ -73,6 +74,19 @@ fn valid_request() -> AuthorizationRequest {
     resources: [],
     authorization_details: [],
     extra: Map([]),
+  }
+}
+
+///|
+/// A request that qualifies for a refresh token under the upstream
+/// `issueRefreshToken` default: an `offline_access` grant that prompts for
+/// consent, for a client allowed the `refresh_token` grant. Upstream ignores an
+/// `offline_access` request otherwise (`lib/actions/authorization/scopes.js`).
+fn refresh_request() -> AuthorizationRequest {
+  {
+    ..valid_request(),
+    scope: "openid profile offline_access",
+    prompt: Some("consent"),
   }
 }
 
@@ -279,9 +293,10 @@ test "metadata reports configured issuer scopes and only supported grants" {
     "email", "openid", "profile", "offline_access",
   ])
   // Refresh, device, client-credentials and CIBA grants are implemented, so they
-  // appear alongside the code grant.
+  // appear alongside the code grant. `implicit` is there because the default
+  // response types include `id_token` (upstream lib/helpers/client_schema.js).
   assert_eq(fields["grant_types_supported"], [
-    "authorization_code", "refresh_token", "client_credentials", grant_type_device_code,
+    "implicit", "authorization_code", "refresh_token", "client_credentials", grant_type_device_code,
     grant_type_ciba, grant_type_token_exchange, grant_type_pre_authorized_code,
   ])
   assert_eq(
