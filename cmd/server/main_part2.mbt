@@ -1498,3 +1498,51 @@ fn token_cors_denied_client(
     Err(_) => None
   }
 }
+
+///|
+/// Whether the challenge endpoint is mounted: it serves the OpenID4VCI nonce
+/// endpoint, DPoP nonces and attestation challenges (upstream mounts it when
+/// openid4vci, a DPoP nonce requirement or attestClientAuth needs it).
+fn challenge_enabled(provider : @oidc.Provider) -> Bool {
+  let features = provider.features()
+  features.openid4vci() ||
+  features.attest_client_auth() ||
+  provider.require_dpop_nonce()
+}
+
+///|
+/// Build the `POST /challenge` answer (upstream `lib/actions/challenge.js`):
+/// a JSON body with `c_nonce` for openid4vci and `attestation_challenge` for
+/// attestation client auth, plus the `DPoP-Nonce`,
+/// `OAuth-Client-Attestation-Challenge` and cache headers the answer carries.
+fn challenge_response(
+  provider : @oidc.Provider,
+  engine : @oidc.AuthorizationServer,
+  now : Int64,
+  dpop_nonce : @oidc.DpopNonce,
+  random : () -> String,
+) -> (Map[String, Json], Map[@http.CaseInsensitiveString, String]) {
+  let body : Map[String, Json] = Map([])
+  let headers : Map[@http.CaseInsensitiveString, String] = Map([])
+  let features = provider.features()
+  if features.openid4vci() {
+    body["c_nonce"] = Json::string(engine.issue_vci_nonce())
+    body["c_nonce_expires_in"] = Json::number(
+      @oidc.vci_nonce_lifetime.to_double(),
+    )
+  }
+  if features.attest_client_auth() {
+    match provider.attest_challenge_next(now) {
+      Some(challenge) => {
+        body["attestation_challenge"] = Json::string(challenge)
+        headers["OAuth-Client-Attestation-Challenge"] = challenge
+      }
+      None => ()
+    }
+  }
+  if provider.require_dpop_nonce() {
+    headers["DPoP-Nonce"] = @oidc.dpop_nonce_for(dpop_nonce, random, now)
+  }
+  headers["Cache-Control"] = "no-store"
+  (body, headers)
+}

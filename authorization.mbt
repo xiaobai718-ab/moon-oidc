@@ -277,12 +277,39 @@ fn Provider::validate_authorization_params(
       custom_modes=self.custom_response_modes(),
     ) {
     Some(response_mode) => response_mode
-    None =>
-      return Err(
-        oauth_error(
-          "invalid_request", "response_mode is not valid for this response_type",
-        ),
-      )
+    None => {
+      // Upstream `checkResponseMode`: a response mode that is not registered
+      // (or whose feature is disabled) is `unsupported_response_mode`; a known
+      // mode that is illegal for this response type is `invalid_request`.
+      let registered = match request.response_mode {
+        None => true
+        Some("jwt") => true
+        Some(
+          "query"
+          | "fragment"
+          | "form_post"
+          | "query.jwt"
+          | "fragment.jwt"
+          | "form_post.jwt",
+        ) => true
+        Some("web_message" | "web_message.jwt") =>
+          self.features().web_message_response_mode()
+        Some(mode) => self.custom_response_modes().contains(mode)
+      }
+      if registered {
+        return Err(
+          oauth_error(
+            "invalid_request", "response_mode is not valid for this response_type",
+          ),
+        )
+      } else {
+        return Err(
+          oauth_error(
+            "unsupported_response_mode", "unsupported response_mode requested",
+          ),
+        )
+      }
+    }
   }
   guard client.response_modes.is_empty() ||
     client.response_modes.contains(response_mode) ||

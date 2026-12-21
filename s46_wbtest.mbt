@@ -521,14 +521,14 @@ test "webMessageResponseMode feature switch gates the response mode and discover
       ..valid_request(),
       response_mode: Some("web_message"),
     })
-    is Err({ error: "invalid_request", .. }),
+    is Err({ error: "unsupported_response_mode", .. }),
   )
   assert_true(
     provider.validate_authorization({
       ..valid_request(),
       response_mode: Some("web_message.jwt"),
     })
-    is Err({ error: "invalid_request", .. }),
+    is Err({ error: "unsupported_response_mode", .. }),
   )
 }
 

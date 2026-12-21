@@ -1146,3 +1146,259 @@ test "token CORS check is read-only and follows the client's redirect origins" {
     None,
   )
 }
+
+///|
+/// Upstream `test/form_post/form_post.test.js`: response_mode=form_post renders a
+/// self-submitting form with the response parameters and the client's redirect_uri
+/// as the action.
+test "migrated upstream: form_post renders a self-submitting form with the response" {
+  let response : @oidc.AuthorizationResponse = {
+    redirect_uri: "http://127.0.0.1:8080/callback",
+    parameters: [
+      ("code", "the-code"),
+      ("id_token", "the-id-token"),
+      ("state", "caller-state"),
+    ],
+    mode: @oidc.response_mode_form_post,
+    status: 200,
+  }
+  let page = form_post_page(response)
+  assert_true(
+    page.contains("input type=\"hidden\" name=\"code\" value=\"the-code\""),
+  )
+  assert_true(
+    page.contains("input type=\"hidden\" name=\"state\" value=\"caller-state\""),
+  )
+  assert_true(
+    page.contains(
+      "form method=\"post\" action=\"http://127.0.0.1:8080/callback\"",
+    ),
+  )
+}
+
+///|
+/// Upstream `test/form_post/form_post.test.js`: an error answered with form_post
+/// renders a self-submitting form carrying the error and state.
+test "migrated upstream: form_post error renders the error and state in the form" {
+  let response : @oidc.AuthorizationResponse = {
+    redirect_uri: "http://127.0.0.1:8080/callback",
+    parameters: [("error", "login_required"), ("state", "caller-state")],
+    mode: @oidc.response_mode_form_post,
+    status: 400,
+  }
+  let page = form_post_page(response)
+  assert_true(
+    page.contains(
+      "input type=\"hidden\" name=\"error\" value=\"login_required\"",
+    ),
+  )
+  assert_true(
+    page.contains("input type=\"hidden\" name=\"state\" value=\"caller-state\""),
+  )
+  assert_true(
+    page.contains(
+      "form method=\"post\" action=\"http://127.0.0.1:8080/callback\"",
+    ),
+  )
+}
+
+///|
+/// Upstream `test/form_post/form_post.test.js`: the action attribute is sanitized
+/// (HTML-escaped) so a hostile redirect_uri cannot break out of the form.
+test "migrated upstream: form_post sanitizes the action attribute" {
+  let hostile = "https://client.example.com/cb\"><script>alert(0)</script><x=\""
+  let response : @oidc.AuthorizationResponse = {
+    redirect_uri: hostile,
+    parameters: [("code", "the-code")],
+    mode: @oidc.response_mode_form_post,
+    status: 200,
+  }
+  let page = form_post_page(response)
+  assert_true(page.contains(html_escape(hostile)))
+  assert_false(page.contains("<script>alert(0)</script>"))
+}
+
+///|
+/// Upstream `test/web_message/web_message.test.js`: response_mode=web_message renders
+/// an HTML page that posts the authorization response to the opener/parent window.
+test "migrated upstream: web_message renders a postMessage page with the response data" {
+  let response : @oidc.AuthorizationResponse = {
+    redirect_uri: "https://client.example.com/cb",
+    parameters: [("code", "the-code"), ("state", "caller-state")],
+    mode: @oidc.response_mode_web_message,
+    status: 200,
+  }
+  let page = web_message_page(response)
+  assert_true(page.contains("postMessage"))
+  assert_true(page.contains("authorization_response"))
+  assert_true(page.contains("https://client.example.com/cb"))
+  assert_true(page.contains("the-code"))
+  assert_true(page.contains("caller-state"))
+}
+
+///|
+/// Upstream `test/web_message/web_message.test.js`: the payload is escaped so markup
+/// in a response parameter cannot break out of the inline script.
+test "migrated upstream: web_message escapes markup in the payload" {
+  let response : @oidc.AuthorizationResponse = {
+    redirect_uri: "https://client.example.com/cb",
+    parameters: [("state", "</script><script>alert(0)</script>")],
+    mode: @oidc.response_mode_web_message,
+    status: 200,
+  }
+  let page = web_message_page(response)
+  assert_false(page.contains("</script><script>alert(0)</script>"))
+  assert_true(page.contains("\\u003C/script"))
+}
+
+///|
+/// Upstream `lib/models/initial_access_token.js`: the registration endpoint is
+/// guarded by a deployment initial access token (bearer) when one is configured.
+test "migrated upstream: model InitialAccessToken guards the registration endpoint" {
+  assert_true(initial_access_ok(Some("secret"), "Bearer secret"))
+  assert_false(initial_access_ok(Some("secret"), "Bearer wrong"))
+  assert_false(initial_access_ok(Some("secret"), ""))
+  assert_true(initial_access_ok(None, ""))
+} ///|
+/// Upstream `lib/shared/error_handler.js` emits `<endpoint>.error` events named
+/// after the endpoint the request reached; the host derives that name from the
+/// request path before calling `Provider::emit_endpoint_error`.
+
+///|
+test "migrated upstream: event endpoint error events name the failed endpoint" {
+  let provider = @oidc.Provider::new("https://id.example.com", [logout_client()]).unwrap()
+  assert_eq(endpoint_name_for_path(provider, "/token"), "grant")
+  assert_eq(endpoint_name_for_path(provider, "/auth"), "authorization")
+  assert_eq(endpoint_name_for_path(provider, "/auth/uid-1"), "authorization")
+  assert_eq(endpoint_name_for_path(provider, "/me"), "userinfo")
+  assert_eq(endpoint_name_for_path(provider, "/jwks"), "jwks")
+  assert_eq(
+    endpoint_name_for_path(provider, "/.well-known/openid-configuration"),
+    "discovery",
+  )
+  assert_eq(
+    endpoint_name_for_path(provider, "/.well-known/oauth-authorization-server"),
+    "discovery",
+  )
+  assert_eq(
+    endpoint_name_for_path(provider, "/.well-known/openid-credential-issuer"),
+    "openid_credential_issuer",
+  )
+  assert_eq(endpoint_name_for_path(provider, "/reg"), "registration_create")
+  assert_eq(endpoint_name_for_path(provider, "/reg/abc"), "registration_manage")
+  assert_eq(endpoint_name_for_path(provider, "/token/revocation"), "revocation")
+  assert_eq(
+    endpoint_name_for_path(provider, "/token/introspection"),
+    "introspection",
+  )
+  assert_eq(
+    endpoint_name_for_path(provider, "/device/auth"),
+    "device_authorization",
+  )
+  assert_eq(endpoint_name_for_path(provider, "/device"), "device_verification")
+  assert_eq(
+    endpoint_name_for_path(provider, "/backchannel"),
+    "backchannel_authentication",
+  )
+  assert_eq(
+    endpoint_name_for_path(provider, "/request"),
+    "pushed_authorization_request",
+  )
+  assert_eq(endpoint_name_for_path(provider, "/session/end"), "end_session")
+  assert_eq(endpoint_name_for_path(provider, "/credential"), "credential")
+  assert_eq(endpoint_name_for_path(provider, "/challenge"), "challenge")
+  assert_eq(endpoint_name_for_path(provider, "/unknown"), "endpoint")
+}
+
+///|
+/// Upstream `lib/actions/challenge.js` and
+/// `test/openid4vci/openid4vci.test.js` ("issues c_nonce from challenge
+/// endpoint"): the challenge route is mounted for openid4vci, attestation
+/// client auth or a DPoP nonce requirement, and its answer carries the
+/// corresponding body members and headers.
+test "migrated upstream: challenge route issues c_nonce, attestation challenge and DPoP nonce" {
+  let counter = Ref(0)
+  let engine_for = provider => {
+    @oidc.AuthorizationServer::new(
+      provider,
+      accounts=@oidc.AccountStore::new([]).unwrap(),
+      clock=() => 1000L,
+      random=() => {
+        counter.val += 1
+        "host-nonce-" + counter.val.to_string()
+      },
+      sign=claims => claims.stringify(),
+    )
+  }
+  // openid4vci (on by default) alone mounts the endpoint and issues c_nonce.
+  let openid_provider = @oidc.Provider::new("https://id.example.com", [
+    logout_client(),
+  ]).unwrap()
+  assert_true(challenge_enabled(openid_provider))
+  let state : @oidc.DpopNonce = { value: "", expires: 0L, }
+  let (body, headers) = challenge_response(
+    openid_provider,
+    engine_for(openid_provider),
+    1000L,
+    state,
+    () => "dpop-nonce-1",
+  )
+  guard body.get("c_nonce") is Some(String(c_nonce)) else {
+    fail("expected a c_nonce in the challenge body")
+  }
+  assert_true(!c_nonce.is_empty())
+  assert_eq(body.get("c_nonce_expires_in"), Some(Json::number(300.0)))
+  assert_false(body.contains("attestation_challenge"))
+  assert_eq(headers["Cache-Control"], "no-store")
+  assert_true(headers.get("OAuth-Client-Attestation-Challenge") is None)
+  assert_true(headers.get("DPoP-Nonce") is None)
+  // attestClientAuth adds the challenge body member and header.
+  let attest_features = @oidc.Features::new(
+    openid4vci=Some(false),
+    attest_client_auth=Some(true),
+  ).unwrap()
+  let attest_provider = @oidc.Provider::new(
+    "https://id.example.com",
+    [logout_client()],
+    features=attest_features,
+  ).unwrap()
+  assert_true(challenge_enabled(attest_provider))
+  let (attest_body, attest_headers) = challenge_response(
+    attest_provider,
+    engine_for(attest_provider),
+    1000L,
+    state,
+    () => "dpop-nonce-2",
+  )
+  assert_false(attest_body.contains("c_nonce"))
+  guard attest_body.get("attestation_challenge") is Some(String(challenge)) else {
+    fail("expected an attestation challenge")
+  }
+  assert_eq(attest_headers["OAuth-Client-Attestation-Challenge"], challenge)
+  // A DPoP nonce requirement mounts the endpoint even with no body members.
+  let dpop_features = @oidc.Features::new(openid4vci=Some(false)).unwrap()
+  let dpop_provider = @oidc.Provider::new(
+    "https://id.example.com",
+    [logout_client()],
+    features=dpop_features,
+    require_dpop_nonce=true,
+  ).unwrap()
+  assert_true(challenge_enabled(dpop_provider))
+  let (dpop_body, dpop_headers) = challenge_response(
+    dpop_provider,
+    engine_for(dpop_provider),
+    1000L,
+    state,
+    () => "dpop-nonce-3",
+  )
+  assert_true(dpop_body.is_empty())
+  assert_eq(dpop_headers["DPoP-Nonce"], "dpop-nonce-3")
+  // With every feature off the route is not mounted.
+  let off_features = @oidc.Features::new(openid4vci=Some(false)).unwrap()
+  let off_provider = @oidc.Provider::new(
+    "https://id.example.com",
+    [logout_client()],
+    features=off_features,
+  ).unwrap()
+  assert_false(challenge_enabled(off_provider))
+}

@@ -382,7 +382,7 @@ test "hybrid response types are order independent and modes are checked" {
       ..valid_request(),
       response_mode: Some("bogus"),
     })
-    is Err({ error: "invalid_request", .. }),
+    is Err({ error: "unsupported_response_mode", .. }),
   )
   // Unknown or uncombinable response types are refused.
   for

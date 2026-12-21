@@ -131,15 +131,20 @@ pub fn Provider::credential_issuer_metadata(self : Provider) -> Json {
   }
   {
     "credential_issuer": Json::string(self.issuer),
-    "credential_endpoint": Json::string(self.issuer + "/credential"),
+    "credential_endpoint": Json::string(
+      self.issuer + self.routes().credential(),
+    ),
+    "nonce_endpoint": Json::string(self.issuer + self.routes().challenge()),
     "authorization_servers": Json::array([Json::string(self.issuer)]),
-    "token_endpoint": Json::string(self.issuer + "/token"),
+    "token_endpoint": Json::string(self.issuer + self.routes().token()),
     "credential_configurations_supported": Json::object(supported),
   }
 }
 
 ///|
-fn AuthorizationServer::issue_vci_nonce(self : AuthorizationServer) -> String {
+pub fn AuthorizationServer::issue_vci_nonce(
+  self : AuthorizationServer,
+) -> String {
   let nonce = (self.random)()
   (self.store.put)(
     store_key("cnonce", nonce),

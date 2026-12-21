@@ -411,6 +411,7 @@ pub fn AuthorizationServer::introspect(Self, String, String) -> @json.Json
 pub fn AuthorizationServer::introspect_for(Self, String, String) -> IntrospectionResponse
 pub fn AuthorizationServer::introspect_response(Self, String, String, accept_jwt? : Bool) -> Result[IntrospectionResponse, OAuthError]
 pub fn AuthorizationServer::issue_credential(Self, String, @json.Json, dpop_jkt? : String?, mtls_cert? : String?, holder? : Map[String, @json.Json]?) -> Result[@json.Json, OAuthError]
+pub fn AuthorizationServer::issue_vci_nonce(Self) -> String
 pub fn AuthorizationServer::list_grants(Self) -> Array[GrantEntity]
 pub fn AuthorizationServer::login(Self, String, String, String?, consent~ : Bool, session_id? : String?, acr? : String?, amr? : Array[String]) -> Result[AuthorizationResponse, OAuthError]
 pub fn AuthorizationServer::logout_token(Self, String, String, String) -> Result[String, OAuthError]

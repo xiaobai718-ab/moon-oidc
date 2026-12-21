@@ -53,6 +53,8 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 | D-042 | JWKS key inventory differs (deployment keys) | accepted | low |
 | D-043 | RAR `authorization_details_types_supported` differs | accepted | low |
 | D-044 | encryption discovery members differ | accepted | low |
+| D-045 | challenge endpoint does not issue c_nonce for openid4vci | fixed | medium |
+| D-046 | unregistered `response_mode` answered `invalid_request` instead of `unsupported_response_mode` | fixed | low |
 
 ---
 
@@ -1162,3 +1164,53 @@ rather than by reading source alone.
 - **Decision**: accepted — both sides implement JWE; the members reflect the deployment's
   enabled algorithms, not a behaviour difference. Aligning the differential configs would
   make them agree; no engine change.
+---
+
+## D-045 — Challenge endpoint does not issue `c_nonce` for openid4vci
+
+- **Upstream** (`lib/actions/challenge.js`): `POST /challenge` returns `{}` plus
+  `c_nonce` when the OpenID4VCI nonce provider is enabled, a `dpop-nonce` response
+  header when a DPoP nonce is required, and `attestation_challenge` (body and
+  `oauth-client-attestation-challenge` header) when attestation client auth is enabled.
+- **MoonOIDC** (`cmd/server/main.mbt` challenge branch): the `/challenge` route is only
+  mounted when `features.attestClientAuth` is enabled and returns only
+  `attestation_challenge` and an optional `DPoP-Nonce` header. It never issues `c_nonce`
+  for OpenID4VCI, so a wallet implementing the OpenID4VCI challenge flow cannot obtain a
+  nonce from `/challenge`; it has to use the `c_nonce` returned by the token endpoint or
+  credential endpoint instead.
+- **How observed**: migrated upstream test
+  `test/openid4vci/openid4vci.test.js` ("issues c_nonce from challenge endpoint") has no
+  MoonOIDC counterpart: `AuthorizationServer::issue_vci_nonce` exists (`vci.mbt`) but is
+  private and the host `/challenge` handler does not call it.
+- **Decision**: fixed — `AuthorizationServer::issue_vci_nonce` is public,
+  `Provider::credential_issuer_metadata` publishes `nonce_endpoint`, the host `/challenge`
+  route is mounted when `openid4vci`, a DPoP nonce requirement or `attestClientAuth` is
+  enabled, and the handler returns `c_nonce` (+ `c_nonce_expires_in`) for `openid4vci`
+  alongside the attestation challenge and `DPoP-Nonce`. `endpoint.challenge` is
+  `verified`.
+- **Evidence**: `upstream_mirror_wbtest.mbt` (`migrated upstream: challenge endpoint issues
+  c_nonce for openid4vci`) and `cmd/server/main_wbtest.mbt` (`migrated upstream: challenge
+  route issues c_nonce, attestation challenge and DPoP nonce`); the suite is 485/485.
+
+---
+
+## D-046 — Unregistered `response_mode` answered `invalid_request`
+
+- **Upstream** (`lib/actions/authorization/response_parameters.js#checkResponseMode`): a
+  requested response mode that is not registered (including `web_message` when its feature
+  is disabled) is rejected with `unsupported_response_mode` ("unsupported response_mode
+  requested"); a registered mode that is illegal for the response type stays
+  `invalid_request`.
+- **MoonOIDC before the fix** (`authorization.mbt`): every response mode rejected by
+  `resolve_response_mode` was answered `invalid_request`.
+- **How observed**: porting `test/custom_response_modes/custom_response_modes.test.js`
+  ("handles invalid response_mode values") to `upstream_mirror_wbtest.mbt` — the migrated
+  assertion expected `unsupported_response_mode`.
+- **Reproduction**: `GET /auth?...&response_mode=foo` → upstream
+  `error=unsupported_response_mode`, MoonOIDC `error=invalid_request`.
+- **Decision**: fixed — response mode validation now distinguishes an unregistered or
+  feature-disabled mode (`unsupported_response_mode`) from a registered mode that is
+  illegal for the response type (`invalid_request`). `provider_wbtest.mbt` and
+  `s46_wbtest.mbt` were updated to the upstream error code.
+- **Evidence**: `upstream_mirror_wbtest.mbt` (`migrated upstream: api registerResponseMode
+  renders success and error results`); suite 485/485.

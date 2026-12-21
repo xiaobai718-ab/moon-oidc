@@ -346,23 +346,17 @@ async fn main {
           respond(conn, 200, jwks)
         } else if req.meth == Post &&
           path == routes.challenge() &&
-          features.attest_client_auth() {
-          let body : Map[String, Json] = Map([])
-          match provider.attest_challenge_next(now()) {
-            Some(challenge) => {
-              body["attestation_challenge"] = Json::string(challenge)
-              cors_headers["OAuth-Client-Attestation-Challenge"] = challenge
-            }
-            None => ()
+          challenge_enabled(provider) {
+          let (body, challenge_headers) = challenge_response(
+            provider,
+            engine,
+            now(),
+            dpop_nonce,
+            random_id,
+          )
+          for (name, value) in challenge_headers {
+            cors_headers[name] = value
           }
-          if provider.require_dpop_nonce() {
-            cors_headers["DPoP-Nonce"] = @oidc.dpop_nonce_for(
-              dpop_nonce,
-              random_id,
-              now(),
-            )
-          }
-          cors_headers["Cache-Control"] = "no-store"
           respond(conn, 200, Json::object(body))
         } else if (
             req.meth == Get ||
