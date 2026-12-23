@@ -898,39 +898,41 @@ fn main {
         "POST /auth reads the authorization parameters from the form body (status \{post_auth_status})",
         "lib/actions/authorization/index.js; lib/helpers/initialize_app.js:161-163",
       )
-      let (post_auth_query_status, _, post_auth_query_body) = fetch(
-        client,
-        @http.RequestMethod::Post,
-        issuer + "/auth?" + post_auth_fields,
-        "",
-        form_headers(),
-      )
-      let post_auth_query_error = parse_json(post_auth_query_body)
+      let (post_auth_query_status, post_auth_query_headers, _, post_auth_query_body) =
+        fetch_with_headers(
+          client,
+          @http.RequestMethod::Post,
+          issuer + "/auth?" + post_auth_fields,
+          "",
+          form_headers(),
+        )
       push(
         checks,
         "authorization.http_post_ignores_query",
         post_auth_query_status == 400 &&
-        text(post_auth_query_error, "error") == Some("invalid_request"),
+        header(post_auth_query_headers, "Content-Type").has_prefix("text/html"),
         "POST /auth ignores query parameters and reads only the body (status \{post_auth_query_status})",
-        "lib/shared/assemble_params.js",
+        "lib/shared/assemble_params.js; lib/shared/re_render_errors.js",
       )
       let wrong_type_headers : Map[@http.CaseInsensitiveString, String] = Map([])
       wrong_type_headers["Content-Type"] = "application/json"
-      let (post_auth_type_status, _, post_auth_type_body) = fetch(
-        client,
-        @http.RequestMethod::Post,
-        issuer + "/auth",
-        "{}",
-        wrong_type_headers,
-      )
-      let post_auth_type_error = parse_json(post_auth_type_body)
+      let (post_auth_type_status, post_auth_type_headers, _, post_auth_type_body) =
+        fetch_with_headers(
+          client,
+          @http.RequestMethod::Post,
+          issuer + "/auth",
+          "{}",
+          wrong_type_headers,
+        )
       push(
         checks,
         "authorization.http_post_content_type",
         post_auth_type_status == 400 &&
-        text(post_auth_type_error, "error") == Some("invalid_request"),
-        "POST /auth refuses a non-form content type (status \{post_auth_type_status})",
-        "lib/shared/selective_body.js",
+        header(post_auth_type_headers, "Content-Type").has_prefix("text/html") &&
+        post_auth_type_body.contains("invalid_request") &&
+        !post_auth_type_body.contains("{\"error\""),
+        "POST /auth answers a non-form content type with the HTML error page (status \{post_auth_type_status}, type \{header(post_auth_type_headers, "Content-Type")})",
+        "lib/shared/selective_body.js; lib/shared/re_render_errors.js; D-048",
       )
       // ---- code + PKCE happy path ----
       let (code, flow_note) = match

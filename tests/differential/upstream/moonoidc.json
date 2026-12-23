@@ -1,0 +1,39 @@
+{
+  "allow_loopback_http": true,
+  "enable_http_post_methods": true,
+  "extra_client_metadata": { "properties": ["urn:example:client:tier"] },
+  "subject_types": ["public", "pairwise"],
+  "pairwise_identifier": { "salt": "diff-pepper" },
+  "cookies": { "long": { "sameSite": "None" } },
+  "clients": [
+    {
+      "client_id": "diff-web",
+      "redirect_uris": ["http://127.0.0.1:8099/callback"],
+      "scopes": ["openid", "profile", "email"],
+      "post_logout_redirect_uris": ["http://127.0.0.1:8099/after-logout"],
+      "urn:example:client:tier": "corporate"
+    },
+    {
+      "client_id": "diff-pairwise",
+      "redirect_uris": ["http://127.0.0.1:8099/pairwise"],
+      "scopes": ["openid", "profile"],
+      "subject_type": "pairwise"
+    },
+    {
+      "client_id": "diff-ciba",
+      "redirect_uris": ["http://127.0.0.1:8099/ciba-cb"],
+      "scopes": ["openid", "profile"],
+      "grant_types": ["urn:openid:params:grant-type:ciba"]
+    }
+  ],
+  "users": [
+    {
+      "sub": "diff-user",
+      "username": "alice",
+      "password_hash": "pbkdf2-sha256$210000$VvsmiNFfFNET1MybwhGVfQ$oz4W3KXATMUMs9NUScuynDkGBkpwleLyB_f_r_0-_PT8",
+      "name": "Alice (diff)",
+      "email": "alice@example.test",
+      "email_verified": true
+    }
+  ]
+}

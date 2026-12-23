@@ -52,6 +52,7 @@ class Jar {
 }
 
 async function request(jar, method, url, { body, headers = {}, follow = false } = {}) {
+  if (process.env.DIFF_VERBOSE) console.error(`[driver] ${method} ${url}`);
   const allHeaders = { ...headers };
   const cookie = jar?.header(url);
   if (cookie) allHeaders.cookie = cookie;
@@ -60,6 +61,9 @@ async function request(jar, method, url, { body, headers = {}, follow = false } 
     headers: allHeaders,
     body,
     redirect: follow ? 'follow' : 'manual',
+    // Fail fast instead of hanging the whole run on a server that never sends
+    // headers; the thrown error names the request that stalled.
+    signal: AbortSignal.timeout(15_000),
   });
   jar?.store(response.headers);
   const text = await response.text();
@@ -98,6 +102,21 @@ function jwtPayload(token) {
 
 function json(text) {
   try { return JSON.parse(text); } catch { return undefined; }
+}
+
+// Whether an ID Token protected header's `kid` names a key in the local JWKS
+// whose algorithm and use match the header. The two deployments sign with their
+// own keys (D-042), so the raw kid must never be compared; what must be compared
+// is that the kid is associated with a signing key of the right algorithm.
+function kidVerified(jwksKeys, header) {
+  if (!header || typeof header.kid !== 'string' || !Array.isArray(jwksKeys)) {
+    return false;
+  }
+  return jwksKeys.some((key) =>
+    key.kid === header.kid
+    && (key.alg === undefined || key.alg === header.alg)
+    && (key.use === undefined || key.use === 'sig'),
+  );
 }
 
 // Discovery members: sorted names, plus the values that carry a contract.
@@ -258,7 +277,11 @@ function tokenRequest(base, fields, headers = {}) {
 async function observe(base) {
   const observations = {};
   const notes = [];
-  const put = (id, value) => { observations[id] = value; };
+  // `undefined` values would be dropped by JSON.stringify, so the written report
+  // would silently have one fewer observation than the in-memory one (75 vs 74).
+  // Store an explicit null instead so the count is stable before and after
+  // serialization and a missing observation is reported, never skipped.
+  const put = (id, value) => { observations[id] = value === undefined ? null : value; };
   const jar = new Jar();
   const origin = 'https://rp.example.com';
   const redirectOrigin = 'http://127.0.0.1:8099';
@@ -279,6 +302,7 @@ async function observe(base) {
 
   const jwks = await request(null, 'GET', `${base}/jwks`);
   const jwksBody = json(jwks.text);
+  const jwksKeys = jwksBody?.keys ?? [];
   put('jwks.status', jwks.status);
   put('jwks.key_count', Array.isArray(jwksBody?.keys) ? jwksBody.keys.length : -1);
   put('jwks.has_private_material', Boolean(
@@ -325,12 +349,14 @@ async function observe(base) {
   const unknownClient = await request(null, 'GET', authorizeUrl(base, REDIRECT, [], 'nope'));
   put('authorization.unknown_client', {
     status: unknownClient.status,
+    content_type: unknownClient.headers.get('content-type') ?? '',
     error: json(unknownClient.text)?.error ?? '',
   });
 
   const badRedirect = await request(null, 'GET', authorizeUrl(base, 'http://evil.example/cb'));
   put('authorization.unregistered_redirect', {
     status: badRedirect.status,
+    content_type: badRedirect.headers.get('content-type') ?? '',
     error: json(badRedirect.text)?.error ?? '',
   });
 
@@ -349,6 +375,7 @@ async function observe(base) {
   });
   put('authorization.http_post_ignores_query', {
     status: postAuthQuery.status,
+    content_type: postAuthQuery.headers.get('content-type') ?? '',
     error: json(postAuthQuery.text)?.error ?? '',
   });
   const postAuthJson = await request(null, 'POST', `${base}/auth`, {
@@ -357,6 +384,7 @@ async function observe(base) {
   });
   put('authorization.http_post_content_type', {
     status: postAuthJson.status,
+    content_type: postAuthJson.headers.get('content-type') ?? '',
     error: json(postAuthJson.text)?.error ?? '',
   });
 
@@ -408,8 +436,19 @@ async function observe(base) {
       has_sid: typeof idClaims.sid === 'string',
       has_c_hash: typeof idClaims.c_hash === 'string',
       header: (() => {
-        try { return JSON.parse(Buffer.from(tokens.id_token.split('.')[0], 'base64url').toString()); }
-        catch { return undefined; }
+        try {
+          const header = JSON.parse(
+            Buffer.from(tokens.id_token.split('.')[0], 'base64url').toString(),
+          );
+          // The raw `kid` is deployment key material and must not be compared;
+          // compare the association (the header names a matching sig key in the
+          // local JWKS) and the non-random algorithm/typ instead.
+          return {
+            alg: header.alg ?? null,
+            typ: header.typ ?? null,
+            kid_verified: kidVerified(jwksKeys, header),
+          };
+        } catch { return undefined; }
       })(),
     }
     : undefined);
@@ -681,10 +720,10 @@ async function observe(base) {
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
   });
   const cibaBody = json(ciba.text);
-  // The differential client is public, and upstream requires a CIBA client to use an
-  // asymmetric auth method, so each deployment answers from its own policy. Record
-  // the answer rather than asserting parity.
-  put('ciba.deployment_answer', {
+  // diff-web did not register the CIBA grant. Upstream's checkClientGrantType
+  // refuses the backchannel endpoint, and D-047 aligns MoonOIDC with that, so
+  // the refusal is now compared (not a per-deployment answer).
+  put('ciba.unregistered_grant_refused', {
     status: ciba.status,
     has_auth_req_id: typeof cibaBody?.auth_req_id === 'string',
     error: cibaBody?.error ?? '',
@@ -697,9 +736,38 @@ async function observe(base) {
     }).toString(),
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
   });
-  put('ciba.poll_answer', {
+  put('ciba.unregistered_grant_poll', {
     status: cibaPoll.status,
     error: json(cibaPoll.text)?.error ?? '',
+  });
+
+  // diff-ciba registered the CIBA grant: the success path must keep working.
+  const cibaOk = await request(null, 'POST', `${base}/backchannel`, {
+    body: new URLSearchParams({
+      client_id: 'diff-ciba',
+      scope: 'openid profile',
+      login_hint: 'diff-user',
+      binding_message: 'diff-ok',
+    }).toString(),
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+  });
+  const cibaOkBody = json(cibaOk.text);
+  put('ciba.eligible_client', {
+    status: cibaOk.status,
+    has_auth_req_id: typeof cibaOkBody?.auth_req_id === 'string',
+    error: cibaOkBody?.error ?? '',
+  });
+  const cibaOkPoll = await request(null, 'POST', `${base}/token`, {
+    body: new URLSearchParams({
+      grant_type: 'urn:openid:params:grant-type:ciba',
+      auth_req_id: cibaOkBody?.auth_req_id ?? '',
+      client_id: 'diff-ciba',
+    }).toString(),
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+  });
+  put('ciba.eligible_poll', {
+    status: cibaOkPoll.status,
+    error: json(cibaOkPoll.text)?.error ?? '',
   });
 
   // ---- token exchange (RFC 8693) ----
@@ -868,13 +936,35 @@ async function observe(base) {
   };
 }
 
+// Normalize a single recorded value for the report: `undefined` (an observation
+// that did not apply) becomes an explicit `null` so it survives serialization.
+function normalizeValue(value) {
+  return value === undefined ? null : value;
+}
+
+// Recursively sort object keys so two observations that differ only in key
+// insertion order still compare equal, while array order (which is meaningful
+// for the observations) is preserved.
+function canonical(value) {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const key of Object.keys(value).sort()) out[key] = canonical(value[key]);
+    return out;
+  }
+  return value;
+}
+
 function compare(left, right) {
   // The two servers run on different ports, so every observed URL embeds a
   // different issuer. Normalize both sides to the same placeholder before
   // comparing; otherwise the port alone would look like a divergence.
-  const normalize = (value, base) => JSON.parse(
-    JSON.stringify(value ?? null).split(base).join('<issuer>'),
-  );
+  const normalize = (value, base) => {
+    if (value === undefined) return null;
+    const stringified = JSON.stringify(value);
+    const replaced = stringified.split(base).join('<issuer>');
+    return canonical(JSON.parse(replaced));
+  };
   const rows = [];
   const ids = [...new Set([...Object.keys(left.observations), ...Object.keys(right.observations)])].sort();
   for (const id of ids) {
@@ -886,7 +976,71 @@ function compare(left, right) {
   return rows;
 }
 
-if (argv[0] === '--compare') {
+function selfTest() {
+  const failures = [];
+  const check = (name, cond) => {
+    if (cond) console.log(`ok   ${name}`);
+    else { console.log(`FAIL ${name}`); failures.push(name); }
+  };
+  const report = (observations, base = 'http://127.0.0.1:43202') => ({
+    schema: 'moonoidc.differential-observations/1',
+    base,
+    observations,
+    notes: [],
+  });
+
+  // Key order is normalized: the same members in a different order must not
+  // look like a divergence.
+  let rows = compare(
+    report({ shape: { b: 1, a: 2 }, list: [1, 2, 3] }),
+    report({ shape: { a: 2, b: 1 }, list: [1, 2, 3] }, 'http://127.0.0.1:43181'),
+  );
+  check('key order is normalized', rows.every((row) => row.same));
+
+  // Array order is meaningful and must be reported as a difference.
+  rows = compare(report({ list: [1, 2, 3] }), report({ list: [3, 2, 1] }));
+  check('array order differences are reported', rows.some((row) => !row.same));
+
+  // A missing observation on one side must be reported, never silently ignored.
+  rows = compare(
+    report({ present: 'yes', missing_on_right: 'x' }),
+    report({ present: 'yes' }),
+  );
+  check(
+    'a missing observation is reported',
+    rows.some((row) => row.id === 'missing_on_right' && !row.same),
+  );
+
+  // `undefined` is normalized to `null` so it survives serialization.
+  check('undefined normalizes to null', normalizeValue(undefined) === null);
+  check('defined values are kept', normalizeValue('x') === 'x');
+
+  // A kid that does not name a matching signing key is an association failure.
+  const jwksKeys = [{ kid: 'k1', alg: 'RS256', use: 'sig' }];
+  check(
+    'kid association failure is visible',
+    kidVerified(jwksKeys, { kid: 'other', alg: 'RS256' }) === false,
+  );
+  check(
+    'kid association success is visible',
+    kidVerified(jwksKeys, { kid: 'k1', alg: 'RS256' }) === true,
+  );
+  check(
+    'kid with a mismatched use is not associated',
+    kidVerified([{ kid: 'k1', alg: 'RS256', use: 'enc' }], { kid: 'k1', alg: 'RS256' }) === false,
+  );
+
+  if (failures.length > 0) {
+    console.error(`self-test failed: ${failures.join(', ')}`);
+    process.exitCode = 1;
+  } else {
+    console.log('self-test passed');
+  }
+}
+
+if (argv[0] === '--self-test') {
+  selfTest();
+} else if (argv[0] === '--compare') {
   const [leftPath, rightPath] = argv.slice(1);
   const left = JSON.parse(await readFile(leftPath, 'utf8'));
   const right = JSON.parse(await readFile(rightPath, 'utf8'));

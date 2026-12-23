@@ -55,6 +55,8 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 | D-044 | encryption discovery members differ | accepted | low |
 | D-045 | challenge endpoint does not issue c_nonce for openid4vci | fixed | medium |
 | D-046 | unregistered `response_mode` answered `invalid_request` instead of `unsupported_response_mode` | fixed | low |
+| D-047 | CIBA request accepted for a client without the CIBA grant | fixed | high |
+| D-048 | a non-form POST /auth answered JSON instead of the HTML error page | fixed | medium |
 
 ---
 
@@ -1214,3 +1216,62 @@ rather than by reading source alone.
   `s46_wbtest.mbt` were updated to the upstream error code.
 - **Evidence**: `upstream_mirror_wbtest.mbt` (`migrated upstream: api registerResponseMode
   renders success and error results`); suite 485/485.
+
+---
+
+## D-047 — CIBA accepted a client without the CIBA grant
+
+- **Upstream** (`lib/actions/authorization/client.js#checkClientGrantType`): the
+  backchannel authentication route resolves the client and then refuses it with
+  `invalid_request` when `grant_types` does not include
+  `urn:openid:params:grant-type:ciba`. A request is therefore never created for such a
+  client, and polling the token endpoint for a non-existent request answers `invalid_grant`
+  (`lib/helpers/grant_source.js#findGrantSource`).
+- **MoonOIDC before the fix** (`ciba.mbt#backchannel_authenticate`): any known client was
+  accepted, a `BackchannelAuthenticationRequest` was created, and the token endpoint poll
+  answered `authorization_pending`.
+- **How observed**: the bilateral run's `ciba.*` observations — `diff-web` is public and does
+  not register the CIBA grant, yet MoonOIDC created a request and answered
+  `authorization_pending` where upstream refused the backchannel request.
+- **Reproduction**: `POST /backchannel` with `client_id=diff-web` (a client without the CIBA
+  grant) → upstream 400 `invalid_request`, MoonOIDC 200 with `auth_req_id`.
+- **Decision**: fixed —
+  - `backchannel_authenticate` refuses a client whose `grant_types` omit
+    `urn:openid:params:grant-type:ciba` with `invalid_request` (upstream's wording), before
+    any request is created;
+  - `ciba_token` answers `invalid_grant` (not `expired_token`) for an unknown request,
+    matching upstream `findGrantSource`;
+  - a new `ciba_client()` test fixture registers the grant so the existing poll/ping/push/
+    expiry/replay tests keep exercising the eligible path instead of the refusal.
+- **Evidence**: `s22_wbtest.mbt` (`the backchannel endpoint refuses a client without the CIBA
+  grant`, plus the poll error for the never-created request); `ciba_client()` in
+  `provider_wbtest.mbt`; `tests/differential/upstream/drive.mjs` (`ciba.unregistered_grant_*`
+  for the refusal and `ciba.eligible_*` for a registered `diff-ciba` client).
+
+---
+
+## D-048 — A non-form POST /auth answered JSON instead of the HTML error page
+
+- **Upstream** (`lib/actions/authorization/*`, `lib/shared/re_render_errors.js`,
+  `lib/shared/selective_body.js`): when `enableHttpPostMethods` is on, a POST to the
+  authorization endpoint with a body that cannot be read as a form (for example a
+  non-form `Content-Type`) has no trusted redirect recipient, so it is rendered as the
+  HTML error page (`text/html`, status 400).
+- **MoonOIDC before the fix** (`cmd/server/handlers_extra.mbt#handle_authorization_branch`,
+  `cmd/server/main_part2.mbt#post_form_parameters`, `cmd/server/main.mbt`): the same request
+  raised `BadInput` from `post_form_parameters` before the branch's error handler ran, so it
+  fell through to the host's generic JSON error path (`application/json` `invalid_request`).
+- **How observed**: bilateral run — `authorization.http_post_content_type` differed in
+  content type and body (D-041 had only fixed the trusted/GET path).
+- **Reproduction**: `POST /auth` with `Content-Type: application/json` and body `{}` →
+  upstream 400 `text/html`, MoonOIDC 400 `application/json`.
+- **Decision**: fixed — the parameter-reading step in `handle_authorization_branch` is now
+  covered by the same `send_authorization_error_page` path as an untrusted client, so a
+  non-form POST (or a request whose parameters cannot be read) renders the HTML error page
+  and never leaks an error to a redirect_uri that was never validated. The token/userinfo
+  JSON error protocol is unchanged.
+- **Evidence**: `cmd/server/main_wbtest.mbt` (`the authorization error page renders HTML for
+  untrusted requests`); `tests/differential/run.mbtx`
+  (`authorization.http_post_content_type`, `authorization.http_post_ignores_query` now expect
+  the HTML page); `tests/differential/upstream/drive.mjs` records `content_type` on the
+  untrusted authorization observations.

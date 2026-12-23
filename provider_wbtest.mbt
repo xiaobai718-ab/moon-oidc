@@ -41,6 +41,18 @@ fn demo_client() -> Client {
 }
 
 ///|
+/// A public client that registered the CIBA grant. Upstream refuses the
+/// backchannel endpoint for a client whose `grant_types` omit it
+/// (`lib/actions/authorization/client.js#checkClientGrantType`); CIBA tests use
+/// this client so they exercise the eligible path rather than the refusal.
+fn ciba_client() -> Client {
+  {
+    ..demo_client(),
+    grant_types: ["authorization_code", "refresh_token", grant_type_ciba],
+  }
+}
+
+///|
 fn provider() -> Provider {
   Provider::new("https://id.example.com", [demo_client()]).unwrap()
 }

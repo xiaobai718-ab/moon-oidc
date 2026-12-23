@@ -79,7 +79,7 @@ test "endpoint error events carry error fields and client id" {
 
 ///|
 test "backchannel approval options reach the issued ID token and grant" {
-  let provider = Provider::new("https://id.example.com", [demo_client()]).unwrap()
+  let provider = Provider::new("https://id.example.com", [ciba_client()]).unwrap()
   let count = Ref(0)
   let engine = AuthorizationServer::new(
     provider,

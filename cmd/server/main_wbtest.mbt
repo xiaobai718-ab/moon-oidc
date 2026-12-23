@@ -1402,3 +1402,24 @@ test "migrated upstream: challenge route issues c_nonce, attestation challenge a
   ).unwrap()
   assert_false(challenge_enabled(off_provider))
 }
+
+///|
+/// Upstream `lib/shared/re_render_errors.js`: an authorization request with no
+/// trusted redirect recipient (an unparseable POST body, an unknown client, or a
+/// bad redirect) is rendered as an HTML page carrying the error, not as JSON.
+/// D-041/D-048 share this renderer.
+test "the authorization error page renders HTML for untrusted requests" {
+  let html = authorization_error_page(
+    @oidc.OAuthError::{
+      error: "invalid_request",
+      error_description: "only application/x-www-form-urlencoded content-type bodies are supported on POST /auth",
+    },
+    "https://id.example.com",
+  )
+  assert_true(html.has_prefix("<!DOCTYPE html>"))
+  assert_true(html.contains("invalid_request"))
+  assert_true(html.contains("application/x-www-form-urlencoded"))
+  assert_true(html.contains("https://id.example.com"))
+  // It is HTML, never a JSON error document.
+  assert_false(html.has_prefix("{\"error\""))
+}
