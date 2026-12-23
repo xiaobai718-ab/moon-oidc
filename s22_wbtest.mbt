@@ -6,10 +6,12 @@
 ///|
 fn ciba_engine(now : Ref[Int64]) -> AuthorizationServer {
   let count = Ref(0)
-  let provider = Provider::new("https://id.example.com", [
-    demo_client(),
-    confidential_client(),
-  ]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [demo_client(), confidential_client()],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   AuthorizationServer::new(
     provider,
     accounts=test_accounts(),
@@ -184,6 +186,8 @@ fn notification_engine(
     "https://id.example.com",
     [client],
     ciba_delivery_modes=modes,
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   AuthorizationServer::new(
     provider,
@@ -290,9 +294,13 @@ test "a notification token needs support and an endpoint" {
     is Err({ error: "invalid_request", .. }),
   )
   // ping support without a registered endpoint cannot deliver either.
-  let no_endpoint = Provider::new("https://id.example.com", [demo_client()], ciba_delivery_modes=[
-    "poll", "ping",
-  ]).unwrap()
+  let no_endpoint = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    ciba_delivery_modes=["poll", "ping"],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let engine = AuthorizationServer::new(
     no_endpoint,
     accounts=test_accounts(),

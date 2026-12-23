@@ -109,8 +109,16 @@ test "attestation client auth verifies the attestation and PoP JWT" {
   let client = s60_attestation_client(
     "attest-app", client_auth_attest_jwt, attester_jwk,
   )
-  let features = Features::new(attest_client_auth=Some(true)).unwrap()
-  let provider = Provider::new("https://id.example.com", [client], features~).unwrap()
+  let features = Features::new(
+    base=Features::all_enabled(),
+    attest_client_auth=Some(true),
+  ).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [client],
+    features~,
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let now = 1000L
   let challenge = provider.attest_challenge_next(now).unwrap()
   assert_true(provider.check_attest_challenge(challenge, now))
@@ -229,8 +237,16 @@ test "combined DPoP attestation mode binds the DPoP key and nonce" {
   let client = s60_attestation_client(
     "attest-dpop", client_auth_attest_jwt_dpop, attester_jwk,
   )
-  let features = Features::new(attest_client_auth=Some(true)).unwrap()
-  let provider = Provider::new("https://id.example.com", [client], features~).unwrap()
+  let features = Features::new(
+    base=Features::all_enabled(),
+    attest_client_auth=Some(true),
+  ).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [client],
+    features~,
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let now = 1000L
   let att = s60_jwt(
     "oauth-client-attestation+jwt",
@@ -303,6 +319,7 @@ test "additionalSecuritySignal validates attestation for regular client auth" {
   let client = { ..demo_client(), jwks: [attester_jwk], }
   let now = 1000L
   let required = Features::new(
+    base=Features::all_enabled(),
     attest_client_auth=Some(true),
     attest_additional_security_signal=Some("required"),
   ).unwrap()
@@ -310,6 +327,7 @@ test "additionalSecuritySignal validates attestation for regular client auth" {
     "https://id.example.com",
     [client],
     features=required,
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   assert_true(
     required_provider.authenticate_client("demo-web", now~)
@@ -338,6 +356,7 @@ test "additionalSecuritySignal validates attestation for regular client auth" {
     is Ok(_),
   )
   let optional = Features::new(
+    base=Features::all_enabled(),
     attest_client_auth=Some(true),
     attest_additional_security_signal=Some("optional"),
   ).unwrap()
@@ -345,6 +364,7 @@ test "additionalSecuritySignal validates attestation for regular client auth" {
     "https://id.example.com",
     [client],
     features=optional,
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   assert_true(optional_provider.authenticate_client("demo-web", now~) is Ok(_))
   let bad = s60_jwt(
@@ -363,11 +383,15 @@ test "additionalSecuritySignal validates attestation for regular client auth" {
     is Err({ error: "use_attestation_challenge", .. }),
   )
   // Equal attestation and ordinary credentials are refused unless signal mode is on.
-  let plain_features = Features::new(attest_client_auth=Some(true)).unwrap()
+  let plain_features = Features::new(
+    base=Features::all_enabled(),
+    attest_client_auth=Some(true),
+  ).unwrap()
   let plain_provider = Provider::new(
     "https://id.example.com",
     [client],
     features=plain_features,
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   assert_true(
     plain_provider.authenticate_client(
@@ -383,11 +407,17 @@ test "additionalSecuritySignal validates attestation for regular client auth" {
 ///|
 test "attestation and metadata document discovery members follow features" {
   let features = Features::new(
+    base=Features::all_enabled(),
     attest_client_auth=Some(true),
     attest_additional_security_signal=Some("optional"),
     client_id_metadata_document=Some(true),
   ).unwrap()
-  let provider = Provider::new("https://id.example.com", [], features~).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [],
+    features~,
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   guard provider.metadata() is Object(fields) else {
     fail("expected metadata object")
   }
@@ -426,12 +456,25 @@ test "attestation and metadata document discovery members follow features" {
     "attest-static", client_auth_attest_jwt, jwk,
   )
   assert_true(
-    Provider::new("https://id.example.com", [attest_client])
+    Provider::new(
+      "https://id.example.com",
+      [attest_client],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
     is Err(InvalidClient("attest-static")),
   )
-  let enabled = Features::new(attest_client_auth=Some(true)).unwrap()
+  let enabled = Features::new(
+    base=Features::all_enabled(),
+    attest_client_auth=Some(true),
+  ).unwrap()
   assert_true(
-    Provider::new("https://id.example.com", [attest_client], features=enabled)
+    Provider::new(
+      "https://id.example.com",
+      [attest_client],
+      features=enabled,
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
     is Ok(_),
   )
 }

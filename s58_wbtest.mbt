@@ -38,9 +38,13 @@ test "extraParams config accepts array and object forms" {
 
 ///|
 test "extraParams keeps configured request parameters and drops others" {
-  let provider = Provider::new("https://id.example.com", [demo_client()], extra_params=[
-    "foo", "bar",
-  ]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    extra_params=["foo", "bar"],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let request = {
     ..valid_request(),
     extra: {
@@ -58,9 +62,13 @@ test "extraParams keeps configured request parameters and drops others" {
 
 ///|
 test "extraParams travel to the pending interaction" {
-  let provider = Provider::new("https://id.example.com", [demo_client()], extra_params=[
-    "custom",
-  ]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    extra_params=["custom"],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let count = Ref(0)
   let engine = AuthorizationServer::new(
     provider,

@@ -30,6 +30,8 @@ fn pairwise_test_provider() -> Provider {
     [demo_client(), pairwise_test_client()],
     subject_types=["public", "pairwise"],
     pairwise_identifier=Some(pairwise_test_identifier),
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
 }
 
@@ -78,24 +80,43 @@ test "subjectTypes defaults to public and validates its members" {
     Some(Json::array([Json::string("public")])),
   )
   assert_true(
-    Provider::new("https://id.example.com", [], subject_types=[]) is Err(_),
+    Provider::new(
+      "https://id.example.com",
+      [],
+      subject_types=[],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
+    is Err(_),
   )
   assert_true(
-    Provider::new("https://id.example.com", [], subject_types=[
-      "public", "foobar",
-    ])
+    Provider::new(
+      "https://id.example.com",
+      [],
+      subject_types=["public", "foobar"],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
     is Err(_),
   )
   // Deduplication mirrors upstream's Set-backed subjectTypes.
-  let both = Provider::new("https://id.example.com", [], subject_types=[
-    "pairwise", "public", "pairwise",
-  ]).unwrap()
+  let both = Provider::new(
+    "https://id.example.com",
+    [],
+    subject_types=["pairwise", "public", "pairwise"],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   assert_eq(both.subject_types(), ["pairwise", "public"])
   // A pairwise client needs a pairwiseIdentifier implementation.
   assert_true(
-    Provider::new("https://id.example.com", [pairwise_test_client()], subject_types=[
-      "public", "pairwise",
-    ])
+    Provider::new(
+      "https://id.example.com",
+      [pairwise_test_client()],
+      subject_types=["public", "pairwise"],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
     is Err(_),
   )
 }
@@ -120,17 +141,24 @@ test "pairwise sector identifiers derive from the URI or redirect host" {
     [{ ..client, sector_identifier_uri: None, }],
     subject_types=["public", "pairwise"],
     pairwise_identifier=Some(pairwise_test_identifier),
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   let resolved_redirect = redirect_sector.client("pair-client").unwrap()
   assert_eq(resolved_redirect.sector_identifier, Some("pair.example"))
   // A sector_identifier_uri is kept for public clients too, and multiple
   // redirect hosts require one for pairwise clients.
-  let public_with_sector = Provider::new("https://id.example.com", [
-    {
-      ..demo_client(),
-      sector_identifier_uri: Some("https://sector.example/list"),
-    },
-  ]).unwrap()
+  let public_with_sector = Provider::new(
+    "https://id.example.com",
+    [
+      {
+        ..demo_client(),
+        sector_identifier_uri: Some("https://sector.example/list"),
+      },
+    ],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   assert_eq(
     public_with_sector.client("demo-web").unwrap().sector_identifier,
     Some("sector.example"),
@@ -144,6 +172,8 @@ test "pairwise sector identifiers derive from the URI or redirect host" {
       [{ ..client, redirect_uris: two_hosts, sector_identifier_uri: None, }],
       subject_types=["public", "pairwise"],
       pairwise_identifier=Some(pairwise_test_identifier),
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
     )
     is Err(_),
   )
@@ -153,6 +183,8 @@ test "pairwise sector identifiers derive from the URI or redirect host" {
       [{ ..client, redirect_uris: two_hosts, }],
       subject_types=["public", "pairwise"],
       pairwise_identifier=Some(pairwise_test_identifier),
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
     )
     is Ok(_),
   )
@@ -163,6 +195,8 @@ test "pairwise sector identifiers derive from the URI or redirect host" {
       [{ ..client, sector_identifier_uri: Some("http://pair.example/sector"), }],
       subject_types=["public", "pairwise"],
       pairwise_identifier=Some(pairwise_test_identifier),
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
     )
     is Err(_),
   )

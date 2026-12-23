@@ -146,6 +146,8 @@ pub fn memory_store() -> Store
 
 pub fn merge_id_token_claims(Map[String, @json.Json], Map[String, @json.Json], Array[RequestedClaim]) -> Result[Unit, OAuthError]
 
+pub fn metadata_http_expiry(String) -> Int64?
+
 pub fn open_request_object(StringView, rsa? : @rsa.PrivateKey?, agreement? : AgreementKey?) -> Result[String, String]
 
 pub fn origin_of(String) -> String
@@ -647,25 +649,39 @@ pub fn ExtraClientMetadata::new(properties? : Array[String], validator? : ((Clie
 pub struct Features {
   // private fields
 }
+pub fn Features::all_enabled() -> Self
 pub fn Features::attest_additional_security_signal(Self) -> String
 pub fn Features::attest_client_auth(Self) -> Bool
 pub fn Features::backchannel_logout(Self) -> Bool
 pub fn Features::ciba(Self) -> Bool
+pub fn Features::claims_parameter(Self) -> Bool
+pub fn Features::client_credentials(Self) -> Bool
 pub fn Features::client_id_metadata_document(Self) -> Bool
 pub fn Features::default() -> Self
+pub fn Features::dev_interactions(Self) -> Bool
 pub fn Features::device_flow(Self) -> Bool
+pub fn Features::dpop(Self) -> Bool
+pub fn Features::encryption(Self) -> Bool
+pub fn Features::external_signing_support(Self) -> Bool
+pub fn Features::fapi(Self) -> Bool
 pub fn Features::introspection(Self) -> Bool
 pub fn Features::jwt_introspection(Self) -> Bool
+pub fn Features::jwt_response_modes(Self) -> Bool
 pub fn Features::jwt_userinfo(Self) -> Bool
-pub fn Features::new(userinfo? : Bool?, introspection? : Bool?, revocation? : Bool?, device_flow? : Bool?, ciba? : Bool?, pushed_authorization_requests? : Bool?, registration? : Bool?, registration_management? : Bool?, registration_rotate_access_token? : Bool?, rp_initiated_logout? : Bool?, backchannel_logout? : Bool?, jwt_userinfo? : Bool?, jwt_introspection? : Bool?, web_message_response_mode? : Bool?, attest_client_auth? : Bool?, attest_additional_security_signal? : String?, client_id_metadata_document? : Bool?, openid4vci? : Bool?) -> Result[Self, String]
+pub fn Features::new(userinfo? : Bool?, introspection? : Bool?, revocation? : Bool?, device_flow? : Bool?, ciba? : Bool?, pushed_authorization_requests? : Bool?, registration? : Bool?, registration_management? : Bool?, registration_rotate_access_token? : Bool?, rp_initiated_logout? : Bool?, backchannel_logout? : Bool?, jwt_userinfo? : Bool?, jwt_introspection? : Bool?, web_message_response_mode? : Bool?, attest_client_auth? : Bool?, client_id_metadata_document? : Bool?, openid4vci? : Bool?, claims_parameter? : Bool?, client_credentials? : Bool?, dev_interactions? : Bool?, dpop? : Bool?, encryption? : Bool?, fapi? : Bool?, jwt_response_modes? : Bool?, request_objects? : Bool?, resource_indicators? : Bool?, rich_authorization_requests? : Bool?, rp_metadata_choices? : Bool?, external_signing_support? : Bool?, token_exchange? : Bool?, attest_additional_security_signal? : String?, base? : Self) -> Result[Self, String]
 pub fn Features::openid4vci(Self) -> Bool
 pub fn Features::pushed_authorization_requests(Self) -> Bool
 pub fn Features::registration(Self) -> Bool
 pub fn Features::registration_management(Self) -> Bool
 pub fn Features::registration_rotate_access_token(Self) -> Bool
+pub fn Features::request_objects(Self) -> Bool
+pub fn Features::resource_indicators(Self) -> Bool
 pub fn Features::revocation(Self) -> Bool
+pub fn Features::rich_authorization_requests(Self) -> Bool
 pub fn Features::rp_initiated_logout(Self) -> Bool
+pub fn Features::rp_metadata_choices(Self) -> Bool
 pub fn Features::to_json(Self) -> @json.Json
+pub fn Features::token_exchange(Self) -> Bool
 pub fn Features::userinfo(Self) -> Bool
 pub fn Features::web_message_response_mode(Self) -> Bool
 
@@ -800,6 +816,19 @@ pub(all) struct MdocCredential {
   elements : Map[String, Map[String, Cbor]]
 }
 
+pub struct MetadataDocumentCache {
+  // private fields
+}
+pub fn MetadataDocumentCache::get(Self, String) -> Client?
+pub fn MetadataDocumentCache::new(MetadataDocumentPolicy) -> Self
+pub fn MetadataDocumentCache::put(Self, Client, cache_control? : String?, expires? : String?) -> Unit
+
+pub struct MetadataDocumentPolicy {
+  // private fields
+}
+pub fn MetadataDocumentPolicy::default() -> Self
+pub fn MetadataDocumentPolicy::new(min_duration? : Int64, max_duration? : Int64, allow_fetch? : (String) -> Bool, allow_client? : (Client) -> Bool, clock? : () -> Int64) -> Result[Self, String]
+
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) struct OAuthError {
   error : String
@@ -824,6 +853,7 @@ pub fn Provider::allows_authorization_detail(Self, String, @json.Json) -> Bool
 pub fn Provider::allows_cors_origin(Self, String, Client) -> Bool
 pub fn Provider::attest_challenge_next(Self, Int64) -> String?
 pub fn Provider::authenticate_client(Self, String, secret? : String?, assertion? : String?, assertion_type? : String?, tls_subject? : String?, attestation? : String?, attestation_pop? : String?, dpop_jkt? : String?, dpop_proof? : String?, audience? : String, now? : Int64, remember? : Bool) -> Result[Client, OAuthError]
+pub fn Provider::cache_metadata_document_client(Self, Client, cache_control? : String?, expires? : String?) -> Unit
 pub fn Provider::cert_bound_tokens(Self) -> Bool
 pub fn Provider::check_attest_challenge(Self, String, Int64) -> Bool
 pub fn Provider::claims_for_scope(Self, String) -> Array[String]
@@ -859,7 +889,8 @@ pub fn Provider::global_claims(Self) -> Array[String]
 pub fn Provider::issue_refresh_token(Self, IssueRefreshTokenFacts) -> Bool
 pub fn Provider::issuer(Self) -> String
 pub fn Provider::metadata(Self) -> @json.Json
-pub fn Provider::new(String, Array[Client], allow_loopback_http? : Bool, trust_proxy_client_cert? : Bool, certificate_bound_access_tokens? : Bool, require_dpop_nonce? : Bool, session_bound_tokens? : Bool, fapi? : Bool, request_object_encryption? : Bool, ciba_delivery_modes? : Array[String], credentials? : Array[CredentialConfiguration], resources? : Array[String], registration_rules? : Array[RegistrationRule], pkce_required? : ((Client) -> Bool)?, ttl? : Ttl, ttl_callback? : ((String, Ttl) -> Int64?)?, rotate_refresh_token? : ((RefreshTokenFacts) -> Bool)?, issue_refresh_token? : ((IssueRefreshTokenFacts) -> Bool)?, routes? : Routes, features? : Features, acr_values? : Array[String], response_types? : Array[String], subject_types? : Array[String], pairwise_identifier? : ((String, Client) -> String)?, discovery? : Map[String, @json.Json], allow_omitting_single_registered_redirect_uri? : Bool, accept_query_param_access_tokens? : Bool, conform_id_token_claims? : Bool, cookies? : Cookies, enable_http_post_methods? : Bool, extra_client_metadata? : ExtraClientMetadata, formats? : Formats, enabled_jwa? : EnabledJwa, extra_params? : Array[String], clock_tolerance? : Int64, client_based_cors? : ((String, Client) -> Bool)?, client_auth_methods? : Array[String]?, scopes? : Array[String]?, claims? : Map[String, Array[String]]?, global_claims? : Array[String]?, client_defaults? : ClientDefaults, fetch_response_body_limits? : Map[String, Int32]?, rar_types? : Array[String], rar_validator? : ((String, @json.Json) -> Bool)?) -> Result[Self, ConfigError]
+pub fn Provider::metadata_document_fetch_allowed(Self, String) -> Bool
+pub fn Provider::new(String, Array[Client], allow_loopback_http? : Bool, trust_proxy_client_cert? : Bool, certificate_bound_access_tokens? : Bool, require_dpop_nonce? : Bool, session_bound_tokens? : Bool, fapi? : Bool, request_object_encryption? : Bool, ciba_delivery_modes? : Array[String], credentials? : Array[CredentialConfiguration], resources? : Array[String], registration_rules? : Array[RegistrationRule], pkce_required? : ((Client) -> Bool)?, ttl? : Ttl, ttl_callback? : ((String, Ttl) -> Int64?)?, rotate_refresh_token? : ((RefreshTokenFacts) -> Bool)?, issue_refresh_token? : ((IssueRefreshTokenFacts) -> Bool)?, routes? : Routes, features? : Features, acr_values? : Array[String], response_types? : Array[String], subject_types? : Array[String], pairwise_identifier? : ((String, Client) -> String)?, discovery? : Map[String, @json.Json], allow_omitting_single_registered_redirect_uri? : Bool, accept_query_param_access_tokens? : Bool, conform_id_token_claims? : Bool, cookies? : Cookies, enable_http_post_methods? : Bool, extra_client_metadata? : ExtraClientMetadata, formats? : Formats, enabled_jwa? : EnabledJwa, extra_params? : Array[String], extra_param_validators? : Map[String, (AuthorizationRequest, @json.Json?, Client) -> Result[Unit, OAuthError]], attestation_key_resolver? : ((@json.Json, @json.Json, Client) -> Result[Array[Jwk], String])?, attestation_validator? : ((Client, @json.Json, @json.Json) -> Result[Unit, OAuthError])?, challenge_secret? : Bytes?, metadata_document_policy? : MetadataDocumentPolicy, clock_tolerance? : Int64, client_based_cors? : ((String, Client) -> Bool)?, client_auth_methods? : Array[String]?, scopes? : Array[String]?, claims? : Map[String, Array[String]]?, global_claims? : Array[String]?, client_defaults? : ClientDefaults, fetch_response_body_limits? : Map[String, Int32]?, rar_types? : Array[String], rar_validator? : ((String, @json.Json) -> Bool)?) -> Result[Self, ConfigError]
 pub fn Provider::off(Self, String) -> Unit
 pub fn Provider::on(Self, String, (@json.Json) -> Unit) -> Self
 pub fn Provider::pairwise_identifier(Self) -> ((String, Client) -> String)?
@@ -1043,6 +1074,10 @@ pub(all) struct ValidatedAuthorization {
 }
 
 // Type aliases
+pub type AttestationKeyResolver = (@json.Json, @json.Json, Client) -> Result[Array[Jwk], String]
+
+pub type AttestationValidator = (Client, @json.Json, @json.Json) -> Result[Unit, OAuthError]
+
 pub type ClientMetadataValidator = (ClientMetadataSource, String, @json.Json?, Map[String, @json.Json]) -> Result[Unit, String]
 
 pub type CustomGrantHandler = (AuthorizationServer, Client, Map[String, String]) -> Result[@json.Json, OAuthError]
@@ -1050,6 +1085,8 @@ pub type CustomGrantHandler = (AuthorizationServer, Client, Map[String, String])
 pub type CustomResponseModeHandler = (String, Array[(String, String)]) -> CustomResponseModeResult
 
 pub type EventListener = (@json.Json) -> Unit
+
+pub type ExtraParamValidator = (AuthorizationRequest, @json.Json?, Client) -> Result[Unit, OAuthError]
 
 pub type JwtSigner = (@json.Json) -> String
 

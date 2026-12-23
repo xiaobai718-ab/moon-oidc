@@ -16,6 +16,8 @@ fn differential_config() -> @oidc.AppConfig raise {
   let json =
     #|{
     #|  "allow_loopback_http": true,
+    #|  "features": {"claimsParameter": true},
+    #|  "formats": {"accessToken": "jwt"},
     #|  "clients": [
     #|    {
     #|      "client_id": "diff-web",
@@ -442,6 +444,7 @@ test "response type validation and metadata match the new set" {
 ///|
 test "disabled features leave the discovery document and the grant list" {
   let features = @oidc.Features::new(
+    base=@oidc.Features::all_enabled(),
     userinfo=Some(false),
     introspection=Some(false),
     revocation=Some(false),
@@ -452,7 +455,12 @@ test "disabled features leave the discovery document and the grant list" {
     registration_management=Some(false),
     rp_initiated_logout=Some(false),
   ).unwrap()
-  let provider = @oidc.Provider::new("https://id.example.com", [], features~).unwrap()
+  let provider = @oidc.Provider::new(
+    "https://id.example.com",
+    [],
+    features~,
+    formats=@oidc.Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let metadata = provider.metadata()
   guard metadata is Object(fields) else { fail("expected metadata") }
   for
@@ -481,7 +489,13 @@ test "disabled features leave the discovery document and the grant list" {
   assert_false(grants.contains("urn:openid:params:grant-type:ciba"))
   assert_true(grants.contains("authorization_code"))
   // Registration management cannot be on without registration.
-  assert_true(@oidc.Features::new(registration=Some(false)) is Err(_))
+  assert_true(
+    @oidc.Features::new(
+      base=@oidc.Features::all_enabled(),
+      registration=Some(false),
+    )
+    is Err(_),
+  )
 }
 
 ///|
@@ -595,7 +609,12 @@ fn diff_confidential_client() -> @oidc.Client {
 ///|
 fn diff_rotation_engine(now : Ref[Int64]) -> @oidc.AuthorizationServer raise {
   let provider = match
-    @oidc.Provider::new("https://id.example.com", [diff_confidential_client()]) {
+    @oidc.Provider::new(
+      "https://id.example.com",
+      [diff_confidential_client()],
+      features=@oidc.Features::all_enabled(),
+      formats=@oidc.Formats::new(access_token=Some("jwt")).unwrap(),
+    ) {
     Ok(provider) => provider
     Err(error) => fail("configuration refused: " + error.message())
   }
@@ -785,6 +804,7 @@ test "subjectTypes pairwise derives and applies per-sector identifiers" {
     #|  "issuer": "https://id.example.com",
     #|  "subject_types": ["public", "pairwise"],
     #|  "pairwise_identifier": { "salt": "diff-pepper" },
+    #|  "formats": {"accessToken": "jwt"},
     #|  "clients": [
     #|    {
     #|      "client_id": "diff-public",

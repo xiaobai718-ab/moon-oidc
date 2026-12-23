@@ -4,7 +4,12 @@
 
 ///|
 test "custom grant types are advertised and dispatch through their handler" {
-  let provider = Provider::new("https://id.example.com", [demo_client()]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let handler : CustomGrantHandler = (engine, client, fields) => {
     let value = fields.get("value").unwrap_or("")
     ignore(engine)
@@ -54,7 +59,12 @@ test "custom grant types are advertised and dispatch through their handler" {
 
 ///|
 test "custom response modes validate and reach the authorization response" {
-  let provider = Provider::new("https://id.example.com", [demo_client()]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let _ = provider.register_response_mode("custom_redirect", (
     redirect_uri,
     parameters,
@@ -102,7 +112,12 @@ test "custom response modes validate and reach the authorization response" {
 ///|
 test "entity views find issued codes tokens refresh tokens and grants" {
   let now = Ref(1000L)
-  let provider = Provider::new("https://id.example.com", [demo_client()]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let count = Ref(0)
   let engine = AuthorizationServer::new(
     provider,

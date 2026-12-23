@@ -5,7 +5,12 @@
 ///|
 test "grant entities can be listed and revoked by grant id" {
   let now = Ref(1000L)
-  let provider = Provider::new("https://id.example.com", [demo_client()]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let count = Ref(0)
   let engine = AuthorizationServer::new(
     provider,
@@ -47,10 +52,12 @@ test "grant entities can be listed and revoked by grant id" {
 ///|
 test "revoking a client's grants removes only that client's tokens" {
   let now = Ref(1000L)
-  let provider = Provider::new("https://id.example.com", [
-    demo_client(),
-    { ..demo_client(), client_id: "other-web", },
-  ]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [demo_client(), { ..demo_client(), client_id: "other-web", }],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let count = Ref(0)
   let engine = AuthorizationServer::new(
     provider,
@@ -94,7 +101,12 @@ test "revoking a client's grants removes only that client's tokens" {
 
 ///|
 test "registration access token rotation replaces the stored hash" {
-  let provider = Provider::new("https://id.example.com", []).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let client = { ..demo_client(), client_id: "dynamic-app", }
   let registration : ClientRegistration = {
     client,
@@ -172,11 +184,15 @@ test "clientDefaults apply to configured and dynamically registered clients" {
 
 ///|
 test "openid4vci feature gates discovery and pre-authorized grant" {
-  let off_features = Features::new(openid4vci=Some(false)).unwrap()
+  let off_features = Features::new(
+    base=Features::all_enabled(),
+    openid4vci=Some(false),
+  ).unwrap()
   let provider = Provider::new(
     "https://id.example.com",
     [demo_client()],
     features=off_features,
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   assert_false(provider.features().openid4vci())
   guard provider.metadata() is Object(fields) else { fail("metadata") }

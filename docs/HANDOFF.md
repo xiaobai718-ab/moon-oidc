@@ -1,5 +1,7 @@
 # MoonOIDC 开发交接与实施指南
 
+> **最新本地复核**：用户未接受缩减移植范围；原 12 条 accepted 已重新裁定，缺少的能力恢复 partial/open。先读 [接受差异复核与移植清单](parity/ACCEPTED-DIFF-REVIEW.md)，不要沿用下方历史 122/122 或旧阶段结论。新一轮小范围开发请按 [NEXT_AI_HANDOFF.md](NEXT_AI_HANDOFF.md) 执行；推送状态以 Git 日志和 CI 为准。
+
 > **2026-12-17：上游参考实现已真正跑起来，能力开始从“已实现”转为“已实测”。**
 > `tests/differential/upstream/` 用同一套逻辑配置启动 `oidc-provider@9.16.1`（commit
 > `6b5d64a`），`drive.mjs` 对两边跑同一组步骤并逐成员比对。首次比对 42/58 一致，

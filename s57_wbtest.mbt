@@ -6,6 +6,7 @@
 test "enabledJWA configures discovery and validates named algorithms" {
   let json =
     #|{"issuer": "https://id.example.com",
+    #| "features": {"encryption": true},
     #| "enabledJWA": {
     #|   "dPoPSigningAlgValues": ["ES256"],
     #|   "idTokenEncryptionAlgValues": ["RSA-OAEP"],
@@ -63,7 +64,13 @@ test "enabledJWA restricts configured and dynamically registered clients" {
   }
   let restricted = EnabledJwa::new(introspection_signing=Some([])).unwrap()
   assert_true(
-    Provider::new("https://id.example.com", [client], enabled_jwa=restricted)
+    Provider::new(
+      "https://id.example.com",
+      [client],
+      enabled_jwa=restricted,
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
     is Err(InvalidClient("demo-web")),
   )
   let registration_json : Json = {
@@ -95,6 +102,8 @@ test "enabledJWA restricts client assertion and DPoP algorithms" {
     "https://id.example.com",
     [client_secret_jwt_client()],
     enabled_jwa=EnabledJwa::new(client_auth_signing=Some(["RS256"])).unwrap(),
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   let audience = "https://id.example.com/token"
   let now = 1000L

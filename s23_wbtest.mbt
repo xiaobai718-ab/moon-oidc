@@ -10,6 +10,8 @@ fn exchange_engine(now : Ref[Int64]) -> AuthorizationServer {
     "https://id.example.com",
     [demo_client(), confidential_client()],
     resources=["https://api.example.com"],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   AuthorizationServer::new(
     provider,

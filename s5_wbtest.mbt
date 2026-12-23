@@ -94,7 +94,12 @@ test "dynamic registration rejects inconsistent metadata" {
 
 ///|
 test "dynamic registry supports register use read update and delete" {
-  let provider = Provider::new("https://id.example.com", []).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let json : Json = {
     "redirect_uris": ["http://127.0.0.1:8090/callback"],
     "grant_types": ["authorization_code", "refresh_token"],
@@ -137,7 +142,12 @@ test "dynamic registry supports register use read update and delete" {
 
 ///|
 test "a dynamically registered client_credentials client can issue tokens" {
-  let provider = Provider::new("https://id.example.com", []).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let secret_hash = hash_password(
     "service-secret",
     b"0123456789abcdef",
@@ -229,7 +239,12 @@ test "a registered client can ask for an encrypted ID Token" {
   )
   // The choice must also survive the store round trip: `/token` looks the client up by id,
   // and a client that lost these fields would silently get a plain (unencrypted) ID Token.
-  let provider = Provider::new("https://id.example.com", []).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   provider
   .register_dynamic_client(registration, registration_token_hash("token"))
   .unwrap()

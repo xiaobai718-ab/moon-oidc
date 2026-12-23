@@ -89,6 +89,8 @@ fn fapi_engine(now : Ref[Int64]) -> AuthorizationServer {
     [fapi_client("fapi-client", client_auth_tls)],
     fapi=true,
     trust_proxy_client_cert=true,
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   AuthorizationServer::new(
     provider,
@@ -110,7 +112,13 @@ test "a FAPI deployment refuses symmetric and public clients" {
       client_auth_none, client_auth_basic, client_auth_post, client_auth_secret_jwt,
     ] {
     assert_true(
-      Provider::new(issuer, [fapi_client("fapi-client", auth)], fapi=true)
+      Provider::new(
+        issuer,
+        [fapi_client("fapi-client", auth)],
+        fapi=true,
+        features=Features::all_enabled(),
+        formats=Formats::new(access_token=Some("jwt")).unwrap(),
+      )
       is Err(InvalidClient(_)),
     )
   }
@@ -121,12 +129,19 @@ test "a FAPI deployment refuses symmetric and public clients" {
       [fapi_client("fapi-client", client_auth_tls)],
       fapi=true,
       trust_proxy_client_cert=true,
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
     )
     is Ok(_),
   )
   // Without the profile the same clients load as before.
   assert_true(
-    Provider::new(issuer, [fapi_client("fapi-client", client_auth_basic)])
+    Provider::new(
+      issuer,
+      [fapi_client("fapi-client", client_auth_basic)],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
     is Ok(_),
   )
 }

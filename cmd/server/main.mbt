@@ -400,7 +400,8 @@ async fn main {
             Ok(details) => send_html_page(conn, interaction_page(details))
           }
         } else if (req.meth == Get || req.meth == Post) &&
-          path.has_prefix("/interaction/") {
+          path.has_prefix("/interaction/") &&
+          features.dev_interactions() {
           handle_interaction_branch(
             provider, engine, accounts, issuer, now, state_path, dpop_replays, dpop_nonce,
             logout_requests, session_cookie_name, resume_cookie_name, session_cookie_flags,

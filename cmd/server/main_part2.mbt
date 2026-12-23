@@ -701,6 +701,14 @@ async fn respond_error_with_event(
   basic~ : Bool = false,
 ) -> Unit {
   provider.emit_endpoint_error(endpoint_name_for_path(provider, path), error)
+  if error.error == "use_attestation_challenge" {
+    match
+      provider.attest_challenge_next((@env.now() / 1000).reinterpret_as_int64()) {
+      Some(challenge) =>
+        headers["OAuth-Client-Attestation-Challenge"] = challenge
+      None => ()
+    }
+  }
   respond_error(conn, error, headers, basic~)
 }
 

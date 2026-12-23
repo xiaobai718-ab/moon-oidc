@@ -120,6 +120,7 @@ fn verify_attestation_jwt(
   allowed_algs : Array[String],
   now : Int64,
   clock_tolerance : Int64,
+  resolver : AttestationKeyResolver?,
 ) -> Result[(Map[String, Json], Map[String, Json]), String] {
   let jws = match parse_compact_jws(attestation) {
     Some(value) => value
@@ -136,8 +137,16 @@ fn verify_attestation_jwt(
   guard alg == "RS256" && allowed_algs.contains(alg) else {
     return Err("unsupported OAuth-Client-Attestation algorithm")
   }
+  let keys = match resolver {
+    Some(resolve) =>
+      match resolve(jws.header, jws.payload, client) {
+        Ok(keys) => keys
+        Err(reason) => return Err(reason)
+      }
+    None => client.jwks
+  }
   let signature_ok = verify_rs256_assertion(
-    client.jwks,
+    keys,
     jws.header,
     jws.signing_input,
     jws.signature,
@@ -281,9 +290,14 @@ fn Provider::validate_client_attestation(
       return Err(attestation_error(signal, "oauth-client-attestation missing"))
   }
   let clock_tolerance = self.clock_tolerance
-  let (_, cnf_jwk) = match
+  let (attestation_claims, cnf_jwk) = match
     verify_attestation_jwt(
-      client, attestation, allowed_algs, now, clock_tolerance,
+      client,
+      attestation,
+      allowed_algs,
+      now,
+      clock_tolerance,
+      self.attestation_key_resolver,
     ) {
     Ok(value) => value
     Err(reason) => return Err(attestation_error(signal, reason))
@@ -320,6 +334,19 @@ fn Provider::validate_client_attestation(
           oauth_error("use_dpop_nonce", "nonce is required in the DPoP proof"),
         )
     }
+    match self.attestation_validator {
+      Some(validate) =>
+        match
+          validate(
+            client,
+            Json::object(attestation_claims),
+            Json::object(proof_claims),
+          ) {
+          Ok(_) => ()
+          Err(error) => return Err(error)
+        }
+      None => ()
+    }
     return Ok(())
   }
   let pop = match attestation_pop {
@@ -344,6 +371,19 @@ fn Provider::validate_client_attestation(
   let jti = match json_string_field(pop_claims, "jti") {
     Some(value) => value
     None => return Err(attestation_error(signal, "missing jti"))
+  }
+  match self.attestation_validator {
+    Some(validate) =>
+      match
+        validate(
+          client,
+          Json::object(attestation_claims),
+          Json::object(pop_claims),
+        ) {
+        Ok(_) => ()
+        Err(error) => return Err(error)
+      }
+    None => ()
   }
   let replay_ok = self.remember_assertion(
     "attest-pop:" + client.client_id,

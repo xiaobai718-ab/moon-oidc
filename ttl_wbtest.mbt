@@ -11,6 +11,8 @@ fn ttl_callback_engine(policy : (String, Ttl) -> Int64?) -> AuthorizationServer 
       "https://id.example.com",
       [demo_client()],
       ttl_callback=Some(policy),
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
     ).unwrap(),
     accounts=test_accounts(),
     clock=() => 1000L,

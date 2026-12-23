@@ -408,11 +408,15 @@ test "migrated upstream: credential endpoint issues a credential and rejects unk
 /// when attestation client auth is enabled the endpoint is published and issues an
 /// attestation challenge.
 test "migrated upstream: challenge endpoint publishes an attestation challenge when attestClientAuth is enabled" {
-  let features = Features::new(attest_client_auth=Some(true)).unwrap()
+  let features = Features::new(
+    base=Features::all_enabled(),
+    attest_client_auth=Some(true),
+  ).unwrap()
   let challenge_provider = Provider::new(
     "https://id.example.com",
     [demo_client()],
     features~,
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   guard challenge_provider.metadata() is Object(fields) else {
     fail("expected metadata")
@@ -435,11 +439,12 @@ test "migrated upstream: feature ciba switch gates the backchannel endpoint" {
   let on = provider().metadata()
   guard on is Object(on_fields) else { fail("expected metadata") }
   assert_true(on_fields.contains("backchannel_authentication_endpoint"))
-  let disabled = Features::new(ciba=Some(false)).unwrap()
+  let disabled = Features::new(base=Features::all_enabled(), ciba=Some(false)).unwrap()
   let p = Provider::new(
     "https://id.example.com",
     [demo_client()],
     features=disabled,
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   guard p.metadata() is Object(off_fields) else { fail("expected metadata") }
   assert_false(off_fields.contains("backchannel_authentication_endpoint"))
@@ -484,11 +489,15 @@ test "migrated upstream: feature deviceFlow switch gates the device endpoint" {
   let on = provider().metadata()
   guard on is Object(on_fields) else { fail("expected metadata") }
   assert_true(on_fields.contains("device_authorization_endpoint"))
-  let disabled = Features::new(device_flow=Some(false)).unwrap()
+  let disabled = Features::new(
+    base=Features::all_enabled(),
+    device_flow=Some(false),
+  ).unwrap()
   let p = Provider::new(
     "https://id.example.com",
     [demo_client()],
     features=disabled,
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   guard p.metadata() is Object(off_fields) else { fail("expected metadata") }
   assert_false(off_fields.contains("device_authorization_endpoint"))
@@ -554,11 +563,15 @@ test "migrated upstream: feature introspection switch gates the introspection en
   let on = provider().metadata()
   guard on is Object(on_fields) else { fail("expected metadata") }
   assert_true(on_fields.contains("introspection_endpoint"))
-  let disabled = Features::new(introspection=Some(false)).unwrap()
+  let disabled = Features::new(
+    base=Features::all_enabled(),
+    introspection=Some(false),
+  ).unwrap()
   let p = Provider::new(
     "https://id.example.com",
     [demo_client()],
     features=disabled,
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   guard p.metadata() is Object(off_fields) else { fail("expected metadata") }
   assert_false(off_fields.contains("introspection_endpoint"))
@@ -603,7 +616,12 @@ test "migrated upstream: feature jwtIntrospection signs the introspection answer
 /// signed UserInfo when `userinfo_signed_response_alg` is registered).
 test "migrated upstream: feature jwtUserinfo signs the UserInfo response" {
   let client = { ..demo_client(), userinfo_signed_response_alg: Some("RS256"), }
-  let p = Provider::new("https://id.example.com", [client]).unwrap()
+  let p = Provider::new(
+    "https://id.example.com",
+    [client],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let engine = s46_engine(p)
   let access = s46_access_token(engine)
   assert_true(engine.userinfo_response(access).unwrap() is Jwt(_))
@@ -649,11 +667,15 @@ test "migrated upstream: feature pushedAuthorizationRequests is one-time and swi
     engine.consume_pushed_authorization(request_uri, Some("demo-web"))
     is Err({ error: "invalid_request", .. }),
   )
-  let disabled = Features::new(pushed_authorization_requests=Some(false)).unwrap()
+  let disabled = Features::new(
+    base=Features::all_enabled(),
+    pushed_authorization_requests=Some(false),
+  ).unwrap()
   let p = Provider::new(
     "https://id.example.com",
     [demo_client()],
     features=disabled,
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   guard p.metadata() is Object(off_fields) else { fail("expected metadata") }
   assert_false(off_fields.contains("pushed_authorization_request_endpoint"))
@@ -680,6 +702,7 @@ test "migrated upstream: feature registration parses and validates client metada
     parse_client_registration(missing_redirect, "c1", None, None) is Err(_),
   )
   let disabled = Features::new(
+    base=Features::all_enabled(),
     registration=Some(false),
     registration_management=Some(false),
   ).unwrap()
@@ -687,6 +710,7 @@ test "migrated upstream: feature registration parses and validates client metada
     "https://id.example.com",
     [demo_client()],
     features=disabled,
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   guard p.metadata() is Object(off_fields) else { fail("expected metadata") }
   assert_false(off_fields.contains("registration_endpoint"))
@@ -762,11 +786,15 @@ test "migrated upstream: feature revocation revokes tokens and gates the endpoin
   assert_true(
     engine.refresh(refresh, "demo-web") is Err({ error: "invalid_grant", .. }),
   )
-  let disabled = Features::new(revocation=Some(false)).unwrap()
+  let disabled = Features::new(
+    base=Features::all_enabled(),
+    revocation=Some(false),
+  ).unwrap()
   let p = Provider::new(
     "https://id.example.com",
     [demo_client()],
     features=disabled,
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   guard p.metadata() is Object(off_fields) else { fail("expected metadata") }
   assert_false(off_fields.contains("revocation_endpoint"))
@@ -781,11 +809,15 @@ test "migrated upstream: feature rpInitiatedLogout issues a logout token and gat
   assert_true(
     engine.logout_token("demo-web", session.sid, "demo-user") is Ok(_),
   )
-  let disabled = Features::new(rp_initiated_logout=Some(false)).unwrap()
+  let disabled = Features::new(
+    base=Features::all_enabled(),
+    rp_initiated_logout=Some(false),
+  ).unwrap()
   let p = Provider::new(
     "https://id.example.com",
     [demo_client()],
     features=disabled,
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   guard p.metadata() is Object(off_fields) else { fail("expected metadata") }
   assert_false(off_fields.contains("end_session_endpoint"))
@@ -801,11 +833,24 @@ test "migrated upstream: feature rpMetadataChoices validates response-shape meta
     authorization_signed_response_alg: Some("RS256"),
     request_object_signing_alg: Some("RS256"),
   }
-  let p = Provider::new("https://id.example.com", [client]).unwrap()
+  let p = Provider::new(
+    "https://id.example.com",
+    [client],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let loaded = p.client("key-jwt-app").unwrap()
   assert_eq(loaded.authorization_signed_response_alg, Some("RS256"))
   let bad = { ..client, request_object_signing_alg: Some("ES256"), }
-  assert_true(Provider::new("https://id.example.com", [bad]) is Err(_))
+  assert_true(
+    Provider::new(
+      "https://id.example.com",
+      [bad],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
+    is Err(_),
+  )
 }
 
 ///|
@@ -813,11 +858,15 @@ test "migrated upstream: feature rpMetadataChoices validates response-shape meta
 test "migrated upstream: feature openid4vci gates discovery and issues a credential offer" {
   let engine = vci_engine(Ref(1000L))
   assert_true(engine.credential_offer("identity", "demo-user") is Ok(_))
-  let disabled = Features::new(openid4vci=Some(false)).unwrap()
+  let disabled = Features::new(
+    base=Features::all_enabled(),
+    openid4vci=Some(false),
+  ).unwrap()
   let p = Provider::new(
     "https://id.example.com",
     [demo_client()],
     features=disabled,
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   guard p.metadata() is Object(off_fields) else { fail("expected metadata") }
   guard off_fields.get("grant_types_supported") is Some(Array(grants)) else {
@@ -848,11 +897,15 @@ test "migrated upstream: feature webMessageResponseMode switch gates the respons
     }
   }
   assert_true(has_web)
-  let disabled = Features::new(web_message_response_mode=Some(false)).unwrap()
+  let disabled = Features::new(
+    base=Features::all_enabled(),
+    web_message_response_mode=Some(false),
+  ).unwrap()
   let p = Provider::new(
     "https://id.example.com",
     [demo_client()],
     features=disabled,
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   guard p.metadata() is Object(off_fields) else { fail("expected metadata") }
   guard off_fields.get("response_modes_supported") is Some(Array(off_modes)) else {
@@ -905,8 +958,16 @@ test "migrated upstream: feature attestClientAuth verifies the attestation and P
   let client = s60_attestation_client(
     "attest-app", client_auth_attest_jwt, attester_jwk,
   )
-  let features = Features::new(attest_client_auth=Some(true)).unwrap()
-  let p = Provider::new("https://id.example.com", [client], features~).unwrap()
+  let features = Features::new(
+    base=Features::all_enabled(),
+    attest_client_auth=Some(true),
+  ).unwrap()
+  let p = Provider::new(
+    "https://id.example.com",
+    [client],
+    features~,
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   guard p.metadata() is Object(fields) else { fail("expected metadata") }
   assert_eq(
     fields.get("challenge_endpoint"),
@@ -941,8 +1002,16 @@ test "migrated upstream: feature attestClientAuth verifies the attestation and P
 ///|
 /// Upstream `test/client_id_metadata_document/client_id_metadata_document.test.js`.
 test "migrated upstream: feature clientIdMetadataDocument publishes the member and validates documents" {
-  let features = Features::new(client_id_metadata_document=Some(true)).unwrap()
-  let p = Provider::new("https://id.example.com", [demo_client()], features~).unwrap()
+  let features = Features::new(
+    base=Features::all_enabled(),
+    client_id_metadata_document=Some(true),
+  ).unwrap()
+  let p = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    features~,
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   guard p.metadata() is Object(fields) else { fail("expected metadata") }
   assert_true(fields["client_id_metadata_document_supported"] is True)
   let id = "https://client.example.com/client.json"
@@ -1030,6 +1099,8 @@ test "migrated upstream: config pkce default policy and callback" {
     "https://id.example.com",
     [demo_client()],
     pkce_required=Some(_c => false),
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   assert_false(custom.requires_pkce(public_client))
 }
@@ -1047,6 +1118,8 @@ test "migrated upstream: config clientBasedCORS default rule and callback" {
     "https://id.example.com",
     [demo_client()],
     client_based_cors=Some((_origin, _client) => true),
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   assert_true(custom.allows_cors_origin("https://evil.example", client))
 }
@@ -1054,9 +1127,13 @@ test "migrated upstream: config clientBasedCORS default rule and callback" {
 ///|
 /// Upstream `lib/helpers/defaults.js#acrValues` and `test/configuration`.
 test "migrated upstream: config acrValues is published as supported" {
-  let p = Provider::new("https://id.example.com", [demo_client()], acr_values=[
-    "urn:example:acr",
-  ]).unwrap()
+  let p = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    acr_values=["urn:example:acr"],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   assert_eq(p.acr_values(), ["urn:example:acr"])
   guard p.metadata() is Object(fields) else { fail("expected metadata") }
   assert_eq(fields["acr_values_supported"], ["urn:example:acr"])
@@ -1070,6 +1147,8 @@ test "migrated upstream: config claims maps scopes to released claims" {
     "https://id.example.com",
     [demo_client()],
     claims=Some({ "profile": ["name", "nickname"] }),
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   assert_true(p.claims_for_scope("profile").contains("name"))
   assert_true(p.claims_supported().contains("nickname"))
@@ -1130,6 +1209,8 @@ test "migrated upstream: config discovery merges custom members" {
     "https://id.example.com",
     [demo_client()],
     discovery=Map([("custom_member", Json::string("value"))]),
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   guard p.metadata() is Object(fields) else { fail("expected metadata") }
   assert_eq(fields.get("custom_member"), Some(Json::string("value")))
@@ -1138,9 +1219,13 @@ test "migrated upstream: config discovery merges custom members" {
 ///|
 /// Upstream `lib/helpers/defaults.js#extraParams`.
 test "migrated upstream: config extraParams lists deployment request parameters" {
-  let p = Provider::new("https://id.example.com", [demo_client()], extra_params=[
-    "custom_param",
-  ]).unwrap()
+  let p = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    extra_params=["custom_param"],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   assert_eq(p.extra_params(), ["custom_param"])
 }
 
@@ -1168,7 +1253,12 @@ test "migrated upstream: config formats selects opaque access tokens" {
     access_token=Some("opaque"),
     bits_of_opaque_randomness=Some(128),
   ).unwrap()
-  let p = Provider::new("https://id.example.com", [demo_client()], formats~).unwrap()
+  let p = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    formats~,
+    features=Features::all_enabled(),
+  ).unwrap()
   assert_eq(p.formats().access_token(), "opaque")
   assert_eq(p.formats().bits_of_opaque_randomness(), 128)
   assert_true(Formats::new(access_token=Some("bogus")) is Err(_))
@@ -1202,6 +1292,8 @@ test "migrated upstream: config scopes registry drives discovery" {
     "https://id.example.com",
     [demo_client()],
     scopes=Some(["openid", "profile", "email"]),
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   let scopes = p.scopes_supported()
   assert_true(scopes.contains("openid"))
@@ -1228,12 +1320,20 @@ test "migrated upstream: config subjectTypes derives pairwise subjects" {
     [{ ..demo_client(), subject_type: "pairwise", }],
     subject_types=["public", "pairwise"],
     pairwise_identifier=Some((subject, _client) => "pair-" + subject),
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   assert_eq(p.subject_types(), ["public", "pairwise"])
   let client = p.client("demo-web").unwrap()
   assert_eq(p.subject_identifier(client, "demo-user"), "pair-demo-user")
   assert_true(
-    Provider::new("https://id.example.com", [demo_client()], subject_types=[])
+    Provider::new(
+      "https://id.example.com",
+      [demo_client()],
+      subject_types=[],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
     is Err(_),
   )
 }
@@ -1241,16 +1341,24 @@ test "migrated upstream: config subjectTypes derives pairwise subjects" {
 ///|
 /// Upstream `test/configuration/response_types.test.js`.
 test "migrated upstream: config responseTypes published and validated" {
-  let p = Provider::new("https://id.example.com", [demo_client()], response_types=[
-    "code", "id_token",
-  ]).unwrap()
+  let p = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    response_types=["code", "id_token"],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   assert_eq(p.response_types(), ["code", "id_token"])
   guard p.metadata() is Object(fields) else { fail("expected metadata") }
   assert_eq(fields["response_types_supported"], ["code", "id_token"])
   assert_true(
-    Provider::new("https://id.example.com", [demo_client()], response_types=[
-      "bogus",
-    ])
+    Provider::new(
+      "https://id.example.com",
+      [demo_client()],
+      response_types=["bogus"],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
     is Err(_),
   )
 }
@@ -1263,6 +1371,8 @@ test "migrated upstream: config clientAuthMethods filters methods and discovery"
     "https://id.example.com",
     [demo_client()],
     client_auth_methods=Some(["none"]),
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   assert_eq(p.client_auth_methods(), ["none"])
   guard p.metadata() is Object(fields) else { fail("expected metadata") }
@@ -1323,6 +1433,8 @@ test "migrated upstream: config clockTolerance defaults and parses from JSON" {
     "https://id.example.com",
     [demo_client()],
     clock_tolerance=30L,
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   assert_eq(p.clock_tolerance(), 30L)
   let json =
@@ -1341,6 +1453,8 @@ test "migrated upstream: config conformIdTokenClaims default and false" {
     "https://id.example.com",
     [demo_client()],
     conform_id_token_claims=false,
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   assert_false(p.conform_id_token_claims())
   let engine = s46_engine(p)
@@ -1361,6 +1475,8 @@ test "migrated upstream: config allowOmittingSingleRegisteredRedirectUri toggles
     "https://id.example.com",
     [demo_client()],
     allow_omitting_single_registered_redirect_uri=false,
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   assert_false(p.allow_omitting_single_registered_redirect_uri())
 }
@@ -1373,6 +1489,8 @@ test "migrated upstream: config acceptQueryParamAccessTokens toggles" {
     "https://id.example.com",
     [demo_client()],
     accept_query_param_access_tokens=true,
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   assert_true(p.accept_query_param_access_tokens())
 }
@@ -1408,6 +1526,8 @@ test "migrated upstream: config fetch response body limits" {
     "https://id.example.com",
     [demo_client()],
     fetch_response_body_limits=Some(Map([("jwks_uri", 1024)])),
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   assert_eq(custom.fetch_response_body_limit("jwks_uri"), 1024)
 }
@@ -1599,7 +1719,12 @@ test "migrated upstream: model PushedAuthorizationRequest expires and is consume
 /// replay rejection.
 test "migrated upstream: model ReplayDetection rejects a replayed assertion" {
   let (key, jwk) = test_rsa()
-  let p = Provider::new("https://id.example.com", [private_key_jwt_client(jwk)]).unwrap()
+  let p = Provider::new(
+    "https://id.example.com",
+    [private_key_jwt_client(jwk)],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let audience = "https://id.example.com/token"
   let now = 1000L
   let claims : Json = {
@@ -1634,9 +1759,13 @@ test "migrated upstream: model Claims maps scopes and fails essential claims" {
 /// Upstream `lib/helpers/resource_server.js` and
 /// `test/resource_indicators/*`.
 test "migrated upstream: model ResourceServer accepts configured resources" {
-  let p = Provider::new("https://id.example.com", [demo_client()], resources=[
-    "https://api.example.com",
-  ]).unwrap()
+  let p = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    resources=["https://api.example.com"],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   assert_true(p.accepts_resource("https://api.example.com"))
   assert_false(p.accepts_resource("https://evil.example"))
 }
@@ -1714,7 +1843,12 @@ test "migrated upstream: adapter grant revocation cascades the family" {
 
 ///|
 test "migrated upstream: api registerGrantType advertises and dispatches custom grants" {
-  let p = Provider::new("https://id.example.com", [demo_client()]).unwrap()
+  let p = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let calls : Array[(String, String)] = []
   let lotto : CustomGrantHandler = (engine, client, fields) => {
     ignore(engine)
@@ -1779,7 +1913,12 @@ test "migrated upstream: api registerGrantType advertises and dispatches custom 
 /// registering a response mode does not throw, success and error authorization
 /// results resolve to it, and an unregistered mode is rejected.
 test "migrated upstream: api registerResponseMode renders success and error results" {
-  let p = Provider::new("https://id.example.com", [demo_client()]).unwrap()
+  let p = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let _ = p.register_response_mode("custom", (_, _) => {
     Redirect("http://127.0.0.1:8080/callback")
   })
@@ -2066,7 +2205,12 @@ test "migrated upstream: api backchannelResult approves or denies a stored reque
 /// interaction URL) and `lib/provider.js#urlFor` / `lib/helpers/defaults.js`
 /// endpoint names.
 test "migrated upstream: api urlFor and pathFor cover the route names and cookies" {
-  let p = Provider::new("https://id.example.com", [demo_client()]).unwrap()
+  let p = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   // pathFor('authorization') === '/auth' and interaction URL /interaction/:uid.
   assert_eq(p.path_for("authorization"), Some("/auth"))
   assert_eq(
@@ -2122,6 +2266,8 @@ test "migrated upstream: api urlFor and pathFor cover the route names and cookie
     "https://id.example.com",
     [demo_client()],
     routes~,
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   assert_eq(remapped.path_for("token"), Some("/oauth/token"))
   assert_eq(
@@ -2631,7 +2777,12 @@ test "migrated upstream: api sign callback signs ID tokens, JARM, introspection 
     ..demo_client(),
     introspection_signed_response_alg: Some("RS256"),
   }
-  let p = Provider::new("https://id.example.com", [client]).unwrap()
+  let p = Provider::new(
+    "https://id.example.com",
+    [client],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let signed_id : Array[Json] = []
   let count = Ref(0)
   let engine = AuthorizationServer::new(

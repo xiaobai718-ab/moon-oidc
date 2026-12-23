@@ -227,7 +227,7 @@ test "feature switches can be disabled and shape the metadata" {
   let provider = load_config(json, None).unwrap().provider()
   assert_false(provider.features().userinfo())
   assert_false(provider.features().introspection())
-  assert_true(provider.features().revocation())
+  assert_false(provider.features().revocation())
   let metadata = provider.metadata()
   guard metadata is Object(fields) else { fail("expected metadata") }
   assert_false(fields.contains("userinfo_endpoint"))
@@ -237,7 +237,7 @@ test "feature switches can be disabled and shape the metadata" {
   assert_true(fields.contains("token_endpoint"))
   // Unknown names, wrong types and impossible combinations are configuration errors.
   let unknown = "{\"issuer\": \"https://id.example.com\", \"features\": {\"nope\": false}, \"clients\": [], \"users\": []}"
-  let impossible = "{\"issuer\": \"https://id.example.com\", \"features\": {\"registration\": false}, \"clients\": [], \"users\": []}"
+  let impossible = "{\"issuer\": \"https://id.example.com\", \"features\": {\"registration\": false, \"registrationManagement\": true}, \"clients\": [], \"users\": []}"
   let wrong_type = "{\"issuer\": \"https://id.example.com\", \"features\": {\"userinfo\": 1}, \"clients\": [], \"users\": []}"
   for bad in [unknown, impossible, wrong_type] {
     assert_true(load_config(bad, None) is Err(InvalidConfig(_)))

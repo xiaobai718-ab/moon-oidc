@@ -147,7 +147,12 @@ test "request_uri parameters cannot be tampered with at authorize" {
     extra_metadata: Map([]),
     id_token_encrypted_response_enc: None,
   }
-  let provider = @oidc.Provider::new("https://id.example.com", [client]).unwrap()
+  let provider = @oidc.Provider::new(
+    "https://id.example.com",
+    [client],
+    features=@oidc.Features::all_enabled(),
+    formats=@oidc.Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let engine = @oidc.AuthorizationServer::new(
     provider,
     accounts=@oidc.AccountStore::new([]).unwrap(),
@@ -735,7 +740,12 @@ test "the registration endpoint is closed once an initial access token is set" {
 
 ///|
 test "a post_logout_redirect_uri must be one the client registered" {
-  let provider = @oidc.Provider::new("https://id.example.com", [logout_client()]).unwrap()
+  let provider = @oidc.Provider::new(
+    "https://id.example.com",
+    [logout_client()],
+    features=@oidc.Features::all_enabled(),
+    formats=@oidc.Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   // The registered value is honoured.
   assert_true(
     post_logout_target_allowed(
@@ -867,7 +877,12 @@ test "userinfo CORS follows the client's redirect origins and upstream profiles"
     "http://127.0.0.1:8080/callback", "https://rp.example.com/cb?x=1",
   ]
   let client : @oidc.Client = { ..logout_client(), redirect_uris: redirects, }
-  let provider = @oidc.Provider::new("https://id.example.com", [client]).unwrap()
+  let provider = @oidc.Provider::new(
+    "https://id.example.com",
+    [client],
+    features=@oidc.Features::all_enabled(),
+    formats=@oidc.Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   assert_true(provider.allows_cors_origin("http://127.0.0.1:8080", client))
   assert_true(provider.allows_cors_origin("https://rp.example.com", client))
   assert_false(provider.allows_cors_origin("https://evil.example", client))
@@ -894,7 +909,12 @@ test "userinfo CORS follows the client's redirect origins and upstream profiles"
   let bare = userinfo_preflight_headers("https://rp.example.com", None, None)
   assert_eq(bare.get("Access-Control-Allow-Origin"), None)
   assert_eq(bare.get("Vary"), Some("Origin"))
-  let provider = @oidc.Provider::new("https://id.example.com", [logout_client()]).unwrap()
+  let provider = @oidc.Provider::new(
+    "https://id.example.com",
+    [logout_client()],
+    features=@oidc.Features::all_enabled(),
+    formats=@oidc.Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let headers = userinfo_cors_headers(provider, "http://127.0.0.1:8080")
   assert_eq(
     headers.get("Access-Control-Allow-Origin"),
@@ -912,6 +932,8 @@ test "userinfo CORS follows the client's redirect origins and upstream profiles"
     "https://id.example.com",
     [logout_client()],
     require_dpop_nonce=true,
+    features=@oidc.Features::all_enabled(),
+    formats=@oidc.Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   assert_eq(
     userinfo_cors_headers(nonce_provider, "http://127.0.0.1:8080").get(
@@ -969,7 +991,12 @@ test "interaction page renders login and consent forms with an abort link" {
 
 ///|
 test "CORS profiles follow upstream's endpoint table" {
-  let provider = @oidc.Provider::new("https://id.example.com", [logout_client()]).unwrap()
+  let provider = @oidc.Provider::new(
+    "https://id.example.com",
+    [logout_client()],
+    features=@oidc.Features::all_enabled(),
+    formats=@oidc.Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let open = match route_cors_profile(provider, "/jwks") {
     Some(profile) => profile
     None => fail("jwks has no CORS profile")
@@ -1017,6 +1044,7 @@ test "CORS profiles follow upstream's endpoint table" {
   assert_true(route_cors_profile(provider, "/backchannel") is None)
   // A disabled feature does not mount its endpoint, so it has no profile either.
   let features = @oidc.Features::new(
+    base=@oidc.Features::all_enabled(),
     revocation=Some(false),
     introspection=Some(false),
     device_flow=Some(false),
@@ -1026,6 +1054,7 @@ test "CORS profiles follow upstream's endpoint table" {
     "https://id.example.com",
     [logout_client()],
     features~,
+    formats=@oidc.Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   assert_true(route_cors_profile(limited, "/token/revocation") is None)
   assert_true(route_cors_profile(limited, "/token/introspection") is None)
@@ -1110,7 +1139,12 @@ test "CORS response and preflight headers follow upstream profiles" {
 
 ///|
 test "token CORS check is read-only and follows the client's redirect origins" {
-  let provider = @oidc.Provider::new("https://id.example.com", [logout_client()]).unwrap()
+  let provider = @oidc.Provider::new(
+    "https://id.example.com",
+    [logout_client()],
+    features=@oidc.Features::all_enabled(),
+    formats=@oidc.Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let fields = form_of({
     "client_id": "demo-web",
     "grant_type": "client_credentials",
@@ -1266,7 +1300,12 @@ test "migrated upstream: model InitialAccessToken guards the registration endpoi
 
 ///|
 test "migrated upstream: event endpoint error events name the failed endpoint" {
-  let provider = @oidc.Provider::new("https://id.example.com", [logout_client()]).unwrap()
+  let provider = @oidc.Provider::new(
+    "https://id.example.com",
+    [logout_client()],
+    features=@oidc.Features::all_enabled(),
+    formats=@oidc.Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   assert_eq(endpoint_name_for_path(provider, "/token"), "grant")
   assert_eq(endpoint_name_for_path(provider, "/auth"), "authorization")
   assert_eq(endpoint_name_for_path(provider, "/auth/uid-1"), "authorization")
@@ -1331,9 +1370,12 @@ test "migrated upstream: challenge route issues c_nonce, attestation challenge a
     )
   }
   // openid4vci (on by default) alone mounts the endpoint and issues c_nonce.
-  let openid_provider = @oidc.Provider::new("https://id.example.com", [
-    logout_client(),
-  ]).unwrap()
+  let openid_provider = @oidc.Provider::new(
+    "https://id.example.com",
+    [logout_client()],
+    features=@oidc.Features::all_enabled(),
+    formats=@oidc.Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   assert_true(challenge_enabled(openid_provider))
   let state : @oidc.DpopNonce = { value: "", expires: 0L, }
   let (body, headers) = challenge_response(
@@ -1354,6 +1396,7 @@ test "migrated upstream: challenge route issues c_nonce, attestation challenge a
   assert_true(headers.get("DPoP-Nonce") is None)
   // attestClientAuth adds the challenge body member and header.
   let attest_features = @oidc.Features::new(
+    base=@oidc.Features::all_enabled(),
     openid4vci=Some(false),
     attest_client_auth=Some(true),
   ).unwrap()
@@ -1361,6 +1404,7 @@ test "migrated upstream: challenge route issues c_nonce, attestation challenge a
     "https://id.example.com",
     [logout_client()],
     features=attest_features,
+    formats=@oidc.Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   assert_true(challenge_enabled(attest_provider))
   let (attest_body, attest_headers) = challenge_response(
@@ -1376,12 +1420,16 @@ test "migrated upstream: challenge route issues c_nonce, attestation challenge a
   }
   assert_eq(attest_headers["OAuth-Client-Attestation-Challenge"], challenge)
   // A DPoP nonce requirement mounts the endpoint even with no body members.
-  let dpop_features = @oidc.Features::new(openid4vci=Some(false)).unwrap()
+  let dpop_features = @oidc.Features::new(
+    base=@oidc.Features::all_enabled(),
+    openid4vci=Some(false),
+  ).unwrap()
   let dpop_provider = @oidc.Provider::new(
     "https://id.example.com",
     [logout_client()],
     features=dpop_features,
     require_dpop_nonce=true,
+    formats=@oidc.Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   assert_true(challenge_enabled(dpop_provider))
   let (dpop_body, dpop_headers) = challenge_response(
@@ -1394,11 +1442,15 @@ test "migrated upstream: challenge route issues c_nonce, attestation challenge a
   assert_true(dpop_body.is_empty())
   assert_eq(dpop_headers["DPoP-Nonce"], "dpop-nonce-3")
   // With every feature off the route is not mounted.
-  let off_features = @oidc.Features::new(openid4vci=Some(false)).unwrap()
+  let off_features = @oidc.Features::new(
+    base=@oidc.Features::all_enabled(),
+    openid4vci=Some(false),
+  ).unwrap()
   let off_provider = @oidc.Provider::new(
     "https://id.example.com",
     [logout_client()],
     features=off_features,
+    formats=@oidc.Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   assert_false(challenge_enabled(off_provider))
 }

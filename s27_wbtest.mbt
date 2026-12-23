@@ -72,6 +72,8 @@ fn encrypted_request_engine(
     "https://id.example.com",
     [client],
     request_object_encryption=true,
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   AuthorizationServer::new(
     provider,
@@ -131,6 +133,8 @@ test "the deployment advertises request object encryption only when it can" {
     "https://id.example.com",
     [demo_client()],
     request_object_encryption=true,
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   assert_true(
     with_key.metadata()
@@ -146,7 +150,12 @@ test "the deployment advertises request object encryption only when it can" {
       ..
     },
   )
-  let without = Provider::new("https://id.example.com", [demo_client()]).unwrap()
+  let without = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let fields = match without.metadata() {
     Object(fields) => fields
     _ => fail("expected metadata")

@@ -1,10 +1,5 @@
 ///|
-/// Feature switches (upstream `configuration.features`).
-///
-/// Each switch turns an endpoint (and its discovery metadata, and the grant types that
-/// depend on it) on or off. MoonOIDC defaults every feature it implements to on, so an
-/// existing deployment keeps working without a feature table; upstream's own defaults are
-/// opt-in. This difference is recorded in docs/parity/DIVERGENCES.md (D-012).
+/// Upstream v9.16.1 feature defaults. Optional extensions are opt-in.
 pub struct Features {
   priv userinfo : Bool
   priv introspection : Bool
@@ -21,40 +16,92 @@ pub struct Features {
   priv jwt_introspection : Bool
   priv web_message_response_mode : Bool
   priv attest_client_auth : Bool
-  priv attest_additional_security_signal : String
   priv client_id_metadata_document : Bool
   priv openid4vci : Bool
+  priv claims_parameter : Bool
+  priv client_credentials : Bool
+  priv dev_interactions : Bool
+  priv dpop : Bool
+  priv encryption : Bool
+  priv fapi : Bool
+  priv jwt_response_modes : Bool
+  priv request_objects : Bool
+  priv resource_indicators : Bool
+  priv rich_authorization_requests : Bool
+  priv rp_metadata_choices : Bool
+  priv external_signing_support : Bool
+  priv token_exchange : Bool
+  priv attest_additional_security_signal : String
 }
 
 ///|
-/// Everything MoonOIDC implements is on.
 pub fn Features::default() -> Features {
   {
     userinfo: true,
-    introspection: true,
-    revocation: true,
-    device_flow: true,
-    ciba: true,
+    introspection: false,
+    revocation: false,
+    device_flow: false,
+    ciba: false,
     pushed_authorization_requests: true,
-    registration: true,
-    registration_management: true,
-    // Upstream defaults this to true: an update rotates the registration access token
-    // (lib/helpers/defaults.js#features.registrationManagement).
+    registration: false,
+    registration_management: false,
     registration_rotate_access_token: true,
     rp_initiated_logout: true,
-    backchannel_logout: true,
-    jwt_userinfo: true,
-    jwt_introspection: true,
-    web_message_response_mode: true,
+    backchannel_logout: false,
+    jwt_userinfo: false,
+    jwt_introspection: false,
+    web_message_response_mode: false,
     attest_client_auth: false,
-    attest_additional_security_signal: "false",
     client_id_metadata_document: false,
-    openid4vci: true,
+    openid4vci: false,
+    claims_parameter: false,
+    client_credentials: false,
+    dev_interactions: true,
+    dpop: true,
+    encryption: false,
+    fapi: false,
+    jwt_response_modes: false,
+    request_objects: false,
+    resource_indicators: true,
+    rich_authorization_requests: false,
+    rp_metadata_choices: false,
+    external_signing_support: false,
+    token_exchange: false,
+    attest_additional_security_signal: "false",
   }
 }
 
 ///|
-/// Turn features off (or back on) one by one.
+/// Explicit opt-in profile for demonstrations and extension test fixtures.
+/// Experimental attestation and metadata-document discovery remain opt-in.
+pub fn Features::all_enabled() -> Features {
+  {
+    ..Features::default(),
+    introspection: true,
+    revocation: true,
+    device_flow: true,
+    ciba: true,
+    registration: true,
+    registration_management: true,
+    backchannel_logout: true,
+    jwt_userinfo: true,
+    jwt_introspection: true,
+    web_message_response_mode: true,
+    openid4vci: true,
+    claims_parameter: true,
+    client_credentials: true,
+    encryption: true,
+    fapi: true,
+    jwt_response_modes: true,
+    request_objects: true,
+    rich_authorization_requests: true,
+    rp_metadata_choices: true,
+    external_signing_support: true,
+    token_exchange: true,
+  }
+}
+
+///|
 pub fn Features::new(
   userinfo~ : Bool? = None,
   introspection~ : Bool? = None,
@@ -71,27 +118,27 @@ pub fn Features::new(
   jwt_introspection~ : Bool? = None,
   web_message_response_mode~ : Bool? = None,
   attest_client_auth~ : Bool? = None,
-  attest_additional_security_signal~ : String? = None,
   client_id_metadata_document~ : Bool? = None,
   openid4vci~ : Bool? = None,
+  claims_parameter~ : Bool? = None,
+  client_credentials~ : Bool? = None,
+  dev_interactions~ : Bool? = None,
+  dpop~ : Bool? = None,
+  encryption~ : Bool? = None,
+  fapi~ : Bool? = None,
+  jwt_response_modes~ : Bool? = None,
+  request_objects~ : Bool? = None,
+  resource_indicators~ : Bool? = None,
+  rich_authorization_requests~ : Bool? = None,
+  rp_metadata_choices~ : Bool? = None,
+  external_signing_support~ : Bool? = None,
+  token_exchange~ : Bool? = None,
+  attest_additional_security_signal~ : String? = None,
+  base~ : Features = Features::default(),
 ) -> Result[Features, String] {
-  let base = Features::default()
-  let userinfo_value = userinfo.unwrap_or(base.userinfo)
-  let introspection_value = introspection.unwrap_or(base.introspection)
-  // The dependent switches follow their parent when not named: turning UserInfo
-  // or introspection off must not require naming them too, while explicitly
-  // enabling one without its parent is still refused below.
-  let jwt_userinfo_value = match jwt_userinfo {
-    Some(value) => value
-    None => base.jwt_userinfo && userinfo_value
-  }
-  let jwt_introspection_value = match jwt_introspection {
-    Some(value) => value
-    None => base.jwt_introspection && introspection_value
-  }
   let table : Features = {
-    userinfo: userinfo_value,
-    introspection: introspection_value,
+    userinfo: userinfo.unwrap_or(base.userinfo),
+    introspection: introspection.unwrap_or(base.introspection),
     revocation: revocation.unwrap_or(base.revocation),
     device_flow: device_flow.unwrap_or(base.device_flow),
     ciba: ciba.unwrap_or(base.ciba),
@@ -107,29 +154,48 @@ pub fn Features::new(
     ),
     rp_initiated_logout: rp_initiated_logout.unwrap_or(base.rp_initiated_logout),
     backchannel_logout: backchannel_logout.unwrap_or(base.backchannel_logout),
-    jwt_userinfo: jwt_userinfo_value,
-    jwt_introspection: jwt_introspection_value,
+    jwt_userinfo: jwt_userinfo.unwrap_or(
+      base.jwt_userinfo && userinfo.unwrap_or(base.userinfo),
+    ),
+    jwt_introspection: jwt_introspection.unwrap_or(
+      base.jwt_introspection && introspection.unwrap_or(base.introspection),
+    ),
     web_message_response_mode: web_message_response_mode.unwrap_or(
       base.web_message_response_mode,
     ),
     attest_client_auth: attest_client_auth.unwrap_or(base.attest_client_auth),
-    attest_additional_security_signal: attest_additional_security_signal.unwrap_or(
-      base.attest_additional_security_signal,
-    ),
     client_id_metadata_document: client_id_metadata_document.unwrap_or(
       base.client_id_metadata_document,
     ),
     openid4vci: openid4vci.unwrap_or(base.openid4vci),
+    claims_parameter: claims_parameter.unwrap_or(base.claims_parameter),
+    client_credentials: client_credentials.unwrap_or(base.client_credentials),
+    dev_interactions: dev_interactions.unwrap_or(base.dev_interactions),
+    dpop: dpop.unwrap_or(base.dpop),
+    encryption: encryption.unwrap_or(base.encryption),
+    fapi: fapi.unwrap_or(base.fapi),
+    jwt_response_modes: jwt_response_modes.unwrap_or(base.jwt_response_modes),
+    request_objects: request_objects.unwrap_or(base.request_objects),
+    resource_indicators: resource_indicators.unwrap_or(base.resource_indicators),
+    rich_authorization_requests: rich_authorization_requests.unwrap_or(
+      base.rich_authorization_requests,
+    ),
+    rp_metadata_choices: rp_metadata_choices.unwrap_or(base.rp_metadata_choices),
+    external_signing_support: external_signing_support.unwrap_or(
+      base.external_signing_support,
+    ),
+    token_exchange: token_exchange.unwrap_or(base.token_exchange),
+    attest_additional_security_signal: attest_additional_security_signal.unwrap_or(
+      base.attest_additional_security_signal,
+    ),
   }
-  guard table.attest_additional_security_signal == "false" ||
-    table.attest_additional_security_signal == "optional" ||
-    table.attest_additional_security_signal == "required" else {
+  guard ["false", "optional", "required"].contains(
+    table.attest_additional_security_signal,
+  ) else {
     return Err(
       "features.attestClientAuth.additionalSecuritySignal must be false, optional, or required",
     )
   }
-  // Registration management is defined as operations on registered clients: without the
-  // registration endpoint there is nothing to manage.
   guard !table.registration_management || table.registration else {
     return Err("registrationManagement requires registration")
   }
@@ -220,11 +286,6 @@ pub fn Features::attest_client_auth(self : Features) -> Bool {
 }
 
 ///|
-pub fn Features::attest_additional_security_signal(self : Features) -> String {
-  self.attest_additional_security_signal
-}
-
-///|
 pub fn Features::client_id_metadata_document(self : Features) -> Bool {
   self.client_id_metadata_document
 }
@@ -235,7 +296,76 @@ pub fn Features::openid4vci(self : Features) -> Bool {
 }
 
 ///|
-/// JSON form, for diagnostics.
+pub fn Features::claims_parameter(self : Features) -> Bool {
+  self.claims_parameter
+}
+
+///|
+pub fn Features::client_credentials(self : Features) -> Bool {
+  self.client_credentials
+}
+
+///|
+pub fn Features::dev_interactions(self : Features) -> Bool {
+  self.dev_interactions
+}
+
+///|
+pub fn Features::dpop(self : Features) -> Bool {
+  self.dpop
+}
+
+///|
+pub fn Features::encryption(self : Features) -> Bool {
+  self.encryption
+}
+
+///|
+pub fn Features::fapi(self : Features) -> Bool {
+  self.fapi
+}
+
+///|
+pub fn Features::jwt_response_modes(self : Features) -> Bool {
+  self.jwt_response_modes
+}
+
+///|
+pub fn Features::request_objects(self : Features) -> Bool {
+  self.request_objects
+}
+
+///|
+pub fn Features::resource_indicators(self : Features) -> Bool {
+  self.resource_indicators
+}
+
+///|
+pub fn Features::rich_authorization_requests(self : Features) -> Bool {
+  self.rich_authorization_requests
+}
+
+///|
+pub fn Features::rp_metadata_choices(self : Features) -> Bool {
+  self.rp_metadata_choices
+}
+
+///|
+pub fn Features::external_signing_support(self : Features) -> Bool {
+  self.external_signing_support
+}
+
+///|
+pub fn Features::token_exchange(self : Features) -> Bool {
+  self.token_exchange
+}
+
+///|
+pub fn Features::attest_additional_security_signal(self : Features) -> String {
+  self.attest_additional_security_signal
+}
+
+///|
 pub fn Features::to_json(self : Features) -> Json {
   {
     "userinfo": Json::boolean(self.userinfo),
@@ -259,5 +389,18 @@ pub fn Features::to_json(self : Features) -> Json {
     "attestClientAuth": Json::boolean(self.attest_client_auth),
     "clientIdMetadataDocument": Json::boolean(self.client_id_metadata_document),
     "openid4vci": Json::boolean(self.openid4vci),
+    "claimsParameter": Json::boolean(self.claims_parameter),
+    "clientCredentials": Json::boolean(self.client_credentials),
+    "devInteractions": Json::boolean(self.dev_interactions),
+    "dPoP": Json::boolean(self.dpop),
+    "encryption": Json::boolean(self.encryption),
+    "fapi": Json::boolean(self.fapi),
+    "jwtResponseModes": Json::boolean(self.jwt_response_modes),
+    "requestObjects": Json::boolean(self.request_objects),
+    "resourceIndicators": Json::boolean(self.resource_indicators),
+    "richAuthorizationRequests": Json::boolean(self.rich_authorization_requests),
+    "rpMetadataChoices": Json::boolean(self.rp_metadata_choices),
+    "externalSigningSupport": Json::boolean(self.external_signing_support),
+    "tokenExchange": Json::boolean(self.token_exchange),
   }
 }

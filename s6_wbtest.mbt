@@ -3,9 +3,12 @@ fn s6_engine(now : Ref[Int64], captured : Ref[Json]) -> AuthorizationServer {
   let count = Ref(0)
   // Upstream Client#includeSid(): a sid claim needs both a backchannel logout URI
   // and backchannel_logout_session_required, so this client asks for the session id.
-  let provider = Provider::new("https://id.example.com", [
-    { ..demo_client(), backchannel_logout_session_required: true, },
-  ]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [{ ..demo_client(), backchannel_logout_session_required: true, }],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   AuthorizationServer::new(
     provider,
     accounts=test_accounts(),

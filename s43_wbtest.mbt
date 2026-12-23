@@ -15,7 +15,12 @@ fn introspection_provider(alg : String?) -> Provider {
     client_id: "plain-client",
     introspection_signed_response_alg: None,
   }
-  Provider::new("https://id.example.com", [owner, other]).unwrap()
+  Provider::new(
+    "https://id.example.com",
+    [owner, other],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
 }
 
 ///|
@@ -96,7 +101,12 @@ test "an algorithm this build cannot sign is refused, not quietly ignored" {
       introspection_signed_response_alg: Some(alg),
     }
     assert_true(
-      Provider::new("https://id.example.com", [client])
+      Provider::new(
+        "https://id.example.com",
+        [client],
+        features=Features::all_enabled(),
+        formats=Formats::new(access_token=Some("jwt")).unwrap(),
+      )
       is Err(InvalidClient("demo-web")),
     )
   }
@@ -125,7 +135,12 @@ test "the signed answer is advertised and a registered client may choose it" {
     registration.metadata
     is { "introspection_signed_response_alg": String("RS256"), .. },
   )
-  let provider = Provider::new("https://id.example.com", []).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   provider
   .register_dynamic_client(registration, registration_token_hash("token"))
   .unwrap()
@@ -211,7 +226,12 @@ test "a client requiring encrypted introspection is refused without the JWT Acce
     require_auth_time: false,
     extra_metadata: Map([]),
   }
-  let provider = Provider::new("https://id.example.com", [owner]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [owner],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let count = Ref(0)
   let engine = AuthorizationServer::new(
     provider,

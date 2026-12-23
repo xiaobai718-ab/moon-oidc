@@ -10,6 +10,8 @@ fn rotation_engine(
       "https://id.example.com",
       [demo_client(), confidential_client()],
       rotate_refresh_token=policy,
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
     ).unwrap(),
     accounts=test_accounts(),
     clock=() => now.val,

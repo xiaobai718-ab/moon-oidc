@@ -222,7 +222,12 @@ test "a verified request object can be pushed and consumed" {
     issuer,
     now.val,
   ).unwrap()
-  let provider = Provider::new(issuer, [client]).unwrap()
+  let provider = Provider::new(
+    issuer,
+    [client],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let engine = AuthorizationServer::new(
     provider,
     accounts=AccountStore::new([]).unwrap(),

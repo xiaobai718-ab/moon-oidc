@@ -1,8 +1,7 @@
 ///|
 /// Access token serialization (upstream `configuration.formats` and the
 /// per-resource-server `accessTokenFormat`). Upstream defaults access tokens to
-/// opaque; MoonOIDC keeps its documented JWT default and lets a deployment opt
-/// into opaque tokens with `"formats": {"accessToken": "opaque"}`.
+/// opaque; JWT access tokens require explicit configuration.
 pub struct Formats {
   priv access_token : String
   priv bits_of_opaque_randomness : Int32
@@ -10,7 +9,7 @@ pub struct Formats {
 
 ///|
 pub fn Formats::default() -> Formats {
-  { access_token: "jwt", bits_of_opaque_randomness: 256, }
+  { access_token: "opaque", bits_of_opaque_randomness: 256, }
 }
 
 ///|

@@ -6,16 +6,22 @@
 ///|
 fn vci_engine(now : Ref[Int64]) -> AuthorizationServer {
   let count = Ref(0)
-  let provider = Provider::new("https://id.example.com", [demo_client()], credentials=[
-    {
-      id: "identity",
-      vct: "https://id.example.com/credential/identity",
-      scope: "openid",
-      claims: ["profile"],
-      selective: [],
-      doc_type: "",
-    },
-  ]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    credentials=[
+      {
+        id: "identity",
+        vct: "https://id.example.com/credential/identity",
+        scope: "openid",
+        claims: ["profile"],
+        selective: [],
+        doc_type: "",
+      },
+    ],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   AuthorizationServer::new(
     provider,
     accounts=test_accounts(),
@@ -280,16 +286,22 @@ test "an unknown credential configuration is refused" {
 /// An engine whose credential puts `name` behind selective disclosure.
 fn selective_engine(now : Ref[Int64]) -> AuthorizationServer {
   let count = Ref(0)
-  let provider = Provider::new("https://id.example.com", [demo_client()], credentials=[
-    {
-      id: "identity",
-      vct: "https://id.example.com/credential/identity",
-      scope: "openid",
-      claims: ["profile"],
-      selective: ["name"],
-      doc_type: "",
-    },
-  ]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    credentials=[
+      {
+        id: "identity",
+        vct: "https://id.example.com/credential/identity",
+        scope: "openid",
+        claims: ["profile"],
+        selective: ["name"],
+        doc_type: "",
+      },
+    ],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   AuthorizationServer::new(
     provider,
     accounts=test_accounts(),

@@ -2,13 +2,13 @@
 
 [![CI](https://github.com/xiaobai718-ab/moon-oidc/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaobai718-ab/moon-oidc/actions/workflows/ci.yml)
 
-后续开发接手请先阅读：[交接与实施指南](docs/HANDOFF.md) · [给其他模型的启动提示词](docs/NEXT_MODEL_PROMPT.md)。
+后续开发接手请先阅读：[下一轮任务交接](docs/NEXT_AI_HANDOFF.md) · [交接与实施指南](docs/HANDOFF.md) · [给其他模型的启动提示词](docs/NEXT_MODEL_PROMPT.md)。
 
 MoonBit 原生 OAuth 2.0 / OpenID Connect 授权服务器，主要移植参考：[node-oidc-provider](https://github.com/panva/node-oidc-provider)。
 
 **当前状态：目标为 node-oidc-provider v9.16.1 的功能与行为移植，并按上游实测校验。**
 
-能力清单、状态与缺口以 [`docs/parity/PARITY.md`](docs/parity/PARITY.md)（由 `docs/parity/capabilities.json` 渲染）为准：122 项能力中 **32 项已 `verified`**，其余为 `implemented-unverified`，没有 `missing`/`partial`/`blocked`。行为差异见 [`docs/parity/DIVERGENCES.md`](docs/parity/DIVERGENCES.md)：30 条已修复、9 条有意接受，没有开放条目。
+完整移植仍在进行。此前 122/122 verified 只证明登记条目的代表性测试，不能代表上游全部功能与行为已一致。对原先 12 条接受差异的逐项复核、已补实现及剩余工作，见 [接受差异复核与移植清单](docs/parity/ACCEPTED-DIFF-REVIEW.md)。能力状态以 [PARITY.md](docs/parity/PARITY.md) 为准；不再把缺少的回调、算法和模型能力归为默认接受。
 
 `verified` 的含义是与真实上游实测比对过，而不是“文件存在”。做法是 `tests/differential/upstream/`：`server.mjs` 以与 MoonOIDC 相同的逻辑配置启动 `oidc-provider@9.16.1`（commit `6b5d64a`），`drive.mjs` 用同一套步骤分别打两边并逐成员比对：
 
@@ -19,7 +19,7 @@ node tests/differential/upstream/drive.mjs --base http://127.0.0.1:43181 --out m
 node tests/differential/upstream/drive.mjs --compare upstream.json moonoidc.json
 ```
 
-双边比对目前 75 项观测中 62 项一致；其余 13 项已归类为正式条目：不可信客户端的错误页格式（D-041，已修）、部署配置差异（密钥清单 D-042、RAR types D-043、encryption 成员 D-044）以及 access token 默认格式（D-020，已接受）。
+最新本地双边比对：74 项可比较观测中 67 项一致；7 项差异分别涉及 CIBA 客户端资格、授权 POST 错误呈现、加密发现成员及部署密钥。详情见复核文档；不能将这些结果解释成完整移植通过。
 
 功能覆盖：登录与授权同意、一次性授权码 + PKCE S256、RS256 ID Token、JWT/不透明 Access Token、Discovery/JWKS/UserInfo、可配置多客户端（public/confidential）与多账号、PBKDF2 密码记录、文件持久化与可重启的密钥连续性、Refresh Token 轮换与重放撤销、撤销/内省端点、浏览器会话 SSO 与 RP 发起退出、PAR、JAR、动态注册、device、CIBA、token exchange、DPoP、mTLS 绑定、JWE、JARM、OID4VCI，以及两个真实回调示例应用与 Authlib 第三方客户端互操作。
 
@@ -80,7 +80,7 @@ python scripts/client_demo.py --report docs/mvp-example.json
 - 顶层 `allow_omitting_single_registered_redirect_uri`（默认 true）允许只登记一个回调 URI 的客户端在授权请求中省略 `redirect_uri`（token 端点带 S256 PKCE 时也可省略）；`accept_query_param_access_tokens`（默认 false）控制 `/me` 是否接受 query 里的 access_token；`conform_id_token_claims`（默认 true）让 scope 点名的声明留在 UserInfo（只有 `id_token` 响应、资源 audience 或禁用 UserInfo 时才进入 ID Token），设为 false 则 ID Token 也包含 scope claims；`acr_values` 列出自支持的认证上下文类并发布为 `acr_values_supported`；`discovery` 对象向发现文档追加部署自定义成员（标准派生成员不可覆盖）。
 - 发现文档的成员集按上游 `lib/actions/discovery.js` 对齐：发布 `claims_parameter_supported`、`authorization_response_iss_parameter_supported`，`request_parameter_supported` 为 true、`request_uri_parameter_supported` 为 false；`backchannel_logout_supported`/`backchannel_logout_session_supported` 仅在 `backchannelLogout` 开启时发布（关闭时 `logout_token` 也被拒绝且宿主不发送 back-channel logout token）；不再输出上游没有的 `require_pushed_authorization_requests: false`、`revocation_endpoint_auth_methods_supported`、`introspection_endpoint_auth_methods_supported`；`response_modes_supported` 使用上游顺序；`token_endpoint_auth_signing_alg_values_supported` 只列当前使用的 JWT 客户端认证方法对应算法（HS256 / RS256），没有使用 JWT 认证方法时省略该成员（见 `docs/parity/DIVERGENCES.md` D-015）。
 - 宿主按上游 `lib/shared/cors.js` 与 `initialize_app.js` 的 CORS 表为各端点加 CORS：发现文档、`/.well-known/oauth-authorization-server`、`/jwks` 与 `/.well-known/openid-credential-issuer` 为 `open`（GET，不暴露响应头）；`/token` 与 `/request` 为 `clientWithDPoP`（POST，开启 nonce 时暴露 `DPoP-Nonce`，另加 `WWW-Authenticate`）；`/token/revocation`、`/token/introspection`、`/device/auth` 为 `client`（POST，只暴露 `WWW-Authenticate`）；`/credential` 同 `clientWithDPoP`。`OPTIONS` 预检返回 204、`Access-Control-Max-Age: 3600`、允许的方法并回显请求头，所有响应带 `Vary: Origin`。客户端类端点在客户端认证后按默认 `clientBasedCORS` 校验 `Origin`（必须是该客户端某个 redirect URI 的 origin，`null` 拒绝）：不允许时去掉 `Access-Control-Allow-Origin` 并返回 `invalid_request`（`origin ... not allowed for client: ...`），客户端认证前的错误保留 CORS 头；`/token` 的检查发生在授权码/刷新令牌被消费之前，且读取客户端身份时不消耗 JWT 断言的 `jti`（见 `docs/parity/DIVERGENCES.md` D-016）。
-- 顶层 `"features"` 可逐个关闭已实现的功能（`userinfo`、`introspection`、`revocation`、`deviceFlow`、`ciba`、`pushedAuthorizationRequests`、`registration`、`registrationManagement`、`rpInitiatedLogout`、`backchannelLogout`、`jwtUserinfo`、`jwtIntrospection`、`webMessageResponseMode`、`attestClientAuth`、`clientIdMetadataDocument`），写法与上游一致：`"userinfo": false` 或 `"userinfo": {"enabled": false}`。关闭后对应路由不再挂载（404），发现文档同步去掉该端点及依赖它的授权类型（`device_code`、`ciba`）；未知开关名、`registrationManagement` 而无 `registration` 等组合在加载配置时拒绝；关闭 `userinfo`/`introspection` 会同时关闭未显式开启的 `jwtUserinfo`/`jwtIntrospection`。前 13 个功能默认**全开**（与上游的 opt-in 默认不同，见 `docs/parity/DIVERGENCES.md` D-012）；两个 experimental 能力 `attestClientAuth`、`clientIdMetadataDocument` 按上游默认关闭，可在 `features` 中显式开启（D-021、D-022）。
+- 顶层 `"features"` 可逐个启用或关闭已实现的功能（`userinfo`、`introspection`、`revocation`、`deviceFlow`、`ciba`、`pushedAuthorizationRequests`、`registration`、`registrationManagement`、`rpInitiatedLogout`、`backchannelLogout`、`jwtUserinfo`、`jwtIntrospection`、`webMessageResponseMode`、`attestClientAuth`、`clientIdMetadataDocument`），写法与上游一致：`"userinfo": false` 或 `"userinfo": {"enabled": false}`。关闭后对应路由不再挂载（404），发现文档同步去掉该端点及依赖它的授权类型（`device_code`、`ciba`）；未知开关名、`registrationManagement` 而无 `registration` 等组合在加载配置时拒绝；关闭 `userinfo`/`introspection` 会同时关闭未显式开启的 `jwtUserinfo`/`jwtIntrospection`。默认开关按固定上游 v9.16.1 配置；扩展和实验能力需显式开启（`config/demo.json` 为显式开启扩展的示例）；两个 experimental 能力 `attestClientAuth`、`clientIdMetadataDocument` 按上游默认关闭，可在 `features` 中显式开启（D-021、D-022）。
 - 顶层 `"ttl"` 覆盖凭据/会话寿命（默认与上游一致），`"routes"` 重映射端点路径（默认与上游一致），`"cookies"` 配置 cookie 名称与属性（上游默认 `_session`/`_interaction`/`_interaction_resume`；`names.session`/`interaction`/`resume` 与 `long`/`short` 的 `httpOnly`/`sameSite` 可改，签名 cookie 的 `keys` 尚未支持）。顶层 `"rotate_refresh_token"` 可设 `true`/`false` 固定刷新轮换策略；不写时采用上游 `rotateRefreshToken` 默认策略：公共且未发送方约束的 refresh token 每次刷新都轮换，其余令牌在已过 70% 寿命时轮换、整条链超过一年后停止轮换；策略不轮换时出示的令牌不被消耗也不替换（响应返回同一值），轮换时公共客户端保持原到期时间（见 `docs/parity/DIVERGENCES.md` D-017）。
 - 顶层 `"extra_client_metadata": {"properties": [...]}` 列出允许客户端携带的自定义元数据名（上游 `extraClientMetadata`）：配置的客户端与 `POST /reg`、`PUT /reg/:id` 元数据里这些属性原样保留并随注册响应回显，其它未列出的自定义属性一律丢弃；库侧通过 `Provider::new(extra_client_metadata~)` 传入 `ExtraClientMetadata`（`properties` + `validator`），验证器对每个列出的属性各调用一次（配置客户端、注册与更新），可赋默认值或拒绝客户端（注册返回 `invalid_client_metadata`，配置客户端使配置报错）（见 `docs/parity/DIVERGENCES.md` D-018）。
 - 顶层 `"subject_types"` 配置支持的 sub 类型（上游 `subjectTypes`，默认 `["public"]`，可含 `"pairwise"`）；库侧通过 `Provider::new(subject_types~, pairwise_identifier~)` 提供 `(subject, client) -> String` 实现，配置文件用 `"pairwise_identifier": {"salt": "..."}` 按 `sha256(sector + sub + salt)` 十六进制派生。客户端可设 `"subject_type": "pairwise"`（仅配置 `pairwise` 时成为默认）与 `"sector_identifier_uri"`；pairwise 客户端在 ID Token、UserInfo、内省、access token JWT、back-channel logout token 与凭证里都看到按 sector 派生的 `sub`，public 客户端保持账号 sub。多个 redirect 主机或 device/CIBA 授权需要 sector 文档并受客户端认证方式限制（见 `docs/parity/DIVERGENCES.md` D-019；动态客户端注册支持 `subject_type` 与 sector 文档校验）。
@@ -242,3 +242,13 @@ config.mbt / config_file.mbt / account.mbt / password.mbt 为配置、配置解�
 项目采用 [MIT](LICENSE)。参考 node-oidc-provider（MIT）和协议规范实现服务端子集，不承诺上游全部扩展或 JavaScript API 兼容。后续逐文件移植时保留来源与版权。SHA-256/RSA 使用 moonbitstack/mooncrypt（解析到 0.5.3），熵源接口使用 moonbitstack/moonseed 0.2.2，JWE 使用 moonbitstack/mooncred 0.9.0（三者均 Apache-2.0）；OS 熵源由 MoonBit core/env 提供。
 
 规范：[RFC 6749](https://www.rfc-editor.org/rfc/rfc6749)、[RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)、[OIDC Core](https://openid.net/specs/openid-connect-core-1_0.html)、[Discovery](https://openid.net/specs/openid-connect-discovery-1_0.html)、[RFC 7519](https://www.rfc-editor.org/rfc/rfc7519)。
+
+## 默认配置与程序化扩展
+
+Access Token 默认使用 opaque 格式；需要 JWT 时显式设置 `formats.accessToken: "jwt"`。默认不启用注册、内省、撤销、Device/CIBA、JARM、VCI 和 token exchange 等扩展；演示配置显式开启需要的能力。`tokenExchange` 是 MoonOIDC 自有可选扩展，不属于上游内建 grant。
+
+`Provider::new(extra_param_validators~)` 提供 extraParams 的类型化校验回调，参数依次为完整授权请求、可选参数值和客户端，返回 `Result[Unit, OAuthError]`；缺失参数也会触发校验。JSON 中的名称数组或 null 占位保持可用。
+
+`attestation_key_resolver~` 独立解析 attester 公钥，`attestation_validator~` 对已验签的 attestation/PoP 执行部署策略。`challenge_secret~` 接受共享的 32 字节 secret；JSON 的 `challengeSecret` 使用 base64url 字符串。默认随机 secret 只适用于单实例；多实例应配置相同 secret。
+
+`metadata_document_policy~` 提供 Client ID Metadata Document 的 allow_fetch、allow_client、cacheDuration 和时钟。缓存命中仍执行 allow_client；Host 尊重 max-age/Expires，在 30..86400 秒默认边界内缓存，元数据客户端不写入永久动态注册存储。完整兼容仍需完成差分清单中的上下文与失败场景。

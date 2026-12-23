@@ -648,6 +648,11 @@ pub fn AuthorizationServer::client_credentials(
   mtls_cert~ : String? = None,
   resources~ : Array[String] = [],
 ) -> Result[Json, OAuthError] {
+  guard self.provider.features().client_credentials() else {
+    return Err(
+      oauth_error("unsupported_grant_type", "client_credentials is not enabled"),
+    )
+  }
   let client = match
     self.provider.authenticate_client(
       client_id,

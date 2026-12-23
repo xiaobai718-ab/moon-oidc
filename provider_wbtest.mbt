@@ -42,17 +42,28 @@ fn demo_client() -> Client {
 
 ///|
 fn provider() -> Provider {
-  Provider::new("https://id.example.com", [demo_client()]).unwrap()
+  Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
 }
 
 ///|
 /// The same deployment with every response type this profile renders, including
 /// the implicit-token ones that upstream leaves off by default (`responseTypes`).
 fn hybrid_provider() -> Provider {
-  Provider::new("https://id.example.com", [demo_client()], response_types=[
-    "code", "code id_token", "code token", "code id_token token", "id_token", "id_token token",
-    "none",
-  ]).unwrap()
+  Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    response_types=[
+      "code", "code id_token", "code token", "code id_token token", "id_token", "id_token token",
+      "none",
+    ],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
 }
 
 ///|
@@ -99,25 +110,57 @@ test "issuer rejects insecure and ambiguous origins" {
       "https://id.example.com:0", "https://id.example.com:65536", "https://id.example.com:",
       "https://id..example.com", "https://-id.example.com", "https://id.example.com\n",
     ] {
-    assert_true(Provider::new(issuer, []) is Err(InvalidIssuer))
+    assert_true(
+      Provider::new(
+        issuer,
+        [],
+        features=Features::all_enabled(),
+        formats=Formats::new(access_token=Some("jwt")).unwrap(),
+      )
+      is Err(InvalidIssuer),
+    )
   }
 }
 
 ///|
 test "HTTP development requires explicit loopback opt in" {
-  assert_true(Provider::new("http://127.0.0.1:3000", []) is Err(InvalidIssuer))
+  assert_true(
+    Provider::new(
+      "http://127.0.0.1:3000",
+      [],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
+    is Err(InvalidIssuer),
+  )
   for
     issuer in [
       "http://127.0.0.1:3000", "http://localhost:3000", "http://[::1]:3000",
     ] {
-    assert_true(Provider::new(issuer, [], allow_loopback_http=true) is Ok(_))
+    assert_true(
+      Provider::new(
+        issuer,
+        [],
+        allow_loopback_http=true,
+        features=Features::all_enabled(),
+        formats=Formats::new(access_token=Some("jwt")).unwrap(),
+      )
+      is Ok(_),
+    )
   }
   for
     issuer in [
       "http://localhost.evil", "http://127.0.0.2", "http://example.com",
     ] {
     assert_true(
-      Provider::new(issuer, [], allow_loopback_http=true) is Err(InvalidIssuer),
+      Provider::new(
+        issuer,
+        [],
+        allow_loopback_http=true,
+        features=Features::all_enabled(),
+        formats=Formats::new(access_token=Some("jwt")).unwrap(),
+      )
+      is Err(InvalidIssuer),
     )
   }
 }
@@ -125,7 +168,12 @@ test "HTTP development requires explicit loopback opt in" {
 ///|
 test "duplicate client identifiers are rejected" {
   assert_true(
-    Provider::new("https://id.example.com", [demo_client(), demo_client()])
+    Provider::new(
+      "https://id.example.com",
+      [demo_client(), demo_client()],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
     is Err(DuplicateClient("demo-web")),
   )
 }
@@ -139,14 +187,22 @@ test "client registration rejects unsafe callback addresses and scopes" {
       "https://example.com\\evil/callback", "/callback", "javascript:alert(1)",
     ] {
     assert_true(
-      Provider::new("https://id.example.com", [
-        { ..client, redirect_uris: [uri], },
-      ])
+      Provider::new(
+        "https://id.example.com",
+        [{ ..client, redirect_uris: [uri], }],
+        features=Features::all_enabled(),
+        formats=Formats::new(access_token=Some("jwt")).unwrap(),
+      )
       is Err(InvalidClient("demo-web")),
     )
   }
   assert_true(
-    Provider::new("https://id.example.com", [{ ..client, scopes: ["profile"], }])
+    Provider::new(
+      "https://id.example.com",
+      [{ ..client, scopes: ["profile"], }],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
     is Err(InvalidClient("demo-web")),
   )
 }
@@ -239,7 +295,12 @@ test "S256 challenge syntax is mandatory" {
 ///|
 test "configuration snapshots caller arrays" {
   let client = demo_client()
-  let config = Provider::new("https://id.example.com", [client]).unwrap()
+  let config = Provider::new(
+    "https://id.example.com",
+    [client],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   client.redirect_uris.push("https://attacker.example/callback")
   client.scopes.push("admin")
   assert_true(

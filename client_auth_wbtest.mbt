@@ -52,48 +52,70 @@ test "client authentication method and secret record must agree" {
   let base = demo_client()
   // A public client may not carry a secret record.
   assert_true(
-    Provider::new("https://id.example.com", [
-      { ..base, secret_hash: Some("pbkdf2-sha256$10000$AA$AA"), },
-    ])
+    Provider::new(
+      "https://id.example.com",
+      [{ ..base, secret_hash: Some("pbkdf2-sha256$10000$AA$AA"), }],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
     is Err(InvalidClient("demo-web")),
   )
   // A confidential client needs its record.
   assert_true(
-    Provider::new("https://id.example.com", [
-      { ..base, auth_method: client_auth_basic, },
-    ])
+    Provider::new(
+      "https://id.example.com",
+      [{ ..base, auth_method: client_auth_basic, }],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
     is Err(InvalidClient("demo-web")),
   )
   // A record that is not a PBKDF2 hash is a configuration error, not a
   // client that silently falls back to no authentication.
   assert_true(
-    Provider::new("https://id.example.com", [
-      { ..base, auth_method: client_auth_post, secret_hash: Some("plain"), },
-    ])
+    Provider::new(
+      "https://id.example.com",
+      [{ ..base, auth_method: client_auth_post, secret_hash: Some("plain"), }],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
     is Err(InvalidClient("demo-web")),
   )
   // An unknown method is refused.
   assert_true(
-    Provider::new("https://id.example.com", [
-      {
-        ..base,
-        auth_method: "private_key_jwt",
-        secret_hash: Some("pbkdf2-sha256$10000$AA$AA"),
-      },
-    ])
+    Provider::new(
+      "https://id.example.com",
+      [
+        {
+          ..base,
+          auth_method: "private_key_jwt",
+          secret_hash: Some("pbkdf2-sha256$10000$AA$AA"),
+        },
+      ],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
     is Err(InvalidClient("demo-web")),
   )
   assert_true(
-    Provider::new("https://id.example.com", [confidential_client()]) is Ok(_),
+    Provider::new(
+      "https://id.example.com",
+      [confidential_client()],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
+    is Ok(_),
   )
 }
 
 ///|
 test "token endpoint client authentication" {
-  let provider = Provider::new("https://id.example.com", [
-    demo_client(),
-    confidential_client(),
-  ]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [demo_client(), confidential_client()],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   // Public clients authenticate by client_id alone.
   assert_true(
     provider.authenticate_client("demo-web") is Ok(client) &&
@@ -136,10 +158,12 @@ test "token endpoint client authentication" {
 fn mixed_engine(now : Ref[Int64]) -> AuthorizationServer {
   let count = Ref(0)
   AuthorizationServer::new(
-    Provider::new("https://id.example.com", [
-      demo_client(),
-      confidential_client(),
-    ]).unwrap(),
+    Provider::new(
+      "https://id.example.com",
+      [demo_client(), confidential_client()],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    ).unwrap(),
     accounts=test_accounts(),
     clock=() => now.val,
     random=() => {
@@ -243,6 +267,8 @@ test "metadata advertises configured client authentication methods" {
     "https://id.example.com",
     [demo_client()],
     client_auth_methods=Some(["none"]),
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   guard narrowed.metadata() is Object(fields) else { fail("expected metadata") }
   assert_eq(fields["token_endpoint_auth_methods_supported"], ["none"])
@@ -251,6 +277,8 @@ test "metadata advertises configured client authentication methods" {
       "https://id.example.com",
       [confidential_client()],
       client_auth_methods=Some(["none"]),
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
     )
     is Err(InvalidClient(_)),
   )
@@ -460,9 +488,12 @@ fn test_rsa() -> (@rsa.PrivateKey, Jwk) raise {
 
 ///|
 test "client_secret_jwt accepts HS256 and rejects invalid assertions" {
-  let provider = Provider::new("https://id.example.com", [
-    client_secret_jwt_client(),
-  ]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [client_secret_jwt_client()],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let audience = "https://id.example.com/token"
   let now = 1000L
   let client_id = "secret-jwt-app"
@@ -600,10 +631,12 @@ test "client_secret_jwt accepts HS256 and rejects invalid assertions" {
 ///|
 test "metadata lists only the signing algorithms of configured JWT auth methods" {
   let (_, jwk) = test_rsa()
-  let both = Provider::new("https://id.example.com", [
-    client_secret_jwt_client(),
-    private_key_jwt_client(jwk),
-  ]).unwrap()
+  let both = Provider::new(
+    "https://id.example.com",
+    [client_secret_jwt_client(), private_key_jwt_client(jwk)],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   guard both.metadata() is Object(fields) else { fail("expected metadata") }
   assert_eq(
     fields["token_endpoint_auth_signing_alg_values_supported"],
@@ -613,6 +646,8 @@ test "metadata lists only the signing algorithms of configured JWT auth methods"
     "https://id.example.com",
     [private_key_jwt_client(jwk)],
     client_auth_methods=Some([client_auth_private_key_jwt, client_auth_none]),
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   guard only_key.metadata() is Object(fields) else { fail("expected metadata") }
   assert_eq(
@@ -625,9 +660,12 @@ test "metadata lists only the signing algorithms of configured JWT auth methods"
 test "private_key_jwt verifies RS256 against registered JWKS" {
   let (key, jwk) = test_rsa()
   let (other_key, _) = test_rsa()
-  let provider = Provider::new("https://id.example.com", [
-    private_key_jwt_client(jwk),
-  ]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [private_key_jwt_client(jwk)],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let audience = "https://id.example.com/token"
   let now = 1000L
   let client_id = "key-jwt-app"
@@ -746,11 +784,18 @@ test "tls_client_auth requires the trusted proxy and a matching subject" {
     "https://id.example.com",
     [tls_client_auth_client()],
     trust_proxy_client_cert=true,
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   // A certificate client without the explicit trust flag is a configuration
   // error, not an unusable client that silently advertises the method.
   assert_true(
-    Provider::new("https://id.example.com", [tls_client_auth_client()])
+    Provider::new(
+      "https://id.example.com",
+      [tls_client_auth_client()],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
     is Err(InvalidClient("mtls-app")),
   )
   assert_true(
@@ -771,32 +816,46 @@ test "tls_client_auth requires the trusted proxy and a matching subject" {
 test "client authentication configuration requires matching credentials" {
   let base = demo_client()
   assert_true(
-    Provider::new("https://id.example.com", [
-      { ..base, auth_method: client_auth_secret_jwt, },
-    ])
+    Provider::new(
+      "https://id.example.com",
+      [{ ..base, auth_method: client_auth_secret_jwt, }],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
     is Err(InvalidClient("demo-web")),
   )
   assert_true(
-    Provider::new("https://id.example.com", [
-      { ..base, auth_method: client_auth_private_key_jwt, },
-    ])
+    Provider::new(
+      "https://id.example.com",
+      [{ ..base, auth_method: client_auth_private_key_jwt, }],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
     is Err(InvalidClient("demo-web")),
   )
   assert_true(
-    Provider::new("https://id.example.com", [
-      { ..base, auth_method: client_auth_tls, },
-    ])
+    Provider::new(
+      "https://id.example.com",
+      [{ ..base, auth_method: client_auth_tls, }],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
     is Err(InvalidClient("demo-web")),
   )
   assert_true(
-    Provider::new("https://id.example.com", [
-      {
-        ..base,
-        auth_method: client_auth_secret_jwt,
-        jwt_secret: Some("key"),
-        secret_hash: Some("pbkdf2-sha256$10000$AA$AA"),
-      },
-    ])
+    Provider::new(
+      "https://id.example.com",
+      [
+        {
+          ..base,
+          auth_method: client_auth_secret_jwt,
+          jwt_secret: Some("key"),
+          secret_hash: Some("pbkdf2-sha256$10000$AA$AA"),
+        },
+      ],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
     is Err(InvalidClient("demo-web")),
   )
 }

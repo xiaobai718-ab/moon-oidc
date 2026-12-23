@@ -19,16 +19,22 @@ fn credential_detail(configuration : String) -> Json {
 /// so anything that works here works through the authorization details alone.
 fn detail_engine(now : Ref[Int64]) -> AuthorizationServer {
   let count = Ref(0)
-  let provider = Provider::new("https://id.example.com", [demo_client()], credentials=[
-    {
-      id: "score",
-      vct: "https://id.example.com/credential/score",
-      scope: "credit_score",
-      claims: ["profile"],
-      selective: [],
-      doc_type: "",
-    },
-  ]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    credentials=[
+      {
+        id: "score",
+        vct: "https://id.example.com/credential/score",
+        scope: "credit_score",
+        claims: ["profile"],
+        selective: [],
+        doc_type: "",
+      },
+    ],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   AuthorizationServer::new(
     provider,
     accounts=test_accounts(),

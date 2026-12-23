@@ -21,36 +21,42 @@ test "the default deployment accepts every valid registration" {
 ///|
 test "a rule can refuse a registration and say why" {
   let count = Ref(0)
-  let provider = Provider::new("https://id.example.com", [demo_client()], registration_rules=[
-    {
-      name: "no-temp-hosts",
-      decide: context => {
-        let redirect = match context.metadata {
-          { "redirect_uris": Array([String(first), ..]), .. } => first
-          _ => ""
-        }
-        if redirect.has_prefix("https://tmp.") {
-          Reject("redirects to temporary hosts are not accepted")
-        } else {
-          Accept
-        }
+  let provider = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    registration_rules=[
+      {
+        name: "no-temp-hosts",
+        decide: context => {
+          let redirect = match context.metadata {
+            { "redirect_uris": Array([String(first), ..]), .. } => first
+            _ => ""
+          }
+          if redirect.has_prefix("https://tmp.") {
+            Reject("redirects to temporary hosts are not accepted")
+          } else {
+            Accept
+          }
+        },
       },
-    },
-    {
-      name: "no-internal-redirects",
-      decide: context => {
-        let redirect = match context.metadata {
-          { "redirect_uris": Array([String(first), ..]), .. } => first
-          _ => ""
-        }
-        if redirect.contains(".internal/") {
-          Reject("redirects to internal hosts are not accepted")
-        } else {
-          Accept
-        }
+      {
+        name: "no-internal-redirects",
+        decide: context => {
+          let redirect = match context.metadata {
+            { "redirect_uris": Array([String(first), ..]), .. } => first
+            _ => ""
+          }
+          if redirect.contains(".internal/") {
+            Reject("redirects to internal hosts are not accepted")
+          } else {
+            Accept
+          }
+        },
       },
-    },
-  ]).unwrap()
+    ],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let register = (client_id : String, redirect : String) => {
     let body : Json = {
       "redirect_uris": Json::array([Json::string(redirect)]),

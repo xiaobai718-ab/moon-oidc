@@ -44,7 +44,12 @@ fn s46_exchange_tokens(engine : AuthorizationServer) -> Map[String, Json] raise 
 ///|
 test "jwtUserinfo signs the UserInfo response and advertises its algorithms" {
   let client = { ..demo_client(), userinfo_signed_response_alg: Some("RS256"), }
-  let provider = Provider::new("https://id.example.com", [client]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [client],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   guard provider.metadata() is Object(fields) else { fail("expected metadata") }
   assert_eq(fields["userinfo_signing_alg_values_supported"], ["RS256"])
   assert_true(fields.contains("userinfo_encryption_alg_values_supported"))
@@ -89,7 +94,12 @@ test "jwtUserinfo encryption seals the signed response to the client key" {
     userinfo_encrypted_response_alg: Some("RSA-OAEP-256"),
     userinfo_encrypted_response_enc: Some("A256GCM"),
   }
-  let provider = Provider::new("https://id.example.com", [client]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [client],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let engine = s46_engine(provider)
   let access = s46_access_token(engine)
   let jwt = match engine.userinfo_response(access).unwrap() {
@@ -116,7 +126,12 @@ test "UserInfo JWT configuration is validated, registered and echoed" {
   for alg in ["HS256", "none", "PS256"] {
     let client = { ..demo_client(), userinfo_signed_response_alg: Some(alg), }
     assert_true(
-      Provider::new("https://id.example.com", [client])
+      Provider::new(
+        "https://id.example.com",
+        [client],
+        features=Features::all_enabled(),
+        formats=Formats::new(access_token=Some("jwt")).unwrap(),
+      )
       is Err(InvalidClient("demo-web")),
     )
   }
@@ -131,7 +146,12 @@ test "UserInfo JWT configuration is validated, registered and echoed" {
     userinfo_encrypted_response_enc: Some("A256GCM"),
   }
   assert_true(
-    Provider::new("https://id.example.com", [no_signed])
+    Provider::new(
+      "https://id.example.com",
+      [no_signed],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
     is Err(InvalidClient("demo-web")),
   )
   let no_key = {
@@ -140,7 +160,12 @@ test "UserInfo JWT configuration is validated, registered and echoed" {
     userinfo_encrypted_response_alg: Some("RSA-OAEP-256"),
   }
   assert_true(
-    Provider::new("https://id.example.com", [no_key])
+    Provider::new(
+      "https://id.example.com",
+      [no_key],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
     is Err(InvalidClient("demo-web")),
   )
   let json : Json = {
@@ -167,7 +192,12 @@ test "UserInfo JWT configuration is validated, registered and echoed" {
       ..
     },
   )
-  let provider = Provider::new("https://id.example.com", []).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   provider
   .register_dynamic_client(registration, registration_token_hash("token"))
   .unwrap()
@@ -218,24 +248,36 @@ test "introspection encryption metadata is validated and registered" {
 ///|
 test "jwtUserinfo and jwtIntrospection feature switches depend on their parents" {
   assert_true(
-    Features::new(userinfo=Some(false), jwt_userinfo=Some(true))
+    Features::new(
+      base=Features::all_enabled(),
+      userinfo=Some(false),
+      jwt_userinfo=Some(true),
+    )
     is Err("jwtUserinfo is only available in conjunction with userinfo"),
   )
   assert_true(
-    Features::new(introspection=Some(false), jwt_introspection=Some(true))
+    Features::new(
+      base=Features::all_enabled(),
+      introspection=Some(false),
+      jwt_introspection=Some(true),
+    )
     is Err(
       "jwtIntrospection is only available in conjunction with introspection",
     ),
   )
   // Turning the parent off also turns an unspecified dependent switch off, so
   // disabling userinfo alone remains a valid configuration.
-  let features = Features::new(userinfo=Some(false)).unwrap()
+  let features = Features::new(
+    base=Features::all_enabled(),
+    userinfo=Some(false),
+  ).unwrap()
   assert_false(features.userinfo())
   assert_false(features.jwt_userinfo())
   let provider = Provider::new(
     "https://id.example.com",
     [demo_client()],
     features~,
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   guard provider.metadata() is Object(fields) else { fail("expected metadata") }
   assert_false(fields.contains("userinfo_signing_alg_values_supported"))
@@ -244,7 +286,11 @@ test "jwtUserinfo and jwtIntrospection feature switches depend on their parents"
   let provider_off = Provider::new(
     "https://id.example.com",
     [client],
-    features=Features::new(jwt_userinfo=Some(false)).unwrap(),
+    features=Features::new(
+      base=Features::all_enabled(),
+      jwt_userinfo=Some(false),
+    ).unwrap(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   let engine = s46_engine(provider_off)
   let access = s46_access_token(engine)
@@ -253,7 +299,12 @@ test "jwtUserinfo and jwtIntrospection feature switches depend on their parents"
 
 ///|
 test "a single registered redirect_uri may be omitted at authorization and token endpoints" {
-  let provider = Provider::new("https://id.example.com", [demo_client()]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let inferred = provider
     .validate_authorization({ ..valid_request(), redirect_uri: "", })
     .unwrap()
@@ -262,6 +313,8 @@ test "a single registered redirect_uri may be omitted at authorization and token
     "https://id.example.com",
     [demo_client()],
     allow_omitting_single_registered_redirect_uri=false,
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   assert_true(
     strict.validate_authorization({ ..valid_request(), redirect_uri: "", })
@@ -273,7 +326,12 @@ test "a single registered redirect_uri may be omitted at authorization and token
       "http://127.0.0.1:8080/callback", "http://127.0.0.1:8081/callback",
     ],
   }
-  let multi = Provider::new("https://id.example.com", [multi_client]).unwrap()
+  let multi = Provider::new(
+    "https://id.example.com",
+    [multi_client],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   assert_true(
     multi.validate_authorization({ ..valid_request(), redirect_uri: "", })
     is Err({ error: "invalid_request", .. }),
@@ -328,6 +386,8 @@ test "conformIdTokenClaims keeps scope claims in UserInfo unless the ID Token ne
     "https://id.example.com",
     [demo_client()],
     conform_id_token_claims=false,
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   let nonconform_engine = s46_engine(nonconform_provider)
   let nonconform_tokens = s46_exchange_tokens(nonconform_engine)
@@ -502,12 +562,16 @@ test "web_message response mode renders the plain and JARM shapes" {
 
 ///|
 test "webMessageResponseMode feature switch gates the response mode and discovery" {
-  let disabled = Features::new(web_message_response_mode=Some(false)).unwrap()
+  let disabled = Features::new(
+    base=Features::all_enabled(),
+    web_message_response_mode=Some(false),
+  ).unwrap()
   assert_false(disabled.web_message_response_mode())
   let provider = Provider::new(
     "https://id.example.com",
     [demo_client()],
     features=disabled,
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   guard provider.metadata() is Object(fields) else { fail("expected metadata") }
   guard fields["response_modes_supported"] is Array(modes) else {
@@ -571,7 +635,12 @@ test "interaction details describe login/consent prompts and abort denies" {
 
 ///|
 test "url_for and path_for cover upstream route names" {
-  let provider = Provider::new("https://id.example.com", [demo_client()]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   assert_eq(provider.url_for("token"), Some("https://id.example.com/token"))
   assert_eq(provider.path_for("userinfo"), Some("/me"))
   assert_eq(
@@ -598,6 +667,8 @@ test "url_for and path_for cover upstream route names" {
     "https://id.example.com",
     [demo_client()],
     routes~,
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   assert_eq(
     remapped.url_for("token"),

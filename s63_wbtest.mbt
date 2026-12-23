@@ -14,9 +14,13 @@ test "client metadata choices are parsed validated and stored" {
     default_acr_values: ["urn:example:acr"],
     require_auth_time: true,
   }
-  let provider = Provider::new("https://id.example.com", [client], acr_values=[
-    "urn:example:acr",
-  ]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [client],
+    acr_values=["urn:example:acr"],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let loaded = provider.client("key-jwt-app").unwrap()
   assert_eq(loaded.authorization_signed_response_alg, Some("RS256"))
   assert_eq(loaded.authorization_encrypted_response_alg, Some("RSA-OAEP-256"))
@@ -26,12 +30,22 @@ test "client metadata choices are parsed validated and stored" {
   // Unsupported signing choice is refused at configuration time.
   let bad_alg = { ..client, request_object_signing_alg: Some("ES256"), }
   assert_true(
-    Provider::new("https://id.example.com", [bad_alg])
+    Provider::new(
+      "https://id.example.com",
+      [bad_alg],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
     is Err(InvalidClient("key-jwt-app")),
   )
   // default_acr_values must be among the configured acrValues.
   assert_true(
-    Provider::new("https://id.example.com", [client])
+    Provider::new(
+      "https://id.example.com",
+      [client],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
     is Err(InvalidClient("key-jwt-app")),
   )
   // The registration parser reads and echoes the same metadata.
@@ -73,7 +87,12 @@ test "client metadata choices are parsed validated and stored" {
     fail("registration response lost metadata")
   }
   // Stored dynamic clients keep the new fields.
-  let store_provider = Provider::new("https://id.example.com", []).unwrap()
+  let store_provider = Provider::new(
+    "https://id.example.com",
+    [],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let registration : ClientRegistration = {
     client: parsed.client,
     metadata: parsed.metadata,
@@ -127,7 +146,12 @@ test "JARM encrypted response metadata seals the authorization response" {
     authorization_encrypted_response_alg: Some("RSA-OAEP-256"),
     authorization_encrypted_response_enc: Some("A256GCM"),
   }
-  let provider = Provider::new("https://id.example.com", [client]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [client],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let count = Ref(0)
   let engine = AuthorizationServer::new(
     provider,

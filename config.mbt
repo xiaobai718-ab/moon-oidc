@@ -204,6 +204,10 @@ pub struct Provider {
   /// Extra request parameter names recognized on authorization endpoints
   /// (upstream `configuration.extraParams`).
   priv extra_params : Array[String]
+  priv extra_param_validators : Map[String, ExtraParamValidator]
+  priv attestation_key_resolver : AttestationKeyResolver?
+  priv attestation_validator : AttestationValidator?
+  priv metadata_document_cache : MetadataDocumentCache
   /// Maximum accepted clock skew in seconds (upstream `clockTolerance`).
   priv clock_tolerance : Int64
   /// Deployment-supplied CORS origin policy (upstream `clientBasedCORS`).
@@ -333,6 +337,11 @@ pub fn Provider::new(
   formats~ : Formats = Formats::default(),
   enabled_jwa~ : EnabledJwa = EnabledJwa::default(),
   extra_params~ : Array[String] = [],
+  extra_param_validators~ : Map[String, ExtraParamValidator] = Map([]),
+  attestation_key_resolver~ : AttestationKeyResolver? = None,
+  attestation_validator~ : AttestationValidator? = None,
+  challenge_secret~ : Bytes? = None,
+  metadata_document_policy~ : MetadataDocumentPolicy = MetadataDocumentPolicy::default(),
   clock_tolerance~ : Int64 = 15L,
   client_based_cors~ : ((String, Client) -> Bool)? = None,
   client_auth_methods~ : Array[String]? = None,
@@ -344,6 +353,11 @@ pub fn Provider::new(
   rar_types~ : Array[String] = [],
   rar_validator~ : ((String, Json) -> Bool)? = None,
 ) -> Result[Provider, ConfigError] {
+  match challenge_secret {
+    Some(secret) if secret.length() != 32 =>
+      return Err(InvalidConfig("challengeSecret must be exactly 32 bytes"))
+    _ => ()
+  }
   guard valid_origin(issuer, allow_loopback_http~) else {
     return Err(InvalidIssuer)
   }
@@ -387,6 +401,14 @@ pub fn Provider::new(
     }
   }
   let normalized_extra_params : Array[String] = []
+  let validators : Map[String, ExtraParamValidator] = Map([])
+  for name, validator in extra_param_validators {
+    guard !name.is_blank() else {
+      return Err(InvalidConfig("extraParams validator name must not be empty"))
+    }
+    validators[name] = validator
+    normalized_extra_params.push(name)
+  }
   for name in extra_params {
     guard !name.is_empty() else {
       return Err(InvalidConfig("extraParams names must not be empty"))
@@ -802,6 +824,12 @@ pub fn Provider::new(
     formats,
     enabled_jwa,
     extra_params: normalized_extra_params,
+    extra_param_validators: validators,
+    attestation_key_resolver,
+    attestation_validator,
+    metadata_document_cache: MetadataDocumentCache::new(
+      metadata_document_policy,
+    ),
     clock_tolerance,
     client_based_cors,
     client_auth_methods_config: normalized_client_auth_methods,
@@ -811,12 +839,16 @@ pub fn Provider::new(
     custom_grants: Map([]),
     custom_response_modes: Map([]),
     attest_challenge: if features.attest_client_auth() {
-      let secret = match @env.rand(32) {
+      let secret = match challenge_secret {
         Some(bytes) => bytes
         None =>
-          return Err(
-            InvalidConfig("Cannot generate attestation challenge secret"),
-          )
+          match @env.rand(32) {
+            Some(bytes) => bytes
+            None =>
+              return Err(
+                InvalidConfig("Cannot generate attestation challenge secret"),
+              )
+          }
       }
       match ServerChallenge::new(secret, "OAuth-Client-Attestation-PoP") {
         Ok(challenge) => Some(challenge)
@@ -1035,12 +1067,14 @@ pub fn Provider::metadata(self : Provider) -> Json {
   if features.web_message_response_mode() {
     response_modes.push("web_message")
   }
-  response_modes.push("jwt")
-  response_modes.push("query.jwt")
-  response_modes.push("fragment.jwt")
-  response_modes.push("form_post.jwt")
-  if features.web_message_response_mode() {
-    response_modes.push("web_message.jwt")
+  if features.jwt_response_modes() {
+    response_modes.push("jwt")
+    response_modes.push("query.jwt")
+    response_modes.push("fragment.jwt")
+    response_modes.push("form_post.jwt")
+    if features.web_message_response_mode() {
+      response_modes.push("web_message.jwt")
+    }
   }
   for name in self.custom_response_modes() {
     response_modes.push(name)
@@ -1048,7 +1082,7 @@ pub fn Provider::metadata(self : Provider) -> Json {
   let fields : Map[String, Json] = {
     "issuer": self.issuer,
     "authorization_endpoint": self.issuer + routes.authorization(),
-    "claims_parameter_supported": true,
+    "claims_parameter_supported": features.claims_parameter(),
     // Upstream discovery defaults (lib/helpers/defaults.js#discovery).
     "claim_types_supported": ["normal"],
     "authorization_response_iss_parameter_supported": true,
@@ -1103,7 +1137,9 @@ pub fn Provider::metadata(self : Provider) -> Json {
     grants.push("authorization_code")
   }
   grants.push("refresh_token")
-  grants.push("client_credentials")
+  if features.client_credentials() {
+    grants.push("client_credentials")
+  }
   if features.device_flow() {
     grants.push(grant_type_device_code)
     fields["device_authorization_endpoint"] = Json::string(
@@ -1128,7 +1164,9 @@ pub fn Provider::metadata(self : Provider) -> Json {
       .map(Json::string),
     )
   }
-  grants.push(grant_type_token_exchange)
+  if features.token_exchange() {
+    grants.push(grant_type_token_exchange)
+  }
   if features.openid4vci() {
     grants.push(grant_type_pre_authorized_code)
   }
@@ -1258,6 +1296,31 @@ pub fn Provider::metadata(self : Provider) -> Json {
   // RFC 8705 §3.3: publish the sender constraint only when it is enforced.
   if self.certificate_bound_access_tokens {
     fields["tls_client_certificate_bound_access_tokens"] = Json::boolean(true)
+  }
+  // Remove members for disabled features before merging deployment metadata.
+  if !features.request_objects() {
+    fields.remove("request_parameter_supported")
+    fields.remove("request_object_signing_alg_values_supported")
+  }
+  if !features.jwt_response_modes() {
+    fields.remove("authorization_signing_alg_values_supported")
+    fields.remove("authorization_encryption_alg_values_supported")
+    fields.remove("authorization_encryption_enc_values_supported")
+  }
+  if !features.encryption() {
+    for
+      prefix in [
+        "id_token", "userinfo", "introspection", "authorization", "request_object",
+      ] {
+      fields.remove(prefix + "_encryption_alg_values_supported")
+      fields.remove(prefix + "_encryption_enc_values_supported")
+    }
+  }
+  if !features.dpop() {
+    fields.remove("dpop_signing_alg_values_supported")
+  }
+  if !features.rich_authorization_requests() {
+    fields.remove("authorization_details_types_supported")
   }
   // Configuration.discovery extends the document with deployment metadata; a
   // standard member derived above is never overridden by it.

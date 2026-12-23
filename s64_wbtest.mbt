@@ -16,9 +16,13 @@ test "rich authorization request types accept opaque details" {
   let kinds = provider.rar_types()
   kinds.sort()
   assert_eq(kinds, ["tax_data", "payment_initiation"])
-  let configured = Provider::new("https://id.example.com", [demo_client()], rar_types=[
-    "tax_data",
-  ]).unwrap()
+  let configured = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    rar_types=["tax_data"],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let request = {
     ..valid_request(),
     authorization_details: [
@@ -47,6 +51,8 @@ test "rich authorization request types accept opaque details" {
       ignore(detail)
       false
     }),
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   assert_true(
     strict.validate_authorization(request)
@@ -56,7 +62,12 @@ test "rich authorization request types accept opaque details" {
 
 ///|
 test "endpoint error events carry error fields and client id" {
-  let provider = Provider::new("https://id.example.com", [demo_client()]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let captured : Array[Json] = []
   let _ = provider.on("grant.error", payload => captured.push(payload))
   provider.emit_endpoint_error(
@@ -79,7 +90,12 @@ test "endpoint error events carry error fields and client id" {
 
 ///|
 test "backchannel approval options reach the issued ID token and grant" {
-  let provider = Provider::new("https://id.example.com", [demo_client()]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let count = Ref(0)
   let engine = AuthorizationServer::new(
     provider,

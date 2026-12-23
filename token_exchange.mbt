@@ -34,6 +34,11 @@ pub fn AuthorizationServer::token_exchange(
   dpop_jkt~ : String? = None,
   mtls_cert~ : String? = None,
 ) -> Result[Json, OAuthError] {
+  guard self.provider.features().token_exchange() else {
+    return Err(
+      oauth_error("unsupported_grant_type", "Token exchange is not enabled"),
+    )
+  }
   match
     self.provider.authenticate_client(
       client_id,

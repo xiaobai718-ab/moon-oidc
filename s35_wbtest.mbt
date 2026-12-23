@@ -33,7 +33,12 @@ test "a counter renders a JSON snapshot and prometheus text" {
 test "a code flow reports the token and the refresh it issued" {
   let count = Ref(0)
   let events = EventCounter::new()
-  let provider = Provider::new("https://id.example.com", [demo_client()]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let engine = AuthorizationServer::new(
     provider,
     accounts=test_accounts(),
@@ -74,16 +79,22 @@ test "a code flow reports the token and the refresh it issued" {
 test "credential issuance, deferral and polling are counted" {
   let count = Ref(0)
   let events = EventCounter::new()
-  let provider = Provider::new("https://id.example.com", [demo_client()], credentials=[
-    {
-      id: "identity",
-      vct: "https://id.example.com/credential/identity",
-      scope: "openid",
-      claims: ["profile"],
-      selective: [],
-      doc_type: "",
-    },
-  ]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    credentials=[
+      {
+        id: "identity",
+        vct: "https://id.example.com/credential/identity",
+        scope: "openid",
+        claims: ["profile"],
+        selective: [],
+        doc_type: "",
+      },
+    ],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let engine = AuthorizationServer::new(
     provider,
     accounts=test_accounts(),

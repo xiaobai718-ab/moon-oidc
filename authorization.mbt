@@ -311,6 +311,14 @@ fn Provider::validate_authorization_params(
       }
     }
   }
+  guard !jwt_response_mode(response_mode) ||
+    self.features().jwt_response_modes() else {
+    return Err(
+      oauth_error(
+        "unsupported_response_mode", "JWT response modes are not enabled",
+      ),
+    )
+  }
   guard client.response_modes.is_empty() ||
     client.response_modes.contains(response_mode) ||
     client.response_modes.contains(delivery_mode(response_mode)) else {
@@ -396,6 +404,18 @@ fn Provider::validate_authorization_params(
   for name in self.extra_params {
     match request.extra.get(name) {
       Some(value) => extra[name] = value
+      None => ()
+    }
+  }
+  // Upstream checkExtraParams invokes validators even when the parameter is absent.
+  // The typed context retains the complete logical request and authenticated client.
+  for name in self.extra_params {
+    match self.extra_param_validators.get(name) {
+      Some(validate) =>
+        match validate(request, request.extra.get(name), client) {
+          Ok(_) => ()
+          Err(error) => return Err(error)
+        }
       None => ()
     }
   }
@@ -506,6 +526,9 @@ fn Provider::validate_authorization_details(
   self : Provider,
   details : Array[Json],
 ) -> Result[Array[Json], OAuthError] {
+  if !self.features().rich_authorization_requests() {
+    return Ok([])
+  }
   let accepted : Array[Json] = []
   for detail in details {
     let kind = match detail {

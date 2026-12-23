@@ -7,7 +7,7 @@ pub fn Provider::client(self : Provider, client_id : String) -> Client? {
     None =>
       match (self.dynamic_clients.get)(store_key("client", client_id)) {
         Some(record) => client_restore(record)
-        None => None
+        None => self.metadata_document_cache.get(client_id)
       }
   }
 }
@@ -123,7 +123,6 @@ fn valid_client_auth(client : Client) -> Bool {
       client.secret_hash is None &&
       client.jwt_secret is None &&
       client.tls_client_subject is None &&
-      !client.jwks.is_empty() &&
       client.jwks.all(valid_jwk)
     _ => false
   }
@@ -491,6 +490,9 @@ fn normalize_resources(
   provider : Provider,
   values : Array[String],
 ) -> Result[Array[String], OAuthError] {
+  if !provider.features().resource_indicators() {
+    return Ok([])
+  }
   for value in values {
     guard valid_resource_uri(value) && provider.accepts_resource(value) else {
       return Err(

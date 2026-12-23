@@ -49,7 +49,12 @@ fn encrypted_client(jwk : Jwk) -> Client {
 fn encrypted_engine(now : Ref[Int64], jwk : Jwk) -> AuthorizationServer {
   let count = Ref(0)
   let provider = match
-    Provider::new("https://id.example.com", [encrypted_client(jwk)]) {
+    Provider::new(
+      "https://id.example.com",
+      [encrypted_client(jwk)],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    ) {
     Ok(provider) => provider
     Err(error) => abort("provider rejected the client: " + error.message())
   }
@@ -166,10 +171,23 @@ test "encrypted ID Tokens need a key and a supported algorithm" {
       { ..encrypted_client(jwk), jwks: [], },
       { ..encrypted_client(jwk), id_token_encrypted_response_alg: None, },
     ] {
-    assert_true(Provider::new(issuer, [client]) is Err(InvalidClient(_)))
+    assert_true(
+      Provider::new(
+        issuer,
+        [client],
+        features=Features::all_enabled(),
+        formats=Formats::new(access_token=Some("jwt")).unwrap(),
+      )
+      is Err(InvalidClient(_)),
+    )
   }
   // The metadata advertises exactly what this build can seal.
-  let metadata = Provider::new(issuer, [encrypted_client(jwk)])
+  let metadata = Provider::new(
+      issuer,
+      [encrypted_client(jwk)],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
     .unwrap()
     .metadata()
   assert_true(
@@ -198,7 +216,13 @@ fn encrypted_engine_with(
   client : Client,
 ) -> AuthorizationServer {
   let count = Ref(0)
-  let provider = match Provider::new("https://id.example.com", [client]) {
+  let provider = match
+    Provider::new(
+      "https://id.example.com",
+      [client],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    ) {
     Ok(provider) => provider
     Err(error) => abort("provider rejected the client: " + error.message())
   }

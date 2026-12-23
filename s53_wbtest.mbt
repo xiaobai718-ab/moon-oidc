@@ -209,6 +209,8 @@ test "configured clients go through the extra metadata validator" {
     "https://id.example.com",
     [client],
     extra_client_metadata=policy,
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   guard provider.client("demo-web") is Some(configured) else {
     fail("expected the configured client")
@@ -238,15 +240,20 @@ test "configured clients go through the extra metadata validator" {
       "https://id.example.com",
       [refused],
       extra_client_metadata=policy,
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
     )
     is Err(InvalidClientMetadata(_)),
   )
   // An empty property name is a configuration error.
   assert_true(
-    Provider::new("https://id.example.com", [demo_client()], extra_client_metadata={
-      properties: [""],
-      validator: None,
-    })
+    Provider::new(
+      "https://id.example.com",
+      [demo_client()],
+      extra_client_metadata={ properties: [""], validator: None, },
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
     is Err(InvalidConfig(_)),
   )
 }
@@ -259,6 +266,8 @@ test "registered clients keep extra metadata through the store round trip" {
     "https://id.example.com",
     [],
     extra_client_metadata=policy,
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   let json : Json = {
     "redirect_uris": ["http://127.0.0.1:8090/callback"],

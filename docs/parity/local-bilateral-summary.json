@@ -1,0 +1,22 @@
+{
+  "baseline": "oidc-provider@9.16.1 / 6b5d64a4028a641e0f372bea4338394dc506cddc",
+  "moonoidc_base": "54d7480 plus uncommitted accepted-difference revision",
+  "configuration": "tests/differential/upstream/moonoidc.json",
+  "agreeing": 67,
+  "compared": 74,
+  "different_observation_ids": [
+    "authorization.http_post_content_type",
+    "ciba.deployment_answer",
+    "ciba.poll_answer",
+    "discovery.metadata",
+    "id_token.claims",
+    "jwks.key_count",
+    "jwks.kty"
+  ],
+  "notes": [
+    "Each driver said 75 observations; JSON serialization omits undefined-valued observations, so the comparison contains 74.",
+    "This is an actual bilateral run, not a complete conformance verdict.",
+    "CIBA eligibility and POST error rendering are open divergences D-047/D-048.",
+    "kid/key inventories differ by deployment; algorithm inventory and encryption metadata still require matching configuration."
+  ]
+}

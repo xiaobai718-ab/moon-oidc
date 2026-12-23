@@ -19,7 +19,7 @@ test "formats configuration selects opaque access tokens and validates values" {
     )
     .unwrap()
     .provider()
-  assert_eq(defaults.formats().access_token(), "jwt")
+  assert_eq(defaults.formats().access_token(), "opaque")
   assert_eq(defaults.formats().bits_of_opaque_randomness(), 256)
   let bad_mode = "{\"issuer\":\"https://id.example.com\",\"clients\":[],\"users\":[],\"formats\":{\"accessToken\":\"mac\"}}"
   assert_true(load_config(bad_mode, None) is Err(InvalidConfig(_)))
@@ -45,7 +45,12 @@ test "an opaque client-credentials token never calls the JWT signer" {
     access_token=Some("opaque"),
     bits_of_opaque_randomness=Some(384),
   ).unwrap()
-  let provider = Provider::new("https://id.example.com", [client], formats~).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [client],
+    formats~,
+    features=Features::all_enabled(),
+  ).unwrap()
   let count = Ref(0)
   let sign_calls = Ref(0)
   let engine = AuthorizationServer::new(
@@ -85,6 +90,7 @@ test "an opaque code-flow access token works with UserInfo, refresh and introspe
     "https://id.example.com",
     [demo_client()],
     formats~,
+    features=Features::all_enabled(),
   ).unwrap()
   let count = Ref(0)
   let engine = AuthorizationServer::new(

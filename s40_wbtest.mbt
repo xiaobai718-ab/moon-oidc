@@ -9,7 +9,12 @@
 fn claims_engine() -> AuthorizationServer {
   let count = Ref(0)
   AuthorizationServer::new(
-    Provider::new("https://id.example.com", [demo_client()]).unwrap(),
+    Provider::new(
+      "https://id.example.com",
+      [demo_client()],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    ).unwrap(),
     accounts=test_accounts(),
     clock=() => 1000L,
     random=() => {

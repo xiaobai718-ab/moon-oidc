@@ -43,6 +43,8 @@ fn agreement_engine(
     "https://id.example.com",
     [client],
     request_object_encryption=true,
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   AuthorizationServer::new(
     provider,

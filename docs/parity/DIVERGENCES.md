@@ -18,7 +18,7 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 | D-006 | UserInfo POST | fixed | medium |
 | D-007 | end_session confirm/success | fixed | medium |
 | D-008 | feature toggles | fixed | high |
-| D-012 | feature defaults (all-on vs opt-in) | accepted | medium |
+| D-012 | feature defaults (all-on vs opt-in) | in-progress | medium |
 | D-009 | JWT introspection response profile | fixed | medium |
 | D-010 | cookie names/attributes | fixed | medium |
 | D-011 | dynamic TTL / per-client policy hooks | fixed | high |
@@ -29,12 +29,12 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 | D-017 | refresh token rotation policy and chain expiry | fixed | high |
 | D-018 | extra client metadata properties and validator | fixed | medium |
 | D-019 | `subjectTypes` and pairwise subject identifiers | fixed | high |
-| D-020 | access token default format (JWT vs opaque) | accepted | medium |
-| D-021 | attestation client auth hooks and challenge secret | accepted | medium |
-| D-022 | client ID metadata document cache and allow hooks | accepted | medium |
-| D-023 | extraParams validator callbacks in JSON config | accepted | low |
-| D-024 | host-owned network/keys/views and static model surfaces | accepted | medium |
-| D-025 | flattened host-shaped interaction result | accepted | low |
+| D-020 | access token default format (JWT vs opaque) | in-progress | medium |
+| D-021 | attestation client auth hooks and challenge secret | in-progress | medium |
+| D-022 | client ID metadata document cache and allow hooks | in-progress | medium |
+| D-023 | extraParams validator callbacks in JSON config | fixed | low |
+| D-024 | host-owned network/keys/views and static model surfaces | open | medium |
+| D-025 | flattened host-shaped interaction result | open | low |
 | D-026 | authorization response status (302 vs 303) | fixed | medium |
 | D-027 | refresh token issued unconditionally; `offline_access` kept unconditionally | fixed | high |
 | D-028 | `auth_time` and `sid` were unconditional ID Token claims | fixed | high |
@@ -46,15 +46,25 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 | D-034 | introspection refused a public client instead of answering `active: false` | fixed | medium |
 | D-035 | the interaction page is rendered instead of redirecting to `/interaction/:uid` | fixed | high |
 | D-038 | `implicit` advertised only for a `token` response type | fixed | medium |
-| D-039 | OID4VCI grants advertised by default | accepted | low |
-| D-040 | token exchange built in rather than a custom grant | accepted | low |
+| D-039 | OID4VCI grants advertised by default | fixed | low |
+| D-040 | token exchange built in rather than a custom grant | fixed | low |
 | D-036 | a malformed request object is answered locally instead of through the client redirect | fixed | medium |
 | D-041 | untrusted-client errors are JSON instead of an HTML page | fixed | medium |
 | D-042 | JWKS key inventory differs (deployment keys) | accepted | low |
 | D-043 | RAR `authorization_details_types_supported` differs | accepted | low |
-| D-044 | encryption discovery members differ | accepted | low |
+| D-044 | encryption discovery members differ | open | low |
 | D-045 | challenge endpoint does not issue c_nonce for openid4vci | fixed | medium |
 | D-046 | unregistered `response_mode` answered `invalid_request` instead of `unsupported_response_mode` | fixed | low |
+| D-047 | CIBA request and grant eligibility | open | high |
+| D-048 | authorization POST content-type error rendering | open | low |
+
+> **Scope review after 54d7480:** the user requires full functionality and behaviour parity.
+> Historical “accepted” decisions below do not authorize omitted capabilities. The table
+> above and [ACCEPTED-DIFF-REVIEW.md](ACCEPTED-DIFF-REVIEW.md) supersede those decisions.
+> D-012/020/021/022 are being implemented; D-024/025/044 remain open. Only deployment
+> key material (D-042) and configured RAR type names (D-043) remain accepted.
+> D-023/039/040 have local fixes with regression tests; no claim of upstream-complete
+> compatibility follows from these status changes.
 
 ---
 
@@ -221,6 +231,8 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
   `feature switches can be disabled and shape the metadata` (`config_file_wbtest.mbt`).
 
 ## D-012 — Feature defaults are all-on, upstream's are opt-in
+
+> **Current decision:** Local revision: supported feature defaults now follow v9.16.1; explicit all_enabled test/demo profiles preserve extension coverage. Added claimsParameter/clientCredentials/devInteractions/jwtResponseModes/requestObjects/resourceIndicators/RAR switches and opt-in tokenExchange. Full cross-feature semantics still need comparison; this entry remains in-progress.
 
 - **Upstream** (`defaults.js#features`): most features default to `enabled: false` (ciba,
   introspection, revocation, deviceFlow, registration, registrationManagement, encryption,
@@ -646,6 +658,8 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 
 ## D-020 — Access tokens default to JWT instead of opaque
 
+> **Current decision:** Local revision: Formats::default now selects opaque; tests and demo deployments requesting JWT do so explicitly. Per-resource format selection and customizers remain open.
+
 - **Upstream** (`lib/models/formats/index.js`, `lib/models/formats/opaque.js`): an Access
   Token without a resource-server `accessTokenFormat` is opaque (`token.resourceServer?.accessTokenFormat ?? 'opaque'`).
 - **MoonOIDC**: `Provider::new(formats~)` / configuration `formats.accessToken` supports
@@ -661,6 +675,8 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 ---
 
 ## D-021 — Attestation client auth uses registered client keys and a local challenge secret
+
+> **Current decision:** Local revision: Provider::new accepts attestation_key_resolver, attestation_validator and a shared 32-byte challenge_secret; JSON uses base64url challengeSecret. Attestation challenge error responses carry a fresh challenge header. Complete algorithm and request-context mapping is still open.
 
 - **Upstream** (`lib/shared/attest_client_auth.js`, `lib/shared/client_auth.js`,
   `lib/helpers/challenge.js`, `lib/provider.js`): `features.attestClientAuth` accepts a
@@ -689,6 +705,8 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 
 ## D-022 — Client ID Metadata Document host cache and hooks
 
+> **Current decision:** Local revision: metadata clients have a separate expiring two-generation cache, max-age/Expires handling, cacheDuration bounds, allow_fetch/allow_client hooks, and host-side serialization of successful concurrent fetches. Failed-fetch coalescing and complete request-context/error mapping still require upstream comparison.
+
 - **Upstream** (`lib/helpers/client_id_metadata_document.js`): documents are cached in an
   LRU bounded at 100 entries with a lifetime parsed from `Cache-Control: max-age` or
   `Expires` clamped to the configured `cacheDuration` (default 30s..86400s), with
@@ -707,6 +725,8 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 
 ## D-023 — extraParams accepts null placeholders in JSON configuration
 
+> **Current decision:** Local fix: Provider::new(extra_param_validators~) accepts typed validators with the full AuthorizationRequest, optional value and Client. Validators run for absent values too and return OAuthError through the trusted authorization error path. JSON remains names/null entries, as functions are supplied programmatically.
+
 - **Upstream** (`defaults.js#extraParams`): `extraParams` is a Set or object of
   per-parameter validator functions.
 - **MoonOIDC**: `Provider::new(extra_params~)` takes configured names (no validator
@@ -720,6 +740,8 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 ---
 
 ## D-024 — Host-owned network, keys, views and static model surfaces
+
+> **Current decision:** Scope decision: reopened. Host-owned I/O is a valid architectural boundary only when equivalent callbacks and working integration hosts exist. Missing algorithms, self-signed mTLS, adapter-backed models, resource metadata callbacks, mutable model APIs, event coverage and signed-cookie options are implementation work, not accepted exclusions.
 
 - **Upstream** exposes callback hooks and model classes for several host concerns:
   `configuration.jwks` / `fetch`, `interactions.url`, `features.mTLS` certificate
@@ -764,6 +786,8 @@ These are known unknowns that need a measurement before they can become entries:
 ---
 
 ## D-025 — Interaction results use a flattened host-shaped value
+
+> **Current decision:** Scope decision: typed field layout may differ, but upstream login.remember, login.ts and consent.grantId semantics and top-level merge semantics require equivalent support. Current flattened value is insufficient; reopened.
 
 - **Upstream** (`types/provider.d.ts#interactionResult`): a result is a nested object
   `{ login: { accountId, remember, ts, acr, amr }, consent: { grantId }, error,
@@ -1075,6 +1099,8 @@ rather than by reading source alone.
 
 ## D-039 — OID4VCI grants are advertised by default
 
+> **Current decision:** Local fix: openid4vci defaults off, and its grant/credential metadata is not published by a default provider. The demo opts in explicitly. Its enabled experimental profile still requires the broader P5 comparison.
+
 - **Upstream** (`lib/helpers/features.js#EXPERIMENTS`): `openid4vci` is an experimental
   feature that is off unless a deployment enables it, so `pre-authorized_code` does not
   appear in `grant_types_supported` by default.
@@ -1091,6 +1117,8 @@ rather than by reading source alone.
 ---
 
 ## D-040 — Token exchange is a built-in grant rather than a custom one
+
+> **Current decision:** Local fix: tokenExchange is an opt-in MoonOIDC extension, disabled by default. Default discovery omits it and the token endpoint refuses it with unsupported_grant_type. Existing extension tests/demo enable it explicitly; upstream custom grant registration remains available.
 
 - **Upstream** (`types/oidc-provider-tests.ts`, `lib/actions/grants/`): v9.16.1 has six
   grant handlers and no RFC 8693 handler; token exchange appears only as a
@@ -1154,6 +1182,8 @@ rather than by reading source alone.
 
 ## D-044 — Encryption discovery members differ
 
+> **Current decision:** Scope decision: reopened. Deployment-specific inventory is acceptable only under equivalent configured supported algorithms; a narrower algorithm implementation cannot be relabelled a deployment difference.
+
 - **Upstream**: the reference host enables `encryption`, publishing the algorithm members
   for its example configuration.
 - **MoonOIDC** (`jwe.mbt`, `config_part2.mbt`): publishes the encryption members for the
@@ -1214,3 +1244,24 @@ rather than by reading source alone.
   `s46_wbtest.mbt` were updated to the upstream error code.
 - **Evidence**: `upstream_mirror_wbtest.mbt` (`migrated upstream: api registerResponseMode
   renders success and error results`); suite 485/485.
+
+## D-047 — CIBA request and grant eligibility
+
+- Observed in the new bilateral run using `tests/differential/upstream/moonoidc.json`.
+- The public `diff-web` client has no CIBA grant registered. The reference returns
+  400 invalid_request on the backchannel request and 400 unauthorized_client when
+  polling. MoonOIDC accepts the backchannel request and returns authorization_pending.
+- This is an implementation gap, not a deployment difference. Port the upstream
+  client metadata requirements and grant eligibility checks, then add a valid
+  asymmetrically authenticated CIBA client to exercise the successful path.
+- Evidence: `_build/accepted-bilateral/compare.json`, ciba.deployment_answer and
+  ciba.poll_answer. Scope is shared client schema, CIBA entry point and token dispatch.
+
+## D-048 — Authorization POST content-type error rendering
+
+- The fixed reference and MoonOIDC both return HTTP 400 for a non-form authorization
+  POST, but the reference returns an HTML error page whereas MoonOIDC returns JSON
+  invalid_request before the client has been trusted.
+- Evidence: `_build/accepted-bilateral/compare.json`, authorization.http_post_content_type.
+- Port the corresponding untrusted input/error renderer rather than suppressing
+  the observation or classifying it as deployment data.

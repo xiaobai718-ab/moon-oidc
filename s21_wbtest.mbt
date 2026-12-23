@@ -10,6 +10,8 @@ fn session_bound_engine(now : Ref[Int64], bound : Bool) -> AuthorizationServer {
     "https://id.example.com",
     [demo_client()],
     session_bound_tokens=bound,
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   AuthorizationServer::new(
     provider,

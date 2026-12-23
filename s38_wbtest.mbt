@@ -94,6 +94,8 @@ test "a wrapped request object is bound to its key and its algorithm list" {
     "https://id.example.com",
     [demo_client()],
     request_object_encryption=true,
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   guard provider.metadata()
     is { "request_object_encryption_alg_values_supported": Array(items), .. } else {

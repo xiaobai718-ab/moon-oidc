@@ -16,6 +16,8 @@ fn resource_engine(
     // issueRefreshToken skips refresh tokens for audience-bound grants, so the
     // deployment opts in explicitly (lib/helpers/defaults.js#issueRefreshToken).
     issue_refresh_token=Some(_facts => true),
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   AuthorizationServer::new(
     provider,
@@ -181,16 +183,24 @@ test "a refresh cannot move to another resource" {
 
 ///|
 test "the configuration lists the accepted resources" {
-  let provider = Provider::new("https://id.example.com", [demo_client()], resources=[
-    "https://api.example.com",
-  ]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    resources=["https://api.example.com"],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   assert_true(provider.accepts_resource("https://api.example.com"))
   assert_false(provider.accepts_resource("https://other.example.com"))
   // A resource indicator has to be an absolute URI without a fragment.
   assert_true(
-    Provider::new("https://id.example.com", [demo_client()], resources=[
-      "https://api.example.com#frag",
-    ])
+    Provider::new(
+      "https://id.example.com",
+      [demo_client()],
+      resources=["https://api.example.com#frag"],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
     is Err(InvalidConfig(_)),
   )
 }
@@ -260,6 +270,8 @@ fn two_resource_engine(
     [demo_client(), confidential_client()],
     resources=["https://api.example.com", "https://b.example.com"],
     issue_refresh_token=Some(_facts => true),
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   AuthorizationServer::new(
     provider,

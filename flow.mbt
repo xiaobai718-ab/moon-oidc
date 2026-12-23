@@ -457,9 +457,13 @@ pub fn AuthorizationServer::authorize(
   }
   // OIDC Core 5.5: the requested claims are checked here, so a malformed parameter is a
   // request error, and then travel with the grant that shapes the ID Token.
-  let raw_claims = match claims {
-    Some(raw) => Some(raw)
-    None => request.claims
+  let raw_claims = if !self.provider.features().claims_parameter() {
+    None
+  } else {
+    match claims {
+      Some(raw) => Some(raw)
+      None => request.claims
+    }
   }
   // OIDC Client Registration 2: `acr_values` and the client's
   // `default_acr_values` are merged into the requested ID Token `acr` claim.

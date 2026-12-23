@@ -9,9 +9,13 @@ test "response_types default to the upstream set and are validated" {
   ])
   // Part order and duplicates inside one value do not matter; the stored form
   // is canonical.
-  let configured = Provider::new("https://id.example.com", [], response_types=[
-    "id_token code", "code token", "code code",
-  ]).unwrap()
+  let configured = Provider::new(
+    "https://id.example.com",
+    [],
+    response_types=["id_token code", "code token", "code code"],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   assert_eq(configured.response_types(), ["code id_token", "code token", "code"])
   // A bare token, `none` combined with anything, and an unknown part are
   // refused at configuration time.
@@ -24,7 +28,13 @@ test "response_types default to the upstream set and are validated" {
       ["code", "none id_token"],
     ] {
     assert_true(
-      Provider::new("https://id.example.com", [], response_types=bad)
+      Provider::new(
+        "https://id.example.com",
+        [],
+        response_types=bad,
+        features=Features::all_enabled(),
+        formats=Formats::new(access_token=Some("jwt")).unwrap(),
+      )
       is Err(InvalidConfig(_)),
     )
   }
@@ -84,7 +94,12 @@ test "response_types drive discovery, the grant list and the authorize check" {
 ///|
 test "a client may only request response types it and the deployment allow" {
   let client = { ..demo_client(), response_types: ["code"], }
-  let scoped = Provider::new("https://id.example.com", [client]).unwrap()
+  let scoped = Provider::new(
+    "https://id.example.com",
+    [client],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   assert_true(
     scoped.validate_authorization({
       ..valid_request(),
@@ -99,9 +114,12 @@ test "a client may only request response types it and the deployment allow" {
   // A client naming a response type the deployment did not configure is
   // refused at configuration time.
   assert_true(
-    Provider::new("https://id.example.com", [
-      { ..demo_client(), response_types: ["code token"], },
-    ])
+    Provider::new(
+      "https://id.example.com",
+      [{ ..demo_client(), response_types: ["code token"], }],
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
+    )
     is Err(InvalidClient("demo-web")),
   )
 }
@@ -132,9 +150,13 @@ test "registration normalizes response_types against the supported set" {
   )
   // A registered client keeps its subset through the store round trip, and the
   // deployment refuses a stored client whose response type it does not serve.
-  let provider = Provider::new("https://id.example.com", [], response_types=[
-    "code", "code id_token",
-  ]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [],
+    response_types=["code", "code id_token"],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   provider
   .register_dynamic_client(parsed, registration_token_hash("token"))
   .unwrap()

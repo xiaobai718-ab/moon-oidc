@@ -156,22 +156,43 @@ async fn fetch_registration_document(
   url : String,
   max_bytes~ : Int32 = 65536,
 ) -> Result[String, String] noraise {
+  match fetch_registration_response(url, max_bytes~) {
+    Ok((text, _)) => Ok(text)
+    Err(reason) => Err(reason)
+  }
+}
+
+///|
+async fn fetch_registration_response(
+  url : String,
+  max_bytes~ : Int32 = 65536,
+) -> Result[(String, Map[@http.CaseInsensitiveString, String]), String] noraise {
   guard url.has_prefix("https://") && !url.contains("#") else {
     return Err("is not an https URL")
   }
-  let (header, body) = @http.get(url) catch {
+  let (header, body) = @http.get(url, headers={ "Accept": "application/json" }) catch {
     _ => return Err("could not be reached")
   }
   if header.code != 200 {
     return Err("answered " + header.code.to_string())
   }
   let text = body.text() catch { _ => return Err("could not be read") }
-  guard max_bytes <= 0 || text.length() <= max_bytes else {
+  guard max_bytes <= 0 || @utf8.encode(text).length() <= max_bytes else {
     return Err("is larger than the allowed limit")
   }
   guard !text.is_empty() else { return Err("was empty") }
-  Ok(text)
+  Ok((text, header.headers))
 }
+
+///|
+struct MetadataDocumentFetch {
+  lock : @async.Mutex
+  mut waiters : Int32
+  mut complete : Bool
+}
+
+///|
+let metadata_document_locks : Map[String, MetadataDocumentFetch] = Map([])
 
 ///|
 /// OAuth Client ID Metadata Document (draft-03): when a client_id is an https
@@ -188,17 +209,39 @@ async fn ensure_client_id_metadata_client(
   if !provider.features().client_id_metadata_document() {
     return
   }
-  if !@oidc.is_valid_client_id_url(client_id) || client_id == provider.issuer() {
+  if !provider.metadata_document_fetch_allowed(client_id) {
     return
   }
-  let text = match
-    fetch_registration_document(
+  let pending = metadata_document_locks.get_or_init(client_id, () => {
+    lock: @async.Mutex::Mutex(),
+    waiters: 0,
+    complete: false,
+  })
+  pending.waiters += 1
+  pending.lock.acquire()
+  defer {
+    pending.complete = true
+    pending.waiters -= 1
+    pending.lock.release()
+    if pending.waiters == 0 {
+      metadata_document_locks.remove(client_id)
+    }
+  }
+  if pending.complete {
+    return
+  }
+  // Another request may have filled the cache while this request was waiting.
+  if provider.client(client_id) is Some(_) {
+    return
+  }
+  let (text, headers) = match
+    fetch_registration_response(
       client_id,
       max_bytes=provider.fetch_response_body_limit(
         "client_id metadata document",
       ),
     ) {
-    Ok(text) => text
+    Ok(response) => response
     Err(_) => return
   }
   let json = @json.parse(text) catch { _ => return }
@@ -224,15 +267,12 @@ async fn ensure_client_id_metadata_client(
     Ok(parsed) => parsed
     Err(_) => return
   }
-  let registration : @oidc.ClientRegistration = {
-    client: parsed.client,
-    metadata: parsed.metadata,
-  }
-  ignore(
-    provider.register_dynamic_client(
-      registration,
-      registration_secret_hash(random_id()),
-    ),
+  // Metadata-discovered clients are ephemeral, with HTTP expiry and bounded LRU;
+  // they must never be persisted as indefinitely registered clients.
+  provider.cache_metadata_document_client(
+    parsed.client,
+    cache_control=headers.get("Cache-Control"),
+    expires=headers.get("Expires"),
   )
 }
 

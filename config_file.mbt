@@ -209,7 +209,10 @@ fn parse_features(fields : Map[String, Json]) -> Result[Features, ConfigError] {
     "userinfo", "introspection", "revocation", "deviceFlow", "ciba", "pushedAuthorizationRequests",
     "registration", "registrationManagement", "rpInitiatedLogout", "backchannelLogout",
     "jwtUserinfo", "jwtIntrospection", "webMessageResponseMode", "attestClientAuth",
-    "clientIdMetadataDocument", "openid4vci", "richAuthorizationRequests",
+    "clientIdMetadataDocument", "openid4vci", "claimsParameter", "clientCredentials",
+    "devInteractions", "dPoP", "encryption", "fapi", "jwtResponseModes", "requestObjects",
+    "resourceIndicators", "richAuthorizationRequests", "rpMetadataChoices", "externalSigningSupport",
+    "tokenExchange",
   ]
   for name, _ in table {
     guard known.contains(name) else {
@@ -312,6 +315,58 @@ fn parse_features(fields : Map[String, Json]) -> Result[Features, ConfigError] {
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  let claims_parameter = match read("claimsParameter") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let client_credentials = match read("clientCredentials") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let dev_interactions = match read("devInteractions") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let dpop = match read("dPoP") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let encryption = match read("encryption") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let fapi = match read("fapi") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let jwt_response_modes = match read("jwtResponseModes") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let request_objects = match read("requestObjects") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let resource_indicators = match read("resourceIndicators") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let rich_authorization_requests = match read("richAuthorizationRequests") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let rp_metadata_choices = match read("rpMetadataChoices") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let external_signing_support = match read("externalSigningSupport") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let token_exchange = match read("tokenExchange") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
   match
     Features::new(
       userinfo~,
@@ -332,6 +387,19 @@ fn parse_features(fields : Map[String, Json]) -> Result[Features, ConfigError] {
       attest_additional_security_signal=Some(attest_additional_security_signal),
       client_id_metadata_document~,
       openid4vci~,
+      claims_parameter~,
+      client_credentials~,
+      dev_interactions~,
+      dpop~,
+      encryption~,
+      fapi~,
+      jwt_response_modes~,
+      request_objects~,
+      resource_indicators~,
+      rich_authorization_requests~,
+      rp_metadata_choices~,
+      external_signing_support~,
+      token_exchange~,
     ) {
     Ok(features) => Ok(features)
     Err(reason) => Err(InvalidConfig(reason))
@@ -1166,6 +1234,29 @@ pub fn load_config(
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  // JSON has no Buffer type: base64url is the wire representation of the same
+  // 32-byte upstream challengeSecret. Programmatic hosts supply Bytes directly.
+  let raw_challenge_secret = match fields.get("challengeSecret") {
+    Some(value) => Some(value)
+    None => fields.get("challenge_secret")
+  }
+  let challenge_secret = match raw_challenge_secret {
+    None => None
+    Some(String(value)) => {
+      let secret = decode_b64url(value) catch {
+        _ =>
+          return Err(
+            InvalidConfig("challengeSecret must be base64url-encoded bytes"),
+          )
+      }
+      if secret.length() != 32 {
+        return Err(InvalidConfig("challengeSecret must be exactly 32 bytes"))
+      }
+      Some(secret)
+    }
+    Some(_) =>
+      return Err(InvalidConfig("challengeSecret must be a base64url string"))
+  }
   let clock_tolerance : Int64 = match fields.get("clockTolerance") {
     None =>
       match fields.get("clock_tolerance") {
@@ -1383,6 +1474,7 @@ pub fn load_config(
               )
             None => ()
           }
+        Some(True) | Some(False) => ()
         Some(_) =>
           return Err(
             InvalidConfig(
@@ -1392,6 +1484,49 @@ pub fn load_config(
         None => ()
       }
     _ => ()
+  }
+  let metadata_document_policy = match fields.get("features") {
+    Some(Object(features)) =>
+      match features.get("clientIdMetadataDocument") {
+        Some(Object(feature)) =>
+          match feature.get("cacheDuration") {
+            Some(Object(bounds)) => {
+              let min = match bounds.get("min") {
+                None => 30L
+                Some(Number(n, ..)) if n >= 0.0 &&
+                  n == n.round() &&
+                  n < 2147483647.0 => n.to_int64()
+                _ =>
+                  return Err(
+                    InvalidConfig(
+                      "cacheDuration.min must be a non-negative integer",
+                    ),
+                  )
+              }
+              let max = match bounds.get("max") {
+                None => 86400L
+                Some(Number(n, ..)) if n >= 0.0 &&
+                  n == n.round() &&
+                  n < 2147483647.0 => n.to_int64()
+                _ =>
+                  return Err(
+                    InvalidConfig(
+                      "cacheDuration.max must be a non-negative integer",
+                    ),
+                  )
+              }
+              match
+                MetadataDocumentPolicy::new(min_duration=min, max_duration=max) {
+                Ok(policy) => policy
+                Err(reason) => return Err(InvalidConfig(reason))
+              }
+            }
+            None => MetadataDocumentPolicy::default()
+            _ => return Err(InvalidConfig("cacheDuration must be an object"))
+          }
+        _ => MetadataDocumentPolicy::default()
+      }
+    _ => MetadataDocumentPolicy::default()
   }
   let provider = match
     Provider::new(
@@ -1425,6 +1560,8 @@ pub fn load_config(
       formats~,
       enabled_jwa~,
       extra_params~,
+      challenge_secret~,
+      metadata_document_policy~,
       clock_tolerance~,
       client_auth_methods~,
       scopes~,

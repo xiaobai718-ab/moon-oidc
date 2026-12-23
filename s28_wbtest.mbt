@@ -49,16 +49,22 @@ fn sd_jwt_engine(now : Ref[Int64]) -> (AuthorizationServer, KeyRecord) raise {
   let count = Ref(0)
   let issuer_key = generate_key("sd-issuer", 1000L)
   let signing = issuer_key.private_key()
-  let provider = Provider::new("https://id.example.com", [demo_client()], credentials=[
-    {
-      id: "identity",
-      vct: "https://id.example.com/credential/identity",
-      scope: "openid",
-      claims: ["profile"],
-      selective: ["name"],
-      doc_type: "",
-    },
-  ]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    credentials=[
+      {
+        id: "identity",
+        vct: "https://id.example.com/credential/identity",
+        scope: "openid",
+        claims: ["profile"],
+        selective: ["name"],
+        doc_type: "",
+      },
+    ],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let engine = AuthorizationServer::new(
     provider,
     accounts=test_accounts(),

@@ -7,6 +7,11 @@ pub fn AuthorizationServer::open_request_object(
   self : AuthorizationServer,
   value : String,
 ) -> Result[String, OAuthError] {
+  guard self.provider.features().request_objects() else {
+    return Err(
+      oauth_error("request_not_supported", "Request objects are not enabled"),
+    )
+  }
   let parts = value.split(".").collect()
   match parts.length() {
     3 => Ok(value)

@@ -27,11 +27,15 @@ test "discovery publishes upstream boolean and endpoint-auth members" {
 
 ///|
 test "disabled backchannel logout leaves discovery and refuses logout tokens" {
-  let features = Features::new(backchannel_logout=Some(false)).unwrap()
+  let features = Features::new(
+    base=Features::all_enabled(),
+    backchannel_logout=Some(false),
+  ).unwrap()
   let provider = Provider::new(
     "https://id.example.com",
     [demo_client()],
     features~,
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   guard provider.metadata() is Object(fields) else { fail("expected metadata") }
   assert_false(fields.contains("backchannel_logout_supported"))

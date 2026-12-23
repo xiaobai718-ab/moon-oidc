@@ -14,16 +14,22 @@ fn mdoc_engine(
   let count = Ref(0)
   let issuer_key = generate_key("mdoc-issuer", 1000L)
   let signing = issuer_key.private_key()
-  let provider = Provider::new("https://id.example.com", [demo_client()], credentials=[
-    {
-      id: "identity",
-      vct: "",
-      scope: "openid",
-      claims: ["profile"],
-      selective: [],
-      doc_type: "org.iso.18013.5.1.mDL",
-    },
-  ]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    credentials=[
+      {
+        id: "identity",
+        vct: "",
+        scope: "openid",
+        claims: ["profile"],
+        selective: [],
+        doc_type: "org.iso.18013.5.1.mDL",
+      },
+    ],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let engine = AuthorizationServer::new(
     provider,
     accounts=test_accounts(),

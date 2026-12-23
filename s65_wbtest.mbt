@@ -47,9 +47,13 @@ fn s65_id_token_claims(tokens : Json) -> Map[String, Json] raise {
 ///|
 test "acr_values and default_acr_values select the released acr claim" {
   let issuer = "https://id.example.com"
-  let provider = Provider::new(issuer, [demo_client()], acr_values=[
-    "urn:mace:silver", "urn:mace:bronze",
-  ]).unwrap()
+  let provider = Provider::new(
+    issuer,
+    [demo_client()],
+    acr_values=["urn:mace:silver", "urn:mace:bronze"],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let count = Ref(0)
   let engine = AuthorizationServer::new(
     provider,
@@ -107,9 +111,13 @@ test "acr_values and default_acr_values select the released acr claim" {
     ..demo_client(),
     default_acr_values: ["urn:mace:silver"],
   }
-  let default_provider = Provider::new(issuer, [default_client], acr_values=[
-    "urn:mace:silver",
-  ]).unwrap()
+  let default_provider = Provider::new(
+    issuer,
+    [default_client],
+    acr_values=["urn:mace:silver"],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let default_count = Ref(0)
   let default_engine = AuthorizationServer::new(
     default_provider,
@@ -140,7 +148,12 @@ test "acr_values and default_acr_values select the released acr claim" {
 
 ///|
 test "interactionResult merges submissions and interactionFinished completes" {
-  let provider = Provider::new("https://id.example.com", [demo_client()]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let count = Ref(0)
   let engine = AuthorizationServer::new(
     provider,
@@ -228,7 +241,12 @@ test "interactionResult merges submissions and interactionFinished completes" {
 
 ///|
 test "lifecycle events cover authorization, interaction saved and grants" {
-  let provider = Provider::new("https://id.example.com", [demo_client()]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let seen : Array[String] = []
   ignore(
     provider
@@ -283,7 +301,12 @@ test "opaque access tokens report access_token.saved" {
     access_token=Some("opaque"),
     bits_of_opaque_randomness=Some(384),
   ).unwrap()
-  let provider = Provider::new("https://id.example.com", [client], formats~).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [client],
+    formats~,
+    features=Features::all_enabled(),
+  ).unwrap()
   let saved = Ref(0)
   let issued = Ref(0)
   ignore(

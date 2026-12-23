@@ -187,6 +187,8 @@ test "a missing client_id or redirect_uri stays local" {
     "https://id.example.com",
     [demo_client()],
     allow_omitting_single_registered_redirect_uri=false,
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   let strict = AuthorizationServer::new(
     strict_provider,

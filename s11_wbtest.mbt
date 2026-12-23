@@ -11,6 +11,8 @@ fn mtls_engine(now : Ref[Int64], bound : Bool) -> AuthorizationServer {
     [demo_client(), confidential_client()],
     trust_proxy_client_cert=true,
     certificate_bound_access_tokens=bound,
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   AuthorizationServer::new(
     provider,
@@ -133,6 +135,8 @@ test "certificate binding without a trusted proxy is refused" {
       "https://id.example.com",
       [demo_client()],
       certificate_bound_access_tokens=true,
+      features=Features::all_enabled(),
+      formats=Formats::new(access_token=Some("jwt")).unwrap(),
     )
     is Err(InvalidConfig(_)),
   )
@@ -140,7 +144,12 @@ test "certificate binding without a trusted proxy is refused" {
 
 ///|
 test "metadata publishes certificate-bound tokens only when enforced" {
-  let base = Provider::new("https://id.example.com", [demo_client()]).unwrap()
+  let base = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   assert_false(
     base.metadata() is { "tls_client_certificate_bound_access_tokens": _, .. },
   )

@@ -23,9 +23,12 @@ test "clockTolerance is configurable and bounds assertion skew" {
     #| "clients": [], "users": []}
   assert_true(load_config(negative, None) is Err(InvalidConfig(_)))
   // Secret JWT assertions: an exp inside the tolerance is accepted; outside it is not.
-  let provider = Provider::new("https://id.example.com", [
-    client_secret_jwt_client(),
-  ]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [client_secret_jwt_client()],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   let audience = "https://id.example.com/token"
   let now = 1000L
   let inside = hs256_assertion(
@@ -46,6 +49,8 @@ test "clockTolerance is configurable and bounds assertion skew" {
     "https://id.example.com",
     [client_secret_jwt_client()],
     clock_tolerance=0L,
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   let inside_strict = hs256_assertion(
     assertion_claims(
@@ -131,6 +136,8 @@ test "scopes and claims mapping configure discovery and released claims" {
     [demo_client()],
     claims=Some({ "openid": ["sub"], "profile": ["email"] }),
     global_claims=Some([]),
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   let engine = AuthorizationServer::new(
     account_provider,
@@ -162,10 +169,17 @@ test "clientBasedCORS callback replaces the default origin policy" {
       ignore(client)
       origin == "https://allowed.example"
     }),
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   assert_true(provider.allows_cors_origin("https://allowed.example", client))
   assert_false(provider.allows_cors_origin("http://127.0.0.1:8080", client))
-  let default_provider = Provider::new("https://id.example.com", [client]).unwrap()
+  let default_provider = Provider::new(
+    "https://id.example.com",
+    [client],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   assert_true(
     default_provider.allows_cors_origin("http://127.0.0.1:8080", client),
   )
@@ -203,7 +217,12 @@ test "claims parameter value and values filter the released claims" {
 
 ///|
 test "authorization resume route path is exposed" {
-  let provider = Provider::new("https://id.example.com", [demo_client()]).unwrap()
+  let provider = Provider::new(
+    "https://id.example.com",
+    [demo_client()],
+    features=Features::all_enabled(),
+    formats=Formats::new(access_token=Some("jwt")).unwrap(),
+  ).unwrap()
   assert_eq(provider.path_for("resume", uid=Some("uid-1")), Some("/auth/uid-1"))
   assert_eq(
     provider.url_for("authorization_resume", uid=Some("uid-1")),
