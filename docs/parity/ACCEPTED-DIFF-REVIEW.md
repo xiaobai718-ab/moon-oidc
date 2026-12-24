@@ -55,3 +55,17 @@ CBC-HMAC content-encryption families, plus ECDH-ES for encrypted request objects
 remaining upstream encryption surface (the full JWE key-management algorithm matrix and
 the per-algorithm discovery members that flow from it) is still open and is recorded in
 `docs/parity/DIVERGENCES.md#D-044`, not claimed as complete.
+## Registry reclassification (92 verified / 30 partial)
+
+The parity registry is a capability count, not a completion percentage. A capability is
+`verified` only when the fixed upstream baseline was actually compared (a bilateral
+differential observation or a migrated upstream test) and no concrete implementation gap
+remains named. A capability whose `docs/parity/capabilities-details.json` `remaining` field
+names a concrete missing behaviour (not merely "differential comparison with upstream")
+is `partial` — implemented for a subset of the upstream surface with the gap published.
+
+The current split is 92 `verified` / 30 `partial` (see `docs/parity/PARITY.md`). The 30
+`partial` capabilities are the ones whose `remaining` names a real gap; the rule that
+produces them is: drop pure "compare X / X parity" boilerplate and keep the entries that
+name a missing feature. This split supersedes the earlier 122-`verified` over-count and is
+maintained by `moon run tools/parity_report.mbtx --check`.
