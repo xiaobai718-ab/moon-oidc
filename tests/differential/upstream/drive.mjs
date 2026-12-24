@@ -188,9 +188,19 @@ function authorizeUrl(base, redirectUri, extra = [], clientId = 'diff-web') {
 async function obtainCode(base, jar, { redirectUri = REDIRECT, extra = [] } = {}) {
   // A restart is retried with a fresh browser jar: upstream's devInteractions resume
   // route is single-use, so a stale interaction cookie would otherwise be reused.
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const result = await walk(base, jar, redirectUri, extra);
-    if (result.note !== 'restart') return result;
+  // The resume route also intermittently stalls (never sends headers), which is a
+  // reference-server quirk rather than a protocol divergence, so a stalled attempt
+  // is retried the same way instead of aborting the whole report.
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const attemptJar = attempt === 0 ? jar : new Jar();
+    try {
+      const result = await walk(base, attemptJar, redirectUri, extra);
+      if (result.note !== 'restart') return result;
+    } catch (error) {
+      if (attempt === 3) {
+        return { code: '', params: new Map(), note: `interaction failed: ${error.name}` };
+      }
+    }
   }
   return { code: '', params: new Map(), note: 'upstream resume kept failing' };
 }
