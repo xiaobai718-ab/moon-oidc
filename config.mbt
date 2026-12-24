@@ -1136,12 +1136,11 @@ pub fn Provider::metadata(self : Provider) -> Json {
     grants.push(name)
   }
   fields["grant_types_supported"] = Json::array(grants.map(Json::string))
-  // Upstream lib/actions/discovery.js: rich authorization request types.
-  if !self.rar_types.is_empty() {
-    fields["authorization_details_types_supported"] = Json::array(
-      self.rar_types.map(Json::string),
-    )
-  }
+  // Upstream lib/actions/discovery.js: when richAuthorizationRequests is enabled
+  // the member is emitted even with no configured types (as an empty array).
+  fields["authorization_details_types_supported"] = Json::array(
+    self.rar_types.map(Json::string),
+  )
   if features.attest_client_auth() {
     fields["challenge_endpoint"] = Json::string(
       self.issuer + routes.challenge(),

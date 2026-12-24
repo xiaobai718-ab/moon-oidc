@@ -5,6 +5,7 @@
   "subject_types": ["public", "pairwise"],
   "pairwise_identifier": { "salt": "diff-pepper" },
   "cookies": { "long": { "sameSite": "None" } },
+  "features": { "openid4vci": false },
   "clients": [
     {
       "client_id": "diff-web",

@@ -51,7 +51,7 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 | D-036 | a malformed request object is answered locally instead of through the client redirect | fixed | medium |
 | D-041 | untrusted-client errors are JSON instead of an HTML page | fixed | medium |
 | D-042 | JWKS key inventory differs (deployment keys) | accepted | low |
-| D-043 | RAR `authorization_details_types_supported` differs | accepted | low |
+| D-043 | RAR `authorization_details_types_supported` differs | fixed | low |
 | D-044 | encryption discovery members differ | accepted | low |
 | D-045 | challenge endpoint does not issue c_nonce for openid4vci | fixed | medium |
 | D-046 | unregistered `response_mode` answered `invalid_request` instead of `unsupported_response_mode` | fixed | low |
@@ -1085,7 +1085,9 @@ rather than by reading source alone.
 - **Decision**: accepted, and the same shape as D-012 (this build defaults implemented
   features on rather than following upstream's opt-in defaults). The grant is only
   advertised because the capability is implemented; a deployment that wants upstream's
-  surface sets `"features": {"openid4vci": false}`.
+  surface sets `"features": {"openid4vci": false}` — which is what
+  `tests/differential/upstream/moonoidc.json` now does so the bilateral discovery
+  surfaces agree on the grant list.
 - **Not a divergence**: `token_exchange` is likewise advertised because this build
   implements RFC 8693 as a built-in grant, while upstream v9.16.1 ships it only as a
   `registerGrantType` example (see D-040).
@@ -1142,15 +1144,16 @@ rather than by reading source alone.
 
 ## D-043 — RAR `authorization_details_types_supported` differs
 
-- **Upstream**: the reference host config defines no `authorization_details_types`, so the
-  discovery member is absent.
-- **MoonOIDC** (`config.mbt`, `flow.mbt`): rich authorization requests are on by default
-  and publish the deployment's configured `authorization_details_types`.
-- **How observed**: bilateral run — the discovery member differs.
-- **Decision**: accepted — both sides implement RAR; the member reflects deployment
-  configuration, not a behaviour difference. The differential harness can align the two
-  configs (declare the same types, or none) to make the observation agree; no engine
-  change.
+- **Upstream** (`lib/actions/discovery.js`): when `richAuthorizationRequests.enabled` the
+  member is emitted as `Object.keys(types)`, so with no configured types it is an empty
+  array (`[]`), not absent.
+- **MoonOIDC** (`config.mbt`): rich authorization requests are on by default, but the
+  member was only emitted when at least one type was configured, so the no-types case
+  omitted it.
+- **How observed**: bilateral run — the `discovery.metadata` `members` list differed.
+- **Decision**: fixed — `config.mbt` now always emits
+  `authorization_details_types_supported` (an empty array when no types are configured),
+  matching upstream's emission rule. The value still reflects deployment configuration.
 
 ---
 
