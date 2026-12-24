@@ -339,9 +339,10 @@ test "the backchannel endpoint refuses a client without the CIBA grant" {
       "urn:openid:params:grant-type:ciba is not allowed for this client",
     ),
   )
-  // No request was created, so polling it reports a missing request, not a
-  // pending one (upstream `findGrantSource` -> InvalidGrant).
+  // Polling with a client that never registered the grant is refused before the
+  // request is even looked up (upstream token endpoint grantTypeAllowed check).
   assert_true(
-    engine.ciba_token("", "demo-web") is Err({ error: "invalid_grant", .. }),
+    engine.ciba_token("", "demo-web")
+    is Err({ error: "unauthorized_client", .. }),
   )
 }
