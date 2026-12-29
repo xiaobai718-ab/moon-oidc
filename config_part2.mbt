@@ -100,32 +100,27 @@ fn valid_client_auth(client : Client) -> Bool {
     Some(subject) => !subject.is_empty()
     None => false
   }
+  if client.jwt_secret is Some(_) && !has_jwt_secret {
+    return false
+  }
   match client.auth_method {
-    "none" =>
-      client.secret_hash is None &&
-      client.jwt_secret is None &&
-      client.tls_client_subject is None
+    "none" => client.secret_hash is None && client.tls_client_subject is None
     "client_secret_basic" | "client_secret_post" =>
-      has_password_hash &&
-      client.jwt_secret is None &&
-      client.tls_client_subject is None
+      has_password_hash && client.tls_client_subject is None
     "client_secret_jwt" =>
       client.secret_hash is None &&
       has_jwt_secret &&
       client.tls_client_subject is None
     "private_key_jwt" | "self_signed_tls_client_auth" =>
       client.secret_hash is None &&
-      client.jwt_secret is None &&
       !client.jose_public_keys().is_empty() &&
       client.jwks.all(valid_jwk) &&
       client.tls_client_subject is None
     "tls_client_auth" =>
       client.secret_hash is None &&
-      client.jwt_secret is None &&
       (has_tls_subject || client.tls_subject_selector is Some(_))
     "attest_jwt_client_auth" | "attest_jwt_client_auth_dpop" =>
       client.secret_hash is None &&
-      client.jwt_secret is None &&
       client.tls_client_subject is None &&
       client.jwks.all(valid_jwk)
     _ => false

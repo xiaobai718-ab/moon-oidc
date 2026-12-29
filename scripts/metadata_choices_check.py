@@ -53,13 +53,24 @@ def obtain(base, registered, secret=None):
     form = dict(grant_type='authorization_code', code=code, client_id=client_id,
         redirect_uri=redirect, code_verifier=verifier)
     if secret is not None:
-        form.update(client_assertion=assertion(secret, client_id, base),
-            client_assertion_type='urn:ietf:params:oauth:client-assertion-type:jwt-bearer')
-    status, body, _ = client.request('/token', form)
+        if registered['token_endpoint_auth_method'] == 'client_secret_post':
+            form['client_secret'] = secret
+        elif registered['token_endpoint_auth_method'] == 'client_secret_jwt':
+            form.update(client_assertion=assertion(secret, client_id, base),
+                client_assertion_type='urn:ietf:params:oauth:client-assertion-type:jwt-bearer')
+    headers = {}
+    if secret is not None and registered['token_endpoint_auth_method'] == 'client_secret_basic':
+        import base64
+        headers['Authorization'] = 'Basic ' + base64.b64encode((client_id + ':' + secret).encode()).decode()
+    status, body, _ = client.request('/token', form, headers)
     assert status == 200, (status, body)
     tokens = json.loads(body)
     jwks = json.loads(client.request('/jwks')[1])
-    assert verified(tokens['id_token'], jwks, registered['id_token_signed_response_alg'])['aud'] == client_id
+    id_token = tokens['id_token']
+    if registered.get('id_token_encrypted_response_alg'):
+        from authlib.jose import JsonWebEncryption
+        id_token = JsonWebEncryption().deserialize_compact(id_token, hashlib.sha256(secret.encode()).digest())['payload'].decode()
+    assert verified(id_token, jwks, registered['id_token_signed_response_alg'])['aud'] == client_id
     assert client.request('/me', headers={'Authorization': 'Bearer ' + tokens['access_token']})[0] == 200
 
 
@@ -121,6 +132,13 @@ def main():
                 assert status == 201 and jwt_client.get('client_secret'), (status, jwt_client)
                 obtain(base, jwt_client, jwt_client['client_secret'])
                 print('PASS negotiated client_secret_jwt receives a usable secret and authenticates its PKCE token exchange')
+                for method in ['client_secret_basic', 'client_secret_post', 'none']:
+                    status, encrypted_client = request_json(base, '/reg', dict(metadata,
+                        token_endpoint_auth_methods_supported=[method], id_token_encrypted_response_alg='dir',
+                        id_token_encrypted_response_enc='A256GCM'))
+                    assert status == 201 and encrypted_client.get('client_secret'), (method, status, encrypted_client)
+                    obtain(base, encrypted_client, encrypted_client['client_secret'])
+                print('PASS Basic, POST and none clients use their issued JOSE secret to decrypt the ID Token while retaining their registered authentication method')
             finally:
                 stop(proc)
 

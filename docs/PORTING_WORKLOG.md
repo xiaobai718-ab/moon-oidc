@@ -94,3 +94,13 @@
 - 真实测试发现注册记录和管理令牌原来没有进入 snapshot，服务重启后会丢失；现保存注册、轮换令牌及客户端元数据，恢复时先隔离校验全部记录再统一安装，注册/更新/删除在成功响应前持久化；CIMD 缓存不作为永久注册保存。
 - 定向20项回归通过（注册、JOSE、交互与原子恢复）。scripts/metadata_choices_check.py 真实HTTP四组检查通过：ES256协商+PKCE+独立验签、更新显式RS256优先且重启可用、非法偏好拒绝、协商client_secret_jwt并完成授权码交换。已接入CI。全量回归待统一执行；仍有尚未建模的客户端字段和回调边界，不能据此称全部元数据已等价。
 - CIBA 上一片最后 aud 数组修改已通过完整HTTP复验。
+
+### 加密 Request Object 与共享客户端密钥
+
+- 请求解密接入 RSA-OAEP/OAEP-256、dir、AES-KW/GCM-KW、ECDH-ES 及 wrapping 家族，共13种 key-management、6种内容算法；ECDH 支持 P-256/P-384/P-521。CLI 增加持久化 P-384/P-521 解密密钥，JWKS 只发布公钥。授权/PAR 传入客户端身份供对称解密使用；入口强制 encryption 开关与 enabledJWA allow-list。
+- 默认请求算法/内容列表改为固定上游的6/4项；额外算法显式配置。key-level helper按 kid/use/alg/key_ops/epk曲线选择私钥并尝试兼容候选；拒绝压缩和未知critical头。CIBA保持上游禁止加密请求对象的行为。
+- 实际独立测试发现Authlib P-521的65字节最小坐标编码可被固定上游JOSE解密，mooncred 0.9.0要求固定长度。vendor/jwe保留原运行时代码和Apache-2.0许可证，仅增加坐标补零后交原曲线点验证；原始protected header和tag不改写。原始跨库向量及tag篡改拒绝加入回归。不要修改.mooncakes中的忽略文件来冒充已交付修复。
+- scripts/request_encryption_check.py已实际通过126组合（RSA两种、ECDH四种×三曲线、对称七种，各六种enc），每组合走ES256内层JAR→登录→PKCE交换→独立验签ID Token→UserInfo，另有对称加密PAR流程；已接入CI。4项新增核心/兼容回归通过；原请求RSA/ECDH/元数据8项通过。
+- 共享secret不再被限制为client_secret_jwt专用：标准client_secret静态配置可同时支持Basic/POST认证及JOSE；哈希仅用于密码认证，原secret用于HMAC/对称JOSE。动态注册按Client.needsSecret语义为JOSE用途签发密钥，并在更新时保留可用的原密钥；Basic/POST仍校验注册方法与正确密码。29项相关配置/认证回归通过，扩展的真实注册+加密响应检查待本轮最终复验。
+- 8fae274快照的完整Native测试539/539通过。新增JWE和共享密钥后的最终完整测试尚未执行，不能沿用539数字代表最终树。
+- git fetch origin曾因Recv failure: Connection was reset失败；尚未集中推送，完成最终验证后重试远端同步。

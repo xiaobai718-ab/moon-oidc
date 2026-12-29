@@ -94,6 +94,9 @@ test "a wrapped request object is bound to its key and its algorithm list" {
     "https://id.example.com",
     [demo_client()],
     request_object_encryption=true,
+    enabled_jwa=EnabledJwa::new(
+      request_object_encryption_alg=Some(request_object_encryption_algs),
+    ).unwrap(),
     features=Features::all_enabled(),
     formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()

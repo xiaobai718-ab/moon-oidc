@@ -140,20 +140,26 @@ test "the deployment advertises request object encryption only when it can" {
     with_key.metadata()
     is {
       "request_object_encryption_alg_values_supported": [
-        String("RSA-OAEP-256"),
+        String("A128KW"),
+        String("A256KW"),
         String("ECDH-ES"),
-        String("ECDH-ES+A128KW"),
-        String("ECDH-ES+A192KW"),
-        String("ECDH-ES+A256KW"),
+        String("RSA-OAEP"),
+        String("RSA-OAEP-256"),
+        String("dir"),
       ],
-      "request_object_encryption_enc_values_supported": [String("A256GCM")],
+      "request_object_encryption_enc_values_supported": [
+        String("A128CBC-HS256"),
+        String("A128GCM"),
+        String("A256CBC-HS512"),
+        String("A256GCM"),
+      ],
       ..
     },
   )
   let without = Provider::new(
     "https://id.example.com",
     [demo_client()],
-    features=Features::all_enabled(),
+    features=Features::new(encryption=Some(false), base=Features::all_enabled()).unwrap(),
     formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   let fields = match without.metadata() {

@@ -794,9 +794,50 @@ fn parse_clients(
           Ok(value) => value
           Err(error) => return Err(error)
         }
-        let jwt_secret = match optional_string(entry, "client_secret_jwt_key") {
+        let legacy_jwt_secret = match
+          optional_string(entry, "client_secret_jwt_key") {
           Ok(value) => value
           Err(error) => return Err(error)
+        }
+        let raw_secret = match optional_string(entry, "client_secret") {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        if raw_secret is Some(_) &&
+          legacy_jwt_secret is Some(_) &&
+          raw_secret != legacy_jwt_secret {
+          return Err(
+            InvalidConfig("client_secret and client_secret_jwt_key disagree"),
+          )
+        }
+        let jwt_secret = match raw_secret {
+          Some(secret) => Some(secret)
+          None => legacy_jwt_secret
+        }
+        let secret_hash = if auth_method == client_auth_basic ||
+          auth_method == client_auth_post {
+          match (secret_hash, raw_secret) {
+            (None, Some(secret)) => {
+              let salt = @env.rand(16).unwrap_or(b"")
+              guard salt.length() == 16 else {
+                return Err(InvalidConfig("OS entropy unavailable"))
+              }
+              Some(hash_password(secret, salt))
+            }
+            (Some(hash), Some(secret)) => {
+              guard verify_password(secret, hash) else {
+                return Err(
+                  InvalidConfig(
+                    "client_secret does not match client_secret_hash",
+                  ),
+                )
+              }
+              Some(hash)
+            }
+            (hash, _) => hash
+          }
+        } else {
+          secret_hash
         }
         let jwks = match parse_jwks(entry, "client_jwks") {
           Ok(value) => value

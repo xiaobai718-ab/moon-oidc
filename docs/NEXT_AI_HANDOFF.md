@@ -1,5 +1,7 @@
 # MoonOIDC 下一轮开发交接：先修小范围兼容问题
 
+> **本文件后文基于54d7480，已被后续实现取代。接手先读[CURRENT_IMPLEMENTATION.md](CURRENT_IMPLEMENTATION.md)和[PORTING_WORKLOG.md](PORTING_WORKLOG.md)，再核对当前Git日志。** Cookie/交互、通用JOSE、mTLS、实际CIBA、RP元数据与注册恢复已有大量后续实现，不要按下方旧493测试基线重复开发。目标仍为完整功能与行为移植，剩余范围以新入口为准。
+
 ## 目标与范围
 
 仓库：<https://github.com/xiaobai718-ab/moon-oidc>。最终目标是 **node-oidc-provider v9.16.1 的完整功能与行为移植**，上游固定提交 `6b5d64a4028a641e0f372bea4338394dc506cddc`。本轮先处理下列小范围任务，完成后用户会交回原协作 AI 核查。

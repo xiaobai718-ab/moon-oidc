@@ -58,6 +58,8 @@ pub let client_auth_secret_jwt : String
 
 pub let client_auth_tls : String
 
+pub fn client_metadata_needs_secret(@json.Json, String) -> Bool
+
 pub let credential_format_jwt_vc : String
 
 pub let credential_format_mdoc : String
@@ -154,7 +156,7 @@ pub fn merge_id_token_claims(Map[String, @json.Json], Map[String, @json.Json], A
 
 pub fn metadata_http_expiry(String) -> Int64?
 
-pub fn open_request_object(StringView, rsa? : @rsa.PrivateKey?, agreement? : AgreementKey?) -> Result[String, String]
+pub fn open_request_object(StringView, rsa? : @rsa.PrivateKey?, rsa_kid? : String?, agreement? : AgreementKey?, keys? : Array[@json.Json], shared_secret? : String?) -> Result[String, String]
 
 pub fn origin_of(String) -> String
 
@@ -462,7 +464,7 @@ pub fn AuthorizationServer::login(Self, String, String, String?, consent~ : Bool
 pub fn AuthorizationServer::logout_token(Self, String, String, String) -> Result[String, OAuthError]
 pub fn AuthorizationServer::new(Provider, accounts~ : AccountStore, clock~ : () -> Int64, random~ : () -> String, sign~ : (@json.Json) -> String, store? : Store, request_decrypt? : ((String) -> Result[String, String])?, observe? : ((String) -> Unit)?, mdoc_sign? : ((Bytes) -> Bytes)?, interaction_checks? : Array[InteractionCheck], interaction_policy? : Array[InteractionPrompt]) -> Self
 pub fn AuthorizationServer::new_grant(Self, String, String) -> Result[ConsentGrant, OAuthError]
-pub fn AuthorizationServer::open_request_object(Self, String) -> Result[String, OAuthError]
+pub fn AuthorizationServer::open_request_object(Self, String, client_id? : String?) -> Result[String, OAuthError]
 pub fn AuthorizationServer::open_session(Self, String, acr? : String?, amr? : Array[String], remember? : Bool, auth_time? : Int64?) -> Session
 pub fn AuthorizationServer::pre_authorized_code_token(Self, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, tls_context? : MtlsContext?, attestation? : String?, attestation_pop? : String?, dpop_proof? : String?, dpop_jkt? : String?, mtls_cert? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::push_authorization(Self, AuthorizationRequest, String) -> Result[@json.Json, OAuthError]

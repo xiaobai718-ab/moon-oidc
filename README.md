@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/xiaobai718-ab/moon-oidc/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaobai718-ab/moon-oidc/actions/workflows/ci.yml)
 
-后续开发接手请先阅读：[下一轮任务交接](docs/NEXT_AI_HANDOFF.md) · [交接与实施指南](docs/HANDOFF.md) · [给其他模型的启动提示词](docs/NEXT_MODEL_PROMPT.md)。
+后续开发接手请先阅读：[当前实现与剩余工作](docs/CURRENT_IMPLEMENTATION.md) · [下一轮任务交接](docs/NEXT_AI_HANDOFF.md) · [分片实现与实际验证记录](docs/PORTING_WORKLOG.md)。旧阶段指南和旧测试数量仅作历史背景。
 
 MoonBit 原生 OAuth 2.0 / OpenID Connect 授权服务器，主要移植参考：[node-oidc-provider](https://github.com/panva/node-oidc-provider)。
 

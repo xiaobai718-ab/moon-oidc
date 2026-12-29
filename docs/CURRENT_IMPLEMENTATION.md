@@ -1,0 +1,43 @@
+# 当前实现与剩余移植工作
+
+目标不变：**node-oidc-provider v9.16.1，提交 `6b5d64a4028a641e0f372bea4338394dc506cddc`，完整功能与可观察行为移植。** 初审/MVP通过不等于完整移植，不把缺少的算法、配置、模型、回调或事件重新归为默认接受差异。
+
+本文是接手入口；[PORTING_WORKLOG.md](PORTING_WORKLOG.md)保留分片经过和实际测试记录。旧HANDOFF、S阶段计划、旧双边报告和旧测试数量仅作历史背景。推送状态以`git log`、远端分支和对应提交CI为准。
+
+## 本批补齐的实现
+
+| 领域 | 实际接线 | 验证入口 |
+| --- | --- | --- |
+| Cookie/交互 | Keygrip兼容`.sig`、轮换/属性/路径、interaction与resume分开、POST→303→恢复、嵌套结果、remember/ts/grantId、交互与ConsentGrant持久化及生命周期 | `cookie_check.py`、`interaction_result_wbtest.mbt` |
+| 账户和资源 | AccountAdapter、上下文claims、资源服务器配置/额外令牌claims/defaultResource/useGrantedResource回调、资源audience和TTL | 相关`*_wbtest.mbt` |
+| JOSE签名 | 14种HS/RS/PS/ES/Ed签名/验签，客户端公钥/断言/JAR，按客户端算法签ID Token/UserInfo/JARM/内省，JARM失败不降级 | `jose_check.mjs`、`signing_http_check.py` |
+| JOSE响应加密 | 13种key-management×6种enc，客户端对称派生、RSA与三条NIST曲线、独立Authlib解密和内层验签 | `encryption_http_check.py`：78组合、156响应 |
+| JOSE请求解密 | 同13种算法/6种enc，按客户端解对称JAR/PAR、三曲线、算法与功能开关限制、kid/use/alg/key_ops选择 | `request_encryption_check.py`：126组合及对称PAR，全流程PKCE/ID Token/UserInfo |
+| mTLS | 证书获取/授权/subject匹配回调；自签注册证书匹配、PKI subject/SAN、证书绑定凭据、显式可信代理示例 | `mtls_check.py`、`mtls_wbtest.mbt` |
+| CIBA | 异步hint/校验/user-code/触发/通知边界、真实审批和ping、outbox退避重试/重启恢复/在途去重、标准客户端元数据、独立签名请求对象 | `ciba_check.py`、`ciba_*wbtest.mbt` |
+| RP元数据 | 偏好列表协商、静态配置/注册/更新/CIMD接线，CIMD优先private_key_jwt，协商列表不回显 | `metadata_choices_check.py` |
+| 注册与密钥 | 动态客户端和轮换后的管理令牌原子恢复，成功响应前持久化；共享client_secret可用于JOSE与注册认证方法；标准静态jwks.keys/client_secret | `metadata_choices_check.py`、`client_secret_wbtest.mbt` |
+
+CIBA新配置仅接受固定上游支持的poll/ping；push枚举仅为旧API/状态兼容保留，不代表上游功能。CLI设备审批是devInteractions示例，生产部署通过回调接入自己的认证设备和账户系统。
+
+P-521跨库坐标编码兼容采用[本地JWE兼容包](../vendor/jwe/README.md)：源自mooncred 0.9.0，保留Apache-2.0许可证，仅补坐标表示长度；仍检查曲线点、原始认证头及tag。不要改`.mooncakes`忽略目录作为交付代码。
+
+## 必须继续完成的范围
+
+1. **标准客户端schema与默认值**：`ClientDefaults`仍默认none/空response_types，而上游为client_secret_basic/`["code"]`；请求签名/加密约束、强制PAR、DPoP/mTLS客户端绑定标志等元数据和所有交叉校验未完全建模。需真正改变运行行为，并给演示/测试显式配置，不用隐式兼容分支掩盖差异。
+2. **部署JWKS和JOSE剩余能力**：完整私有JWKS配置与用途/轮换/选择、完整外部签名机制、通用attester钥匙解析；上游可用的X25519、可选ML-DSA等尚未全部实现。不要只扩发现文档。
+3. **FAPI与全部功能开关**：FAPI目前是简化布尔策略，不代表完整1.0 Final/2.0 profile；features.fapi与Provider.fapi仍需统一。encryption等功能关闭后所有客户端元数据、路径及关联成员需逐项核对。
+4. **模型、Adapter、会话**：完整公开模型/异步Adapter生命周期、InitialAccessToken真实模型、findByUid/userCode/consume/revoke/TTL等；会话稳定UID与浏览器标识轮换、touch、客户端授权关联未完全对齐。现Store/JSON snapshot不能替代完整Adapter等价接口。
+5. **CIBA完整结果与上下文**：nonce/claims/RAR/认证绑定、Grant式结果、事件参数/顺序和全部错误路径。已有实际通知流程不代表整个CIBA完成。
+6. **宿主边界**：fetch连接后实际地址策略、请求上下文与响应流限额；异步账户查找/claims的完整等价边界；全部事件及失败处理。
+7. **实验功能与一致性**：逐项固定OID4VCI/attestation/RAR等草案版本、完成回调/模型及错误场景；在相同显式配置下完整双边验证，运行适用OIDF计划。尚未做OIDF认证，不能宣传已认证或完整兼容。
+
+## 本地验证与推送
+
+先`moon fmt --check`、`moon check --target native --deny-warn`、完整Native test/build，再跑HTTP脚本。Authlib脚本在本机用`_build/interop-venv/Scripts/python.exe`，CI使用其隔离Python依赖。原生crypto较慢，完整测试需数分钟。
+
+可以并行独立测试，但**不要重新链接正在运行的exe所在target-dir**，Windows会LNK1104。分片测试用独立`--target-dir`。`moon test`直接传文件路径；`-f`匹配测试名称，不能拿文件名充数。
+
+`python scripts/bilateral_check.py`会启动固定上游和原生服务，执行同一个中立driver，报告保存到`_build/final-bilateral/`。差异必须逐项说明/修复，不能为了提高一致数量屏蔽真实差异。
+
+保持本地分片提交，整批验证后集中推送一次。远端可能有其他智能体改动，推送前fetch并检查分叉；不要force push。最终报告只使用实际收取到的测试结果；历史539/539不能替代后续工作树的验证。

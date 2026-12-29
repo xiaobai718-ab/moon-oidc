@@ -42,6 +42,33 @@ fn registration_secret_hash(secret : String) -> String {
 }
 
 ///|
+fn registration_credentials(
+  metadata : Json,
+  auth_method : String,
+  existing~ : @oidc.Client? = None,
+) -> (String?, String?, String?) {
+  if !@oidc.client_metadata_needs_secret(metadata, auth_method) {
+    return (None, None, None)
+  }
+  let previous = match existing {
+    Some(client) => client.jwt_secret
+    None => None
+  }
+  let secret = previous.unwrap_or_else(random_id)
+  let hash = if auth_method == @oidc.client_auth_basic ||
+    auth_method == @oidc.client_auth_post {
+    match existing {
+      Some(client) if previous is Some(_) && client.secret_hash is Some(hash) =>
+        Some(hash)
+      _ => Some(registration_secret_hash(secret))
+    }
+  } else {
+    None
+  }
+  (hash, Some(secret), if previous is Some(_) { None } else { Some(secret) })
+}
+
+///|
 async fn registration_unauthorized(
   conn : @http.ServerConnection,
   message : String,
@@ -406,25 +433,15 @@ async fn handle_register(
     json,
     default=provider.client_defaults().token_endpoint_auth_method,
   )
-  let (secret_hash, client_secret) = if auth_method == @oidc.client_auth_basic ||
-    auth_method == @oidc.client_auth_post {
-    let secret = random_id()
-    (Some(registration_secret_hash(secret)), Some(secret))
-  } else if auth_method == @oidc.client_auth_secret_jwt {
-    (None, Some(random_id()))
-  } else {
-    (None, None)
-  }
+  let (secret_hash, client_secret, _) = registration_credentials(
+    json, auth_method,
+  )
   let parsed = match
     @oidc.parse_client_registration(
       json,
       client_id,
       secret_hash,
-      if auth_method == @oidc.client_auth_secret_jwt {
-        client_secret
-      } else {
-        None
-      },
+      client_secret,
       documents~,
       extra_client_metadata=provider.extra_client_metadata(),
       source=@oidc.ClientMetadataSource::Registration,
@@ -531,37 +548,17 @@ async fn handle_registration_put(
     json,
     default=provider.client_defaults().token_endpoint_auth_method,
   )
-  let (secret_hash, new_secret) = if auth_method == @oidc.client_auth_basic ||
-    auth_method == @oidc.client_auth_post {
-    match existing.secret_hash {
-      Some(hash) => (Some(hash), None)
-      None => {
-        let secret = random_id()
-        (Some(registration_secret_hash(secret)), Some(secret))
-      }
-    }
-  } else if auth_method == @oidc.client_auth_secret_jwt {
-    if existing.jwt_secret is Some(_) {
-      (None, None)
-    } else {
-      (None, Some(random_id()))
-    }
-  } else {
-    (None, None)
-  }
+  let (secret_hash, client_secret, new_secret) = registration_credentials(
+    json,
+    auth_method,
+    existing=Some(existing),
+  )
   let parsed = match
     @oidc.parse_client_registration(
       json,
       client_id,
       secret_hash,
-      if auth_method == @oidc.client_auth_secret_jwt {
-        match new_secret {
-          Some(secret) => Some(secret)
-          None => existing.jwt_secret
-        }
-      } else {
-        None
-      },
+      client_secret,
       extra_client_metadata=provider.extra_client_metadata(),
       source=@oidc.ClientMetadataSource::Update,
       subject_types=provider.subject_types(),

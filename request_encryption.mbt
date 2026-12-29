@@ -1,20 +1,13 @@
 ///|
 /// Opening an encrypted request object (RFC 9101 §5.3).
 ///
-/// A client may seal its signed request object to this deployment. Two key
-/// algorithms are supported: `RSA-OAEP-256` with the RSA encryption key, and
-/// `ECDH-ES` (RFC 7518 §4.6) with an elliptic-curve key, where the JWE header
-/// carries the ephemeral public point and the deployment's private scalar completes
-/// the agreement. The algorithm is read from the JWE header rather than assumed, so
-/// a deployment that publishes both opens either.
+/// Native RSA-OAEP, ECDH-ES and symmetric dir/AES wrapping with all implemented
+/// content ciphers. Provider-facing callers apply the configured allow-lists;
+/// this key-level helper also enforces JWK kid/use/alg/key_ops when supplied.
 
 ///|
-/// The key-management algorithms an encrypted request object may name: the RSA one, and
-/// the elliptic-curve family — direct agreement plus the three AES key-wrap variants
-/// RFC 7518 §4.6 defines.
-pub let request_object_encryption_algs : Array[String] = [
-  "RSA-OAEP-256", "ECDH-ES", "ECDH-ES+A128KW", "ECDH-ES+A192KW", "ECDH-ES+A256KW",
-]
+/// Implemented key-management algorithms; enabledJWA may allow a smaller set.
+pub let request_object_encryption_algs : Array[String] = supported_jwe_key_algorithms()
 
 ///|
 /// Open an encrypted request object into the signed JWT it wraps.
@@ -26,7 +19,10 @@ pub let request_object_encryption_algs : Array[String] = [
 pub fn open_request_object(
   value : StringView,
   rsa~ : @rsa.PrivateKey? = None,
+  rsa_kid~ : String? = None,
   agreement~ : AgreementKey? = None,
+  keys~ : Array[Json] = [],
+  shared_secret~ : String? = None,
 ) -> Result[String, String] {
   let parts = value.split(".").collect()
   guard parts.length() == 5 else {
@@ -40,6 +36,12 @@ pub fn open_request_object(
   }
   let header = @json.parse(header_text) catch {
     _ => return Err("the request object header is not JSON")
+  }
+  if header is Object(fields) &&
+    (fields.contains("zip") || fields.contains("crit")) {
+    return Err(
+      "Compressed or critical-header request objects are not supported",
+    )
   }
   let algorithm = match header {
     { "alg": String(name), .. } => name
@@ -58,9 +60,76 @@ pub fn open_request_object(
   let alg = @jwe.Alg::of(algorithm) catch {
     _ => return Err("the request object uses an unsupported key algorithm")
   }
-  let identity = if algorithm.has_prefix("ECDH-ES") {
+  let kid = match header {
+    { "kid": String(kid), .. } => Some(kid)
+    _ => None
+  }
+  let ephemeral_curve = match header {
+    { "epk": { "crv": String(curve), .. }, .. } => Some(curve)
+    _ => None
+  }
+  for json in keys {
+    let key = @jwk.Jwk::read(json) catch { _ => continue }
+    if (kid is Some(_) && kid != key.id()) ||
+      (key.usage() is Some(usage) && usage != "enc") ||
+      (key.alg() is Some(alg) && alg != algorithm) {
+      continue
+    }
+    let identity = match key.material() {
+      Rsa(modulus~, exponent~, secret=Some(secret)) if algorithm.has_prefix(
+          "RSA-",
+        ) => {
+        if json is Object(fields) &&
+          fields.contains("key_ops") &&
+          !key.ops().contains("decrypt") {
+          continue
+        }
+        let private = @rsa.PrivateKey::new(modulus, exponent, secret) catch {
+          _ => continue
+        }
+        @jwe.Identity::Rsa(private)
+      }
+      Ec(curve~, secret=Some(secret), ..) if algorithm.has_prefix("ECDH-ES") => {
+        if ephemeral_curve != Some(curve) {
+          continue
+        }
+        if json is Object(fields) &&
+          fields.contains("key_ops") &&
+          !key.ops().contains("deriveBits") {
+          continue
+        }
+        let curve = match curve {
+          "P-256" => @curve.P256
+          "P-384" => @curve.P384
+          "P-521" => @curve.P521
+          _ => continue
+        }
+        @jwe.Identity::Agreement(curve, secret)
+      }
+      _ => continue
+    }
+    let plain = @jwe.decrypt(value, key=identity, alg~, enc~) catch {
+      _ => continue
+    }
+    let text = @utf8.decode(plain) catch {
+      _ => return Err("the request object is not UTF-8")
+    }
+    return Ok(text)
+  }
+  let identity = if symmetric_jwe(algorithm) {
+    match shared_secret {
+      Some(secret) =>
+        @jwe.Identity::Shared(
+          derive_encryption_secret(secret, algorithm, enc_name),
+        )
+      None => return Err("the client has no shared encryption secret")
+    }
+  } else if algorithm.has_prefix("ECDH-ES") {
     match agreement {
       Some(key) => {
+        if kid is Some(kid) && kid != key.kid {
+          return Err("the request object cannot be opened")
+        }
         let scalar = key.private_scalar() catch {
           _ => return Err("this deployment's key agreement key is unreadable")
         }
@@ -70,7 +139,12 @@ pub fn open_request_object(
     }
   } else {
     match rsa {
-      Some(key) => @jwe.Identity::Rsa(key)
+      Some(key) => {
+        if kid is Some(_) && rsa_kid is Some(_) && kid != rsa_kid {
+          return Err("the request object cannot be opened")
+        }
+        @jwe.Identity::Rsa(key)
+      }
       None => return Err("this deployment holds no RSA encryption key")
     }
   }

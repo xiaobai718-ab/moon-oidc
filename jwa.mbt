@@ -55,9 +55,7 @@ fn jwa_supported_encryption_enc() -> Array[String] {
 
 ///|
 fn jwa_supported_request_object_encryption_alg() -> Array[String] {
-  [
-    "RSA-OAEP-256", "ECDH-ES", "ECDH-ES+A128KW", "ECDH-ES+A192KW", "ECDH-ES+A256KW",
-  ]
+  supported_jwe_key_algorithms()
 }
 
 ///|
@@ -115,8 +113,12 @@ pub fn EnabledJwa::default() -> EnabledJwa {
     introspection_encryption_enc: [
       "A128CBC-HS256", "A128GCM", "A256CBC-HS512", "A256GCM",
     ],
-    request_object_encryption_alg: jwa_supported_request_object_encryption_alg(),
-    request_object_encryption_enc: ["A256GCM"],
+    request_object_encryption_alg: [
+      "A128KW", "A256KW", "ECDH-ES", "RSA-OAEP", "RSA-OAEP-256", "dir",
+    ],
+    request_object_encryption_enc: [
+      "A128CBC-HS256", "A128GCM", "A256CBC-HS512", "A256GCM",
+    ],
     dpop_signing: ["ES256", "Ed25519", "EdDSA"],
     attest_signing: ["ES256", "Ed25519", "EdDSA"],
   }

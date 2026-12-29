@@ -6,6 +6,7 @@
 pub fn AuthorizationServer::open_request_object(
   self : AuthorizationServer,
   value : String,
+  client_id~ : String? = None,
 ) -> Result[String, OAuthError] {
   guard self.provider.features().request_objects() else {
     return Err(
@@ -16,6 +17,48 @@ pub fn AuthorizationServer::open_request_object(
   match parts.length() {
     3 => Ok(value)
     5 => {
+      guard self.provider.features().encryption() else {
+        return Err(
+          oauth_error(
+            "invalid_request", "Encrypted request objects are disabled",
+          ),
+        )
+      }
+      let header = match jwt_part_json(parts[0]) {
+        Some({ "alg": String(alg), "enc": String(enc), .. }) => (alg, enc)
+        _ => return Err(request_object_error())
+      }
+      guard self.provider.enabled_jwa
+        .request_object_encryption_alg_values()
+        .contains(header.0) &&
+        self.provider.enabled_jwa
+        .request_object_encryption_enc_values()
+        .contains(header.1) else {
+        return Err(
+          oauth_error(
+            "invalid_request", "Unsupported request encryption algorithm",
+          ),
+        )
+      }
+      if symmetric_jwe(header.0) {
+        let secret = match client_id {
+          Some(id) =>
+            match self.provider.client(id) {
+              Some(client) => client.jwt_secret
+              None => None
+            }
+          None => None
+        }
+        return match open_request_object(value, shared_secret=secret) {
+          Ok(jwt) => Ok(jwt)
+          Err(_) =>
+            Err(
+              oauth_error(
+                "invalid_request", "Cannot decrypt the request object",
+              ),
+            )
+        }
+      }
       let decrypt = match self.request_decrypt {
         Some(decrypt) => decrypt
         None =>

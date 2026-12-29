@@ -159,6 +159,7 @@ async fn main {
     }
   }
   let signing_keys = load_jose_signing_keys(data_dir)
+  let request_agreement_keys = load_request_agreement_keys(data_dir)
   let jwks : Json = match @oidc.jwks_for(keys, now()) {
     Object(fields) => {
       let entries : Array[Json] = match fields.get("keys") {
@@ -184,12 +185,17 @@ async fn main {
       entries.push({
         "kty": Json::string("RSA"),
         "use": Json::string("enc"),
-        "alg": Json::string("RSA-OAEP-256"),
         "kid": Json::string(enc_key.kid),
         "n": Json::string(enc_key.n),
         "e": Json::string(enc_key.e),
       })
-      entries.push(agreement_key.jwk())
+      if agreement_key.jwk() is Object(fields) {
+        fields.remove("alg")
+        entries.push(Json::object(fields))
+      }
+      for key in request_agreement_keys {
+        entries.push(@oidc.JoseKey::new(key).unwrap().public_json())
+      }
       for alg in ["ES256", "ES384", "ES512", "Ed25519"] {
         entries.push(signing_keys[alg].public_json())
       }
@@ -216,7 +222,9 @@ async fn main {
       @oidc.open_request_object(
         value,
         rsa=Some(enc_private),
+        rsa_kid=Some(enc_key.kid),
         agreement=Some(agreement_key),
+        keys=request_agreement_keys,
       )
     }),
     // The engine reports the decisions it makes; `respond_error` counts the answers

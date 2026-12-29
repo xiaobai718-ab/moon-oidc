@@ -16,7 +16,7 @@ import {
   "moonbitstack/mooncred/x509",
   "moonbitstack/moonseed",
   "moonbitlang/core/string",
-  "moonbitstack/mooncred/jwe",
+  "xiaobai718-ab/moon-oidc/vendor/jwe",
 }
 
 import {

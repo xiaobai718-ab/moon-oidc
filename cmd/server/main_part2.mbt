@@ -464,7 +464,8 @@ fn request_from_par_fields(
 ) -> @oidc.AuthorizationRequest raise {
   match fields.get("request") {
     Some(value) => {
-      let jwt = match engine.open_request_object(value) {
+      let jwt = match
+        engine.open_request_object(value, client_id=Some(client.client_id)) {
         Ok(jwt) => jwt
         Err(_) => raise BadInput("Invalid request object")
       }
@@ -521,7 +522,8 @@ fn resolve_authorization_request(
     None =>
       match fields.get("request") {
         Some(value) => {
-          let jwt = match engine.open_request_object(value) {
+          let jwt = match
+            engine.open_request_object(value, client_id=fields.get("client_id")) {
             Ok(jwt) => jwt
             Err(_) => {
               // Upstream reports a malformed request object as

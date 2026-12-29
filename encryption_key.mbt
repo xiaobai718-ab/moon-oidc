@@ -12,6 +12,31 @@ fn symmetric_jwe(alg : String) -> Bool {
 }
 
 ///|
+fn derive_encryption_secret(
+  secret : String,
+  alg : String,
+  enc : String,
+) -> Bytes {
+  let size = if alg == "dir" {
+    jwe_cek_len(enc)
+  } else if alg.has_prefix("A128") {
+    16
+  } else if alg.has_prefix("A192") {
+    24
+  } else {
+    32
+  }
+  let kind = if size <= 32 {
+    @sha2.Sha256
+  } else if size <= 48 {
+    @sha2.Sha384
+  } else {
+    @sha2.Sha512
+  }
+  @sha2.hash(@utf8.encode(secret), kind~)[:size].to_owned()
+}
+
+///|
 fn Client::encryption_key(
   self : Client,
   alg : String,
@@ -25,24 +50,7 @@ fn Client::encryption_key(
       Some(secret) if !secret.is_empty() => secret
       _ => return Err("Client has no shared encryption secret")
     }
-    let size = if alg == "dir" {
-      jwe_cek_len(enc)
-    } else if alg.has_prefix("A128") {
-      16
-    } else if alg.has_prefix("A192") {
-      24
-    } else {
-      32
-    }
-    let kind = if size <= 32 {
-      @sha2.Sha256
-    } else if size <= 48 {
-      @sha2.Sha384
-    } else {
-      @sha2.Sha512
-    }
-    let digest = @sha2.hash(@utf8.encode(secret), kind~)
-    return Ok((@jwe.Shared(digest[:size].to_owned()), None))
+    return Ok((@jwe.Shared(derive_encryption_secret(secret, alg, enc)), None))
   }
   for json in self.jose_public_keys() {
     let key = @jwk.Jwk::read(json) catch { _ => continue }
