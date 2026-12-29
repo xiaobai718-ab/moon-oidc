@@ -55,6 +55,7 @@ fn fapi_client(client_id : String, auth_method : String) -> Client {
     require_auth_time: false,
     extra_metadata: Map([]),
     jose: ClientJose::default(),
+    tls_subject_selector: None,
     id_token_encrypted_response_enc: None,
   }
 }

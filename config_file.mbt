@@ -216,7 +216,7 @@ fn parse_features(fields : Map[String, Json]) -> Result[Features, ConfigError] {
     "clientIdMetadataDocument", "openid4vci", "claimsParameter", "clientCredentials",
     "devInteractions", "dPoP", "encryption", "fapi", "jwtResponseModes", "requestObjects",
     "resourceIndicators", "richAuthorizationRequests", "rpMetadataChoices", "externalSigningSupport",
-    "tokenExchange",
+    "tokenExchange", "mTLS",
   ]
   for name, _ in table {
     guard known.contains(name) else {
@@ -941,6 +941,10 @@ fn parse_clients(
           jwks,
           jose,
           tls_client_subject,
+          tls_subject_selector: match client_tls_selector(entry) {
+            Ok(value) => value
+            Err(reason) => return Err(InvalidConfig(reason))
+          },
           backchannel_logout_uri,
           backchannel_logout_session_required,
           client_notification_endpoint,
@@ -1053,11 +1057,68 @@ pub fn load_config(
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  let mtls = match fields.get("features") {
+    Some(Object(features)) =>
+      match features.get("mTLS") {
+        Some(Object(options)) => {
+          let enabled = match require_bool(options, "enabled", default=false) {
+            Ok(value) => value
+            Err(error) => return Err(error)
+          }
+          if enabled {
+            let tls = match
+              require_bool(options, "tlsClientAuth", default=false) {
+              Ok(value) => value
+              Err(error) => return Err(error)
+            }
+            let self_signed = match
+              require_bool(options, "selfSignedTlsClientAuth", default=false) {
+              Ok(value) => value
+              Err(error) => return Err(error)
+            }
+            Some(
+              MtlsOptions::new(
+                tls_client_auth=tls,
+                self_signed_tls_client_auth=self_signed,
+              ),
+            )
+          } else {
+            None
+          }
+        }
+        None | Some(False) => None
+        _ =>
+          return Err(
+            InvalidConfig(
+              "features.mTLS must configure its enabled authentication methods",
+            ),
+          )
+      }
+    _ => None
+  }
   let certificate_bound_access_tokens = match
     require_bool(fields, "certificate_bound_access_tokens", default=false) {
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  let certificate_bound_access_tokens = certificate_bound_access_tokens ||
+    (match fields.get("features") {
+      Some(Object(features)) =>
+        match features.get("mTLS") {
+          Some(Object(options)) if mtls is Some(_) =>
+            match
+              require_bool(
+                options,
+                "certificateBoundAccessTokens",
+                default=false,
+              ) {
+              Ok(value) => value
+              Err(error) => return Err(error)
+            }
+          _ => false
+        }
+      _ => false
+    })
   let require_dpop_nonce = match
     require_bool(fields, "require_dpop_nonce", default=false) {
     Ok(value) => value
@@ -1547,6 +1608,7 @@ pub fn load_config(
       clients,
       allow_loopback_http~,
       trust_proxy_client_cert~,
+      mtls~,
       certificate_bound_access_tokens~,
       require_dpop_nonce~,
       session_bound_tokens~,

@@ -146,6 +146,7 @@ test "request_uri parameters cannot be tampered with at authorize" {
     require_auth_time: false,
     extra_metadata: Map([]),
     jose: @oidc.ClientJose::default(),
+    tls_subject_selector: None,
     id_token_encrypted_response_enc: None,
   }
   let provider = @oidc.Provider::new(
@@ -730,6 +731,7 @@ fn logout_client() -> @oidc.Client {
     require_auth_time: false,
     extra_metadata: Map([]),
     jose: @oidc.ClientJose::default(),
+    tls_subject_selector: None,
     id_token_encrypted_response_enc: None,
   }
 }

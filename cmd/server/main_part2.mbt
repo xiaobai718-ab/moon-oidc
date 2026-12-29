@@ -1248,6 +1248,14 @@ fn client_cert_thumbprint(
   header : String?,
 ) -> String? raise BadInput {
   guard enabled else { return None }
+  if header is Some(value) &&
+    (value.has_prefix("-----BEGIN") || value.to_upper().has_prefix("%2D%2D")) {
+    let pem = if value.contains("%") { form_decode(value) } else { value }
+    return match @oidc.certificate_thumbprint(pem) {
+      Ok(thumbprint) => Some(thumbprint)
+      Err(reason) => raise BadInput(reason)
+    }
+  }
   let der = match header {
     Some(value) => {
       guard !value.trim().is_empty() else {
@@ -1529,6 +1537,7 @@ fn token_cors_denied_client(
       assertion~,
       assertion_type~,
       tls_subject~,
+      tls_context=mtls_request_context(provider, headers),
       attestation=headers.get("OAuth-Client-Attestation"),
       attestation_pop=headers.get("OAuth-Client-Attestation-Pop"),
       dpop_proof=headers.get("DPoP"),

@@ -901,6 +901,7 @@ pub fn AuthorizationServer::redeem(
   client_assertion~ : String? = None,
   client_assertion_type~ : String? = None,
   tls_client_subject~ : String? = None,
+  tls_context~ : MtlsContext? = None,
   attestation~ : String? = None,
   attestation_pop~ : String? = None,
   dpop_proof~ : String? = None,
@@ -908,6 +909,7 @@ pub fn AuthorizationServer::redeem(
   mtls_cert~ : String? = None,
   resources~ : Array[String] = [],
 ) -> Result[Json, OAuthError] {
+  let mtls_cert = mtls_binding(tls_context, mtls_cert)
   guard self.bound_grant_alive("codes", ticket.code) else {
     return Err(
       oauth_error(
@@ -922,6 +924,7 @@ pub fn AuthorizationServer::redeem(
       assertion=client_assertion,
       assertion_type=client_assertion_type,
       tls_subject=tls_client_subject,
+      tls_context~,
       attestation~,
       attestation_pop~,
       dpop_jkt~,
@@ -1230,6 +1233,7 @@ pub fn AuthorizationServer::exchange(
   client_assertion~ : String? = None,
   client_assertion_type~ : String? = None,
   tls_client_subject~ : String? = None,
+  tls_context~ : MtlsContext? = None,
   attestation~ : String? = None,
   attestation_pop~ : String? = None,
   dpop_proof~ : String? = None,
@@ -1237,6 +1241,7 @@ pub fn AuthorizationServer::exchange(
   mtls_cert~ : String? = None,
   resources~ : Array[String] = [],
 ) -> Result[Json, OAuthError] {
+  let mtls_cert = mtls_binding(tls_context, mtls_cert)
   match self.consume(code) {
     Some(ticket) =>
       self.redeem(
@@ -1248,6 +1253,7 @@ pub fn AuthorizationServer::exchange(
         client_assertion~,
         client_assertion_type~,
         tls_client_subject~,
+        tls_context~,
         attestation~,
         attestation_pop~,
         dpop_proof~,
@@ -1333,6 +1339,7 @@ pub fn AuthorizationServer::refresh(
   client_assertion~ : String? = None,
   client_assertion_type~ : String? = None,
   tls_client_subject~ : String? = None,
+  tls_context~ : MtlsContext? = None,
   attestation~ : String? = None,
   attestation_pop~ : String? = None,
   dpop_proof~ : String? = None,
@@ -1341,6 +1348,7 @@ pub fn AuthorizationServer::refresh(
   resources~ : Array[String] = [],
   scope~ : String? = None,
 ) -> Result[Json, OAuthError] {
+  let mtls_cert = mtls_binding(tls_context, mtls_cert)
   guard self.bound_grant_alive("refresh", refresh_token) else {
     return Err(
       oauth_error(
@@ -1355,6 +1363,7 @@ pub fn AuthorizationServer::refresh(
       assertion=client_assertion,
       assertion_type=client_assertion_type,
       tls_subject=tls_client_subject,
+      tls_context~,
       attestation~,
       attestation_pop~,
       dpop_jkt~,

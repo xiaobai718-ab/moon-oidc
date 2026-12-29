@@ -68,6 +68,7 @@ pub(all) struct Client {
   jwks : Array[Jwk]
   jose : ClientJose
   tls_client_subject : String?
+  tls_subject_selector : (String, String)?
   backchannel_logout_uri : String?
   /// Upstream `backchannel_logout_session_required` (default false). A `sid`
   /// claim is only put in an ID Token when this is true and the client has a
@@ -131,6 +132,7 @@ pub struct Provider {
   priv clients : Map[String, Client]
   priv dynamic_clients : Store
   priv trust_proxy_client_cert : Bool
+  priv mtls : MtlsOptions?
   priv certificate_bound_access_tokens : Bool
   priv require_dpop_nonce : Bool
   priv session_bound_tokens : Bool
@@ -251,13 +253,18 @@ pub struct Provider {
 fn default_client_auth_methods(
   trust_proxy_client_cert : Bool,
   attest_enabled : Bool,
+  mtls : MtlsOptions?,
 ) -> Array[String] {
   let methods = [
     "client_secret_basic", "client_secret_jwt", "client_secret_post", "private_key_jwt",
     "none",
   ]
-  if trust_proxy_client_cert {
+  if trust_proxy_client_cert ||
+    (mtls is Some(options) && options.tls_client_auth) {
     methods.push("tls_client_auth")
+  }
+  if mtls is Some(options) && options.self_signed_tls_client_auth {
+    methods.push("self_signed_tls_client_auth")
   }
   if attest_enabled {
     methods.push("attest_jwt_client_auth")
@@ -311,6 +318,7 @@ pub fn Provider::new(
   clients : Array[Client],
   allow_loopback_http~ : Bool = false,
   trust_proxy_client_cert~ : Bool = false,
+  mtls~ : MtlsOptions? = None,
   certificate_bound_access_tokens~ : Bool = false,
   require_dpop_nonce~ : Bool = false,
   session_bound_tokens~ : Bool = false,
@@ -434,6 +442,7 @@ pub fn Provider::new(
   let supported_client_auth_methods = default_client_auth_methods(
     trust_proxy_client_cert,
     features.attest_client_auth(),
+    mtls,
   )
   let normalized_client_auth_methods : Array[String] = match
     client_auth_methods {
@@ -571,7 +580,9 @@ pub fn Provider::new(
   }
   // Binding a token to a certificate header only means something when that
   // header comes from a proxy this deployment explicitly trusts.
-  guard !certificate_bound_access_tokens || trust_proxy_client_cert else {
+  guard !certificate_bound_access_tokens ||
+    trust_proxy_client_cert ||
+    mtls is Some(_) else {
     return Err(
       InvalidConfig(
         "certificate_bound_access_tokens requires trust_proxy_client_cert",
@@ -735,7 +746,9 @@ pub fn Provider::new(
     }
     // A certificate method without an explicitly trusted proxy header can never
     // authenticate, so refuse it at configuration time instead of at runtime.
-    guard client.auth_method != client_auth_tls || trust_proxy_client_cert else {
+    guard client.auth_method != client_auth_tls ||
+      trust_proxy_client_cert ||
+      (mtls is Some(options) && options.tls_client_auth) else {
       return Err(InvalidClient(client.client_id))
     }
     guard client.post_logout_redirect_uris.all(uri => valid_redirect_uri(uri)) &&
@@ -776,6 +789,7 @@ pub fn Provider::new(
       jwks: client.jwks.copy(),
       jose: client.jose,
       tls_client_subject: client.tls_client_subject,
+      tls_subject_selector: client.tls_subject_selector,
       backchannel_logout_uri: client.backchannel_logout_uri,
       backchannel_logout_session_required: client.backchannel_logout_session_required,
       client_notification_endpoint: client.client_notification_endpoint,
@@ -802,6 +816,7 @@ pub fn Provider::new(
     clients: registry,
     dynamic_clients: memory_store(),
     trust_proxy_client_cert,
+    mtls,
     certificate_bound_access_tokens,
     require_dpop_nonce,
     session_bound_tokens,

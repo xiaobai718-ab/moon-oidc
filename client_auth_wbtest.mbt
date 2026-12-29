@@ -46,6 +46,7 @@ fn confidential_client() -> Client {
     require_auth_time: false,
     extra_metadata: Map([]),
     jose: ClientJose::default(),
+    tls_subject_selector: None,
     id_token_encrypted_response_enc: None,
   }
 }
@@ -326,6 +327,7 @@ fn client_secret_jwt_client() -> Client {
     require_auth_time: false,
     extra_metadata: Map([]),
     jose: ClientJose::default(),
+    tls_subject_selector: None,
     id_token_encrypted_response_enc: None,
   }
 }
@@ -369,6 +371,7 @@ fn private_key_jwt_client(jwk : Jwk) -> Client {
     require_auth_time: false,
     extra_metadata: Map([]),
     jose: ClientJose::default(),
+    tls_subject_selector: None,
     id_token_encrypted_response_enc: None,
   }
 }
@@ -412,6 +415,7 @@ fn tls_client_auth_client() -> Client {
     require_auth_time: false,
     extra_metadata: Map([]),
     jose: ClientJose::default(),
+    tls_subject_selector: None,
     id_token_encrypted_response_enc: None,
   }
 }
@@ -630,7 +634,9 @@ test "client_secret_jwt accepts HS256 and rejects invalid assertions" {
   )
   assert_eq(
     fields["token_endpoint_auth_signing_alg_values_supported"],
-    Json::array([Json::string("HS256"), Json::string("RS256")]),
+    Json::array(
+      ["HS256", "RS256", "PS256", "ES256", "Ed25519", "EdDSA"].map(Json::string),
+    ),
   )
 }
 
@@ -646,7 +652,9 @@ test "metadata lists only the signing algorithms of configured JWT auth methods"
   guard both.metadata() is Object(fields) else { fail("expected metadata") }
   assert_eq(
     fields["token_endpoint_auth_signing_alg_values_supported"],
-    Json::array([Json::string("HS256"), Json::string("RS256")]),
+    Json::array(
+      ["HS256", "RS256", "PS256", "ES256", "Ed25519", "EdDSA"].map(Json::string),
+    ),
   )
   let only_key = Provider::new(
     "https://id.example.com",
@@ -658,7 +666,9 @@ test "metadata lists only the signing algorithms of configured JWT auth methods"
   guard only_key.metadata() is Object(fields) else { fail("expected metadata") }
   assert_eq(
     fields["token_endpoint_auth_signing_alg_values_supported"],
-    Json::array([Json::string("RS256")]),
+    Json::array(
+      ["RS256", "PS256", "ES256", "Ed25519", "EdDSA"].map(Json::string),
+    ),
   )
 }
 

@@ -52,3 +52,16 @@
 - 独立验证已完成：scripts/encryption_http_check.py 使用 Authlib 解开真实 HTTP ID Token/UserInfo 的 13 种 key-management × 6 种 enc，78 组合、156 个响应全部通过，内部 RS256 由 cryptography 再验签。发现并修复 RSA-OAEP SHA-1 的种子长度应为20字节（RSA-OAEP-256为32）。已接入CI。旧加密相关回归正在单独运行。
 
 - 加密原有 s16/s43/s46/s63 共27项回归通过。响应默认算法列表进一步改为固定上游的 A128KW/A256KW/ECDH-ES/RSA-OAEP/RSA-OAEP-256/dir，默认内容算法为 A128CBC-HS256/A128GCM/A256CBC-HS512/A256GCM。可配置额外 A192/AES-GCM-KW/ECDH-KW 等已实测算法。请求对象加密默认及入口开关尚待单独继续处理，不能把响应能力等同于请求解密覆盖。
+
+### 当前工作树：mTLS 起步（尚未提交）
+
+- 44ac0ba 已提交响应 JWE，包括前述 78 组合独立 HTTP 互操作与27项旧回归；最后默认值调整的 s16元数据/拒绝测试1/1通过。
+- 新增 mtls.mbt：MtlsContext 宿主证书证据、MtlsOptions 的 getCertificate/certificateAuthorized/certificateSubjectMatches 对应回调；有效 PEM/DER 的 SHA-256 thumbprint；self_signed_tls_client_auth 按注册 x5t#S256 / x5c 匹配，PKI认证要求已授权与主题匹配。
+- Provider.new 新增 mtls 可选项、认证方法收集与验证接线；authenticate_client 新增 tls_context；授权码/刷新/Device/CIBA/token exchange/预授权接口已把可选上下文传给认证。moon check --deny-warn 已通过，但还没有mTLS针对性测试，宿主读取TLS证据、JSON feature配置、SAN客户端元数据、动态注册与绑定令牌仍未接完。勿把此片当完成或直接推送。
+- 全量测试 session_id=49223（post-encryption-full）在后台，日志 _build/post-encryption-full.log，运行的是开始mTLS前的44ac0ba快照。完成后需收取输出，按实际红项处理。禁止同时重链同一target-dir内运行的测试exe。
+
+- mTLS 后续推进：宿主读取受显式 trust_proxy_client_cert 控制的 URL 编码 PEM，传 MtlsContext 到各令牌路径；自动由证书计算 token binding；features.mTLS JSON 的认证方法与certificateBoundAccessTokens生效；DN、DNS/email/URI/IP SAN选择互斥，IPv4/IPv6/mapped地址比较；动态客户端持久化与注册标准属性接线。
+- 3 项 mTLS 单元回归通过；scripts/mtls_check.py 真实 HTTP通过自签注册证书认证、缺失/换证书拒绝、UserInfo绑定证书、PKI授权证据及实际SAN匹配，已接CI。头格式为 URL 编码 PEM，X-Client-Cert-Verify=SUCCESS 表示宿主验证证书链。
+- 44ac0ba 全量回归实际为523项/521通过/2失败，两处均为client_auth_wbtest仍断言旧算法列表，已更新，尚待重跑。此前3轮全量数字不能替代最终验证。
+
+- 最后 mTLS PKCE流测试加入后4/4通过；client_auth metadata方法裁剪测试1/1复验通过。mTLS仍需完整features开关对象/API和客户端证书绑定声明的进一步对齐，当前API与宿主核心认证路径已能运行。无运行测试会话。

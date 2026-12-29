@@ -228,6 +228,7 @@ test "a client requiring encrypted introspection is refused without the JWT Acce
     require_auth_time: false,
     extra_metadata: Map([]),
     jose: ClientJose::default(),
+    tls_subject_selector: None,
   }
   let provider = Provider::new(
     "https://id.example.com",

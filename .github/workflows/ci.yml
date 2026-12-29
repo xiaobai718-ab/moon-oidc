@@ -121,6 +121,12 @@ jobs:
           set -o pipefail
           python scripts/encryption_http_check.py 2>&1 | tee encryption-http.log
 
+      - name: Verify certificate authentication and token binding over HTTP
+        shell: bash
+        run: |
+          set -o pipefail
+          python scripts/mtls_check.py 2>&1 | tee mtls.log
+
       - name: Verify login, PKCE, RS256 and UserInfo over HTTP
         shell: bash
         run: |
@@ -158,7 +164,7 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          for log in client-demo.log restart-check.log cookie-check.log signing-http.log encryption-http.log rp-flow.log interop.log; do
+          for log in client-demo.log restart-check.log cookie-check.log signing-http.log encryption-http.log mtls.log rp-flow.log interop.log; do
             [ -f "$log" ] || continue
             python -c "import sys;t=open(sys.argv[1],errors='replace').read()[-3800:];print('::error title='+sys.argv[1]+'::'+t.replace('%','%25').replace(chr(13),'').replace(chr(10),'%0A'))" "$log"
           done

@@ -604,6 +604,7 @@ fn diff_confidential_client() -> @oidc.Client {
     require_auth_time: false,
     extra_metadata: Map([]),
     jose: @oidc.ClientJose::default(),
+    tls_subject_selector: None,
   }
 }
 

@@ -28,12 +28,14 @@ pub fn AuthorizationServer::token_exchange(
   client_assertion~ : String? = None,
   client_assertion_type~ : String? = None,
   tls_client_subject~ : String? = None,
+  tls_context~ : MtlsContext? = None,
   attestation~ : String? = None,
   attestation_pop~ : String? = None,
   dpop_proof~ : String? = None,
   dpop_jkt~ : String? = None,
   mtls_cert~ : String? = None,
 ) -> Result[Json, OAuthError] {
+  let mtls_cert = mtls_binding(tls_context, mtls_cert)
   guard self.provider.features().token_exchange() else {
     return Err(
       oauth_error("unsupported_grant_type", "Token exchange is not enabled"),
@@ -46,6 +48,7 @@ pub fn AuthorizationServer::token_exchange(
       assertion=client_assertion,
       assertion_type=client_assertion_type,
       tls_subject=tls_client_subject,
+      tls_context~,
       attestation~,
       attestation_pop~,
       dpop_jkt~,

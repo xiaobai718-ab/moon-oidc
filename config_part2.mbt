@@ -68,7 +68,9 @@ pub let client_assertion_type_jwt : String = "urn:ietf:params:oauth:client-asser
 /// client. `tls_client_auth` still needs the trusted-proxy header, which the
 /// caller has already checked.
 fn fapi_client_auth(auth_method : String) -> Bool {
-  auth_method == client_auth_private_key_jwt || auth_method == client_auth_tls
+  auth_method == client_auth_private_key_jwt ||
+  auth_method == client_auth_tls ||
+  auth_method == "self_signed_tls_client_auth"
 }
 
 ///|
@@ -111,14 +113,16 @@ fn valid_client_auth(client : Client) -> Bool {
       client.secret_hash is None &&
       has_jwt_secret &&
       client.tls_client_subject is None
-    "private_key_jwt" =>
+    "private_key_jwt" | "self_signed_tls_client_auth" =>
       client.secret_hash is None &&
       client.jwt_secret is None &&
       !client.jose_public_keys().is_empty() &&
       client.jwks.all(valid_jwk) &&
       client.tls_client_subject is None
     "tls_client_auth" =>
-      client.secret_hash is None && client.jwt_secret is None && has_tls_subject
+      client.secret_hash is None &&
+      client.jwt_secret is None &&
+      (has_tls_subject || client.tls_subject_selector is Some(_))
     "attest_jwt_client_auth" | "attest_jwt_client_auth_dpop" =>
       client.secret_hash is None &&
       client.jwt_secret is None &&
@@ -141,6 +145,7 @@ pub fn Provider::authenticate_client(
   assertion~ : String? = None,
   assertion_type~ : String? = None,
   tls_subject~ : String? = None,
+  tls_context~ : MtlsContext? = None,
   attestation~ : String? = None,
   attestation_pop~ : String? = None,
   dpop_jkt~ : String? = None,
@@ -201,6 +206,18 @@ pub fn Provider::authenticate_client(
               }
             None => failed
           }
+        _ => failed
+      }
+    "self_signed_tls_client_auth" =>
+      match (secret, assertion, self.mtls) {
+        (None, None, Some(options)) if options.authenticate(client, tls_context) =>
+          Ok(client)
+        _ => failed
+      }
+    "tls_client_auth" if tls_context is Some(_) =>
+      match (secret, assertion, self.mtls) {
+        (None, None, Some(options)) if options.authenticate(client, tls_context) =>
+          Ok(client)
         _ => failed
       }
     "tls_client_auth" =>

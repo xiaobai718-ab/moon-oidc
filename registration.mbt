@@ -78,6 +78,9 @@ fn client_entry(client : Client) -> Json {
   if client.jwt_secret is Some(jwt_secret) {
     fields["jwt_secret"] = Json::string(jwt_secret)
   }
+  if client.tls_subject_selector is Some((property, value)) {
+    fields[property] = Json::string(value)
+  }
   if client.tls_client_subject is Some(subject) {
     fields["tls_client_subject"] = Json::string(subject)
   }
@@ -292,6 +295,10 @@ fn client_restore(json : Json) -> Client? {
     jwks,
     jose,
     tls_client_subject: optional_string_field(json, "tls_client_subject"),
+    tls_subject_selector: match client_tls_selector(jose_fields) {
+      Ok(value) => value
+      Err(_) => return None
+    },
     backchannel_logout_uri: optional_string_field(
       json, "backchannel_logout_uri",
     ),
@@ -450,7 +457,7 @@ pub fn Provider::register_dynamic_client(
   }
   guard valid_dynamic_client(
     client,
-    self.trust_proxy_client_cert,
+    self.trust_proxy_client_cert || self.mtls is Some(_),
     enabled=self.enabled_jwa,
   ) else {
     return Err(InvalidClient(client.client_id))
@@ -495,7 +502,7 @@ pub fn Provider::update_dynamic_client(
     self.client_auth_methods().contains(registration.client.auth_method) &&
     valid_dynamic_client(
       registration.client,
-      self.trust_proxy_client_cert,
+      self.trust_proxy_client_cert || self.mtls is Some(_),
       enabled=self.enabled_jwa,
     ) &&
     self.subject_types.contains(registration.client.subject_type) &&
@@ -1183,6 +1190,10 @@ pub fn parse_client_registration(
     jwks: jwks.copy(),
     jose,
     tls_client_subject,
+    tls_subject_selector: match client_tls_selector(fields) {
+      Ok(value) => value
+      Err(reason) => return Err(reason)
+    },
     backchannel_logout_uri,
     client_notification_endpoint,
     post_logout_redirect_uris: post_logout_redirect_uris.copy(),
@@ -1250,6 +1261,9 @@ pub fn parse_client_registration(
   }
   if !public_keys.is_empty() {
     metadata["jwks"] = { "keys": Json::array(public_keys) }
+  }
+  if client.tls_subject_selector is Some((property, value)) {
+    metadata[property] = Json::string(value)
   }
   if tls_client_subject is Some(subject) {
     metadata["tls_client_auth_subject"] = Json::string(subject)
