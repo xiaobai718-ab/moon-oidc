@@ -233,8 +233,30 @@ fn AuthorizationServer::available_claims(
   self : AuthorizationServer,
   subject : String,
   scopes : Array[String],
+  purpose~ : String = "id_token",
+  client_id~ : String? = None,
+  token~ : String? = None,
+  requested~ : String? = None,
+  rejected~ : Array[String] = [],
 ) -> Map[String, Json]? {
-  match self.accounts.all_claims(subject) {
+  let requested = match requested {
+    Some(raw) =>
+      match (@json.parse(raw) catch { _ => Json::null() }) {
+        Object(fields) => fields.get(purpose)
+        _ => None
+      }
+    None => None
+  }
+  match
+    self.accounts.resolve_claims({
+      subject,
+      purpose,
+      client_id,
+      token,
+      scopes: scopes.copy(),
+      requested,
+      rejected: rejected.copy(),
+    }) {
     Some(all) => {
       let selected : Map[String, Json] = Map([])
       for scope in scopes {
@@ -1250,7 +1272,13 @@ fn AuthorizationServer::id_token_for(
     !self.provider.features().userinfo() ||
     !request.resources.is_empty() ||
     request.response_type == "id_token"
-  let available = match self.available_claims(subject, request.scopes) {
+  let available = match
+    self.available_claims(
+      subject,
+      request.scopes,
+      client_id=Some(request.client_id),
+      requested=request.claims,
+    ) {
     Some(available) => available
     None => Map([])
   }

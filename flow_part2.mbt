@@ -929,7 +929,13 @@ pub fn AuthorizationServer::redeem(
   let include_scope_claims = !self.provider.conform_id_token_claims() ||
     !self.provider.features().userinfo() ||
     !ticket.grant().request.resources.is_empty()
-  let available = match self.available_claims(ticket.subject, ticket.scopes) {
+  let available = match
+    self.available_claims(
+      ticket.subject,
+      ticket.scopes,
+      client_id=Some(client_id),
+      requested=ticket.grant().request.claims,
+    ) {
     Some(available) => available
     None => Map([])
   }
@@ -1345,7 +1351,13 @@ pub fn AuthorizationServer::refresh(
     let include_scope_claims = !self.provider.conform_id_token_claims() ||
       !self.provider.features().userinfo() ||
       !grant.resources.is_empty()
-    let available = match self.available_claims(grant.subject, scopes) {
+    let available = match
+      self.available_claims(
+        grant.subject,
+        scopes,
+        client_id=Some(client_id),
+        requested=grant.claims,
+      ) {
       Some(available) => available
       None => Map([])
     }

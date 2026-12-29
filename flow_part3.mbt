@@ -260,7 +260,15 @@ fn AuthorizationServer::userinfo_claims(
       }
     None => []
   }
-  match self.available_claims(grant.subject, requested) {
+  match
+    self.available_claims(
+      grant.subject,
+      requested,
+      purpose="userinfo",
+      client_id=Some(grant.request.client_id),
+      token=Some(token),
+      requested=grant.request.claims,
+    ) {
     Some(available) =>
       match select_claims(available, wanted) {
         Ok(selected) => {

@@ -508,7 +508,7 @@ fn AuthorizationServer::issue_grant_tokens(
       !self.provider.features().userinfo() ||
       !resources.is_empty()
     if include_scope_claims {
-      match self.accounts.claims(subject, scopes) {
+      match self.available_claims(subject, scopes, client_id=Some(client_id)) {
         Some(available) =>
           for name, value in available {
             if !claims.contains(name) {

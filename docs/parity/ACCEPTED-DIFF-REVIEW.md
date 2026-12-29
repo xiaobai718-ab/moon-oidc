@@ -68,3 +68,5 @@
 
 - `d782da6` 合并本地 `4ee795c` 与远端 `b4af8c5`，保留 D-047/D-048 修复、差分驱动改进及本地默认值/回调/缓存。合并基线 Native 全量测试 495/495。
 - Cookie 子项新增 Keygrip 默认 HMAC-SHA1 签名验证、`.sig` Cookie、旧密钥重签、同属性清除及 domain/path/secure/signed 配置。新增 4 项单元/宿主测试和 4 项真实 HTTP 检查均通过。maxAge 等其余 Cookie 选项和自定义 Keygrip 接口仍需继续核对，不能据此宣称整个 Cookie 能力完整。
+
+- 账户适配器新增 `AccountAdapter::new` / `AccountStore::from_adapter`，可提供账户查找、认证、任意声明来源和带 purpose/client/scopes/requested/token 的声明回调。ID Token（授权码、刷新、设备）及 UserInfo 已接入上下文；2 项真实引擎流程回归通过。异步宿主加载及完整 rejected-claims/账户查找上下文仍需继续核对。

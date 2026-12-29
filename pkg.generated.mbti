@@ -283,6 +283,25 @@ pub(all) struct Account {
   email_verified : Bool
 }
 
+pub(all) struct AccountAdapter {
+  find_account : (String) -> Account?
+  authenticate : (String, String) -> Account?
+  claims : (String) -> Map[String, @json.Json]?
+  count : () -> Int32
+  claims_context : ((AccountClaimsContext) -> Map[String, @json.Json]?)?
+}
+pub fn AccountAdapter::new(find_account~ : (String) -> Account?, authenticate~ : (String, String) -> Account?, claims~ : (String) -> Map[String, @json.Json]?, count? : () -> Int32, claims_context? : ((AccountClaimsContext) -> Map[String, @json.Json]?)?) -> Self
+
+pub(all) struct AccountClaimsContext {
+  subject : String
+  purpose : String
+  client_id : String?
+  scopes : Array[String]
+  requested : @json.Json?
+  rejected : Array[String]
+  token : String?
+}
+
 pub struct AccountStore {
   // private fields
 }
@@ -290,8 +309,10 @@ pub fn AccountStore::account(Self, String) -> Account?
 pub fn AccountStore::all_claims(Self, String) -> Map[String, @json.Json]?
 pub fn AccountStore::authenticate(Self, String, String) -> Account?
 pub fn AccountStore::claims(Self, String, Array[String]) -> Map[String, @json.Json]?
+pub fn AccountStore::from_adapter(AccountAdapter) -> Self
 pub fn AccountStore::length(Self) -> Int32
 pub fn AccountStore::new(Array[Account]) -> Result[Self, ConfigError]
+pub fn AccountStore::resolve_claims(Self, AccountClaimsContext) -> Map[String, @json.Json]?
 
 pub(all) struct AgreementKey {
   kid : String

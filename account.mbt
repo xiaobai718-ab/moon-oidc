@@ -42,6 +42,7 @@ fn profile_claims(
 pub struct AccountStore {
   priv by_username : Map[String, Account]
   priv by_subject : Map[String, Account]
+  priv adapter : AccountAdapter?
 }
 
 ///|
@@ -68,7 +69,7 @@ pub fn AccountStore::new(
     by_username[account.username] = account
     by_subject[account.subject] = account
   }
-  Ok({ by_username, by_subject, })
+  Ok({ by_username, by_subject, adapter: None, })
 }
 
 ///|
@@ -80,6 +81,10 @@ pub fn AccountStore::authenticate(
   username : String,
   password : String,
 ) -> Account? {
+  match self.adapter {
+    Some(adapter) => return (adapter.authenticate)(username, password)
+    None => ()
+  }
   let account = match self.by_username.get(username) {
     Some(account) => account
     None => return None
@@ -91,6 +96,10 @@ pub fn AccountStore::authenticate(
 ///|
 /// Look up an account by its stable subject.
 pub fn AccountStore::account(self : AccountStore, subject : String) -> Account? {
+  match self.adapter {
+    Some(adapter) => return (adapter.find_account)(subject)
+    None => ()
+  }
   self.by_subject.get(subject)
 }
 
@@ -103,6 +112,30 @@ pub fn AccountStore::claims(
   subject : String,
   scopes : Array[String],
 ) -> Map[String, Json]? {
+  match self.adapter {
+    Some(adapter) => {
+      let all = (adapter.claims)(subject)
+      return all.map(values => {
+        let result : Map[String, Json] = Map([])
+        match values.get("sub") {
+          Some(value) => result["sub"] = value
+          None => ()
+        }
+        let names = ["name", "email", "email_verified"]
+        for name in names {
+          if (name == "name" && scopes.contains("profile")) ||
+            (name != "name" && scopes.contains("email")) {
+            match values.get(name) {
+              Some(value) => result[name] = value
+              None => ()
+            }
+          }
+        }
+        result
+      })
+    }
+    None => ()
+  }
   match self.by_subject.get(subject) {
     Some(account) => Some(profile_claims(account, scopes))
     None => None
@@ -116,6 +149,17 @@ pub fn AccountStore::all_claims(
   self : AccountStore,
   subject : String,
 ) -> Map[String, Json]? {
+  match self.adapter {
+    Some(adapter) =>
+      return (adapter.claims)(subject).map(values => {
+        let result : Map[String, Json] = Map([])
+        for key, value in values {
+          result[key] = value
+        }
+        result
+      })
+    None => ()
+  }
   match self.by_subject.get(subject) {
     Some(account) => {
       let claims : Map[String, Json] = {
@@ -138,5 +182,67 @@ pub fn AccountStore::all_claims(
 
 ///|
 pub fn AccountStore::length(self : AccountStore) -> Int32 {
+  match self.adapter {
+    Some(adapter) => return (adapter.count)()
+    None => ()
+  }
   self.by_subject.length()
+}
+
+///|
+/// Injectable account lookup, authentication and arbitrary claim source. The
+/// engine applies Provider.claims and requested-claim masks after this callback;
+/// the adapter does not have to materialize every account in configuration.
+pub(all) struct AccountAdapter {
+  find_account : (String) -> Account?
+  authenticate : (String, String) -> Account?
+  claims : (String) -> Map[String, Json]?
+  count : () -> Int32
+  claims_context : ((AccountClaimsContext) -> Map[String, Json]?)?
+}
+
+///|
+pub(all) struct AccountClaimsContext {
+  subject : String
+  purpose : String
+  client_id : String?
+  scopes : Array[String]
+  requested : Json?
+  rejected : Array[String]
+  token : String?
+}
+
+///|
+pub fn AccountAdapter::new(
+  find_account~ : (String) -> Account?,
+  authenticate~ : (String, String) -> Account?,
+  claims~ : (String) -> Map[String, Json]?,
+  count~ : () -> Int32 = () => 0,
+  claims_context~ : ((AccountClaimsContext) -> Map[String, Json]?)? = None,
+) -> AccountAdapter {
+  { find_account, authenticate, claims, count, claims_context, }
+}
+
+///|
+pub fn AccountStore::resolve_claims(
+  self : AccountStore,
+  context : AccountClaimsContext,
+) -> Map[String, Json]? {
+  let result = match self.adapter {
+    Some({ claims_context: Some(callback), .. }) => callback(context)
+    _ => self.all_claims(context.subject)
+  }
+  // Never expose the adapter's mutable map directly to claims filtering.
+  result.map(values => {
+    let copy : Map[String, Json] = Map([])
+    for key, value in values {
+      copy[key] = value
+    }
+    copy
+  })
+}
+
+///|
+pub fn AccountStore::from_adapter(adapter : AccountAdapter) -> AccountStore {
+  { by_username: Map([]), by_subject: Map([]), adapter: Some(adapter), }
 }
