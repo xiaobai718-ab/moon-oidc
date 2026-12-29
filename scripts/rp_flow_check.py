@@ -18,7 +18,7 @@ import urllib.parse
 import urllib.request
 import http.cookiejar
 
-from interaction_client import follow_interaction, interaction_form
+from interaction_client import follow_interaction, interaction_form, resume_interaction
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -43,7 +43,10 @@ class Browser:
         headers = {'Content-Type': 'application/x-www-form-urlencoded'}
         if origin:
             headers['Origin'] = origin
-        return self._send(url, data, headers)
+        response = self._send(url, data, headers)
+        parsed = urllib.parse.urlsplit(url)
+        base = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, '', '', ''))
+        return resume_interaction(base, response, self.get)
 
     def _send(self, url, data, headers=None):
         request = urllib.request.Request(url, data=data, headers=headers or {})

@@ -8,6 +8,7 @@ pub struct CookieOptions {
   priv path : String?
   priv secure : Bool?
   priv signed : Bool
+  priv max_age_ms : Int64?
 }
 
 ///|
@@ -33,6 +34,7 @@ pub struct Cookies {
   priv long : CookieOptions
   priv short : CookieOptions
   priv keys : Array[String]
+  priv keygrip : CookieKeygrip?
 }
 
 ///|
@@ -44,6 +46,7 @@ pub fn Cookies::default() -> Cookies {
     long: CookieOptions::default(),
     short: CookieOptions::default(),
     keys: [],
+    keygrip: None,
   }
 }
 
@@ -91,7 +94,7 @@ fn valid_cookie_name(name : String) -> Bool {
 
 ///|
 fn valid_same_site(value : String) -> Bool {
-  value == "lax" || value == "strict" || value == "none"
+  value == "lax" || value == "strict" || value == "none" || value == ""
 }
 
 ///|
@@ -117,6 +120,7 @@ pub fn CookieOptions::default() -> CookieOptions {
     path: None,
     secure: None,
     signed: true,
+    max_age_ms: None,
   }
 }
 
@@ -136,6 +140,7 @@ pub fn CookieOptions::new(
   path~ : String? = None,
   secure~ : Bool? = None,
   signed~ : Bool = true,
+  max_age_ms~ : Int64? = None,
 ) -> Result[CookieOptions, String] {
   let same_site = same_site.to_lower()
   guard valid_same_site(same_site) &&
@@ -143,7 +148,36 @@ pub fn CookieOptions::new(
     valid_cookie_attribute(path) else {
     return Err("Invalid cookie attributes")
   }
-  Ok({ http_only, same_site, domain, path, secure, signed, })
+  Ok({ http_only, same_site, domain, path, secure, signed, max_age_ms, })
+}
+
+///|
+pub fn CookieOptions::max_age_ms(self : CookieOptions) -> Int64? {
+  self.max_age_ms
+}
+
+///|
+/// Injectable Keygrip equivalent. `index` returns the matching key position;
+/// an index above zero asks the HTTP host to re-sign with the current key.
+pub struct CookieKeygrip {
+  sign : (String) -> String
+  index : (String, String) -> Int32?
+}
+
+///|
+pub fn CookieKeygrip::new(
+  sign~ : (String) -> String,
+  index~ : (String, String) -> Int32?,
+) -> CookieKeygrip {
+  { sign, index, }
+}
+
+///|
+pub fn Cookies::with_keygrip(
+  self : Cookies,
+  keygrip : CookieKeygrip,
+) -> Cookies {
+  { ..self, keygrip: Some(keygrip), }
 }
 
 ///|
@@ -184,7 +218,7 @@ pub fn Cookies::options(self : Cookies, name : String) -> CookieOptions? {
 
 ///|
 pub fn Cookies::signs(self : Cookies, name : String) -> Bool {
-  !self.keys.is_empty() &&
+  (!self.keys.is_empty() || self.keygrip is Some(_)) &&
   (match self.options(name) {
     Some(o) => o.signed
     None => false
@@ -202,7 +236,12 @@ pub fn Cookies::signature(
   if !self.signs(name) {
     return None
   }
-  Some(cookie_signature(self.keys[0], name, value))
+  Some(
+    match self.keygrip {
+      Some(keygrip) => (keygrip.sign)(name + "=" + value)
+      None => cookie_signature(self.keys[0], name, value)
+    },
+  )
 }
 
 ///|
@@ -222,6 +261,12 @@ pub fn Cookies::verify(
 ) -> Int32? {
   if !self.signs(name) {
     return None
+  }
+  if self.keygrip is Some(keygrip) {
+    return match (keygrip.index)(name + "=" + value, signature) {
+      Some(index) if index >= 0 => Some(index)
+      _ => None
+    }
   }
   for i in 0..<self.keys.length() {
     if constant_time_equal(

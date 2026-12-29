@@ -251,3 +251,41 @@ test "malformed snapshot cannot partially install a grant or session" {
   assert_true(restored.consent_grant(grant.id) is None)
   assert_eq(restored.store.count("session"), 0)
 }
+
+///|
+test "a saved interaction resumes after restart with its browser binding result and complete request" {
+  let now = Ref(1000L)
+  let original = test_engine(now)
+  let request = {
+    ..valid_request(),
+    response_mode: Some("form_post"),
+    state: Some("preserved-state"),
+  }
+  let id = original.begin(request, "browser").unwrap()
+  original
+  .interaction_result(
+    id,
+    "browser",
+    InteractionResult::oidc(
+      login=Some(
+        InteractionLogin::new("demo-user", remember=false, ts=Some(900L)),
+      ),
+    ),
+  )
+  .unwrap()
+  |> ignore
+  let restored = test_engine(now)
+  restored.restore(original.snapshot()).unwrap()
+  assert_true(restored.interaction_details(id, "wrong-browser") is Err(_))
+  assert_eq(
+    restored.interaction_details(id, "browser").unwrap().state,
+    Some("preserved-state"),
+  )
+  let completed = restored
+    .interaction_finished_with_session(id, "browser", InteractionResult::oidc())
+    .unwrap()
+  assert_eq(completed.response.mode, "form_post")
+  assert_eq(completed.response.parameter("state"), Some("preserved-state"))
+  assert_true(completed.session.unwrap().transient)
+  assert_true(restored.interaction_details(id, "browser") is Err(_))
+}

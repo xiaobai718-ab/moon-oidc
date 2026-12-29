@@ -172,24 +172,23 @@ async fn handle_authorization_branch(
         _ => raise BadInput("Unexpected authorization outcome")
       }
       let _needs_consent = id_or_consent is @oidc.NeedsConsent(_)
+      persist_state(engine, state_path)
       // Upstream lib/actions/authorization/interactions.js: when an interaction is
       // needed the authorization endpoint answers 303 and redirects to the
       // interaction URL, storing the uid behind the short-lived interaction cookie.
       // The page itself is served by /interaction/:uid.
-      send_host_response(conn, 303, "See Other", extra_headers={
-        "Location": "/interaction/" + id,
-        "Cache-Control": "no-store",
-        "Connection": "close",
-        "Referrer-Policy": "no-referrer",
-        // The interaction is bound to the browser that started it; carry that
-        // binding in the short-lived resume cookie (upstream stores it the same way).
-        "Set-Cookie": resume_cookie_name +
-        "=" +
-        id +
-        ":" +
-        cookie_browser +
-        "; Path=/; HttpOnly; SameSite=Lax",
-      })
+      send_host_response(
+        conn,
+        303,
+        "See Other",
+        cookie_headers=interaction_cookie_headers(provider, id, cookie_browser),
+        extra_headers={
+          "Location": "/interaction/" + id,
+          "Cache-Control": "no-store",
+          "Connection": "close",
+          "Referrer-Policy": "no-referrer",
+        },
+      )
       conn.end_response()
     }
   }
@@ -247,30 +246,26 @@ async fn handle_interaction_branch(
   let is_abort = req.meth == Get && rest.has_suffix("/abort")
   let uid = if is_abort { rest[:rest.length() - 6].to_owned() } else { rest }
   let cookies = parse_cookies(req.headers.get("Cookie").unwrap_or(""))
-  // Upstream binds a pending interaction to the browser with the short-lived
-  // interaction cookie; the authorization endpoint sets it when it redirects here,
-  // and the session cookie exists only after a login. Accept either, preferring the
-  // session.
-  // A logged-in browser carries `<browser>:<sid>` in the session cookie; the
-  // authorization endpoint writes `<uid>:<browser>` into the resume cookie. Take the
-  // browser binding from whichever cookie is present.
-  let browser = match cookies.get(session_cookie_name) {
-    Some(value) => value.split(":").next().unwrap_or(value).to_owned()
-    None =>
-      match cookies.get(resume_cookie_name) {
-        Some(value) =>
-          match value.split(":").collect() {
-            [_, binding, ..] => binding.to_owned()
-            _ => raise BadInput("Missing browser binding in the resume cookie")
-          }
-        None => raise BadInput("Missing browser cookie for interaction")
-      }
-  }
+  let browser = interaction_browser(
+    cookies,
+    provider.cookie_name("interaction").unwrap(),
+    uid,
+  )
   if is_abort {
     match engine.abort_interaction(uid, browser) {
       Ok(response) => {
         persist_state(engine, state_path)
-        send_authorization_response(conn, response, provider=Some(provider))
+        send_authorization_response(
+          conn,
+          response,
+          provider=Some(provider),
+          cookie_headers=interaction_cookie_headers(
+            provider,
+            uid,
+            browser,
+            clear=true,
+          ),
+        )
       }
       Err(e) => respond(conn, 400, @json.ToJson::to_json(e))
     }
@@ -294,53 +289,48 @@ async fn handle_interaction_branch(
           }
           let fields = parse_form(read_body(conn))
           let decision = fields.get("consent") == Some("yes")
-          let mut opened_session : String? = None
-          let result = if details.prompt == "consent" {
-            engine.approve(uid, browser, consent=decision)
+          let result = if !decision {
+            @oidc.InteractionResult::oidc(
+              error=Some("access_denied"),
+              error_description=Some("End-User denied authorization"),
+            )
+          } else if details.prompt == "consent" {
+            @oidc.InteractionResult::oidc(
+              consent=Some(@oidc.InteractionConsent::new()),
+            )
           } else {
             let username = fields.get("username").unwrap_or("")
-            let submitted = fields.get("password").unwrap_or("")
-            let subject = match accounts.authenticate(username, submitted) {
-              Some(account) => Some(account.subject)
-              None => None
-            }
-            if subject is Some(value) {
-              if decision {
-                opened_session = Some(
-                  engine.open_session(
-                    value,
-                    remember=fields.get("remember") != Some("false"),
-                  ).sid,
-                )
+            let password = fields.get("password").unwrap_or("")
+            let account = match accounts.authenticate(username, password) {
+              Some(account) => account
+              None => {
+                // Reuse the engine's browser binding, expiry and attempt counter.
+                match engine.login(uid, browser, None, consent=true) {
+                  Err(error) => respond(conn, 400, @json.ToJson::to_json(error))
+                  Ok(_) => ()
+                }
+                return
               }
             }
-            engine.login(
-              uid,
-              browser,
-              subject,
-              consent=decision,
-              session_id=opened_session,
+            @oidc.InteractionResult::oidc(
+              login=Some(
+                @oidc.InteractionLogin::new(
+                  account.subject,
+                  remember=fields.get("remember") != Some("false"),
+                ),
+              ),
             )
           }
-          match result {
-            Err(e) => respond(conn, 400, @json.ToJson::to_json(e))
-            Ok(response) => {
+          match engine.interaction_result(uid, browser, result) {
+            Err(error) => respond(conn, 400, @json.ToJson::to_json(error))
+            Ok(return_to) => {
               persist_state(engine, state_path)
-              let session_value = match opened_session {
-                Some(sid) => browser + ":" + sid
-                None => cookies.get(session_cookie_name).unwrap_or(browser)
-              }
-              send_authorization_response(
-                conn,
-                response,
-                provider=Some(provider),
-                cookie=Some(
-                  session_cookie_name +
-                  "=" +
-                  session_value +
-                  session_cookie_flags,
-                ),
-              )
+              send_host_response(conn, 303, "See Other", extra_headers={
+                "Location": return_to,
+                "Cache-Control": "no-store",
+                "Connection": "close",
+              })
+              conn.end_response()
             }
           }
         }

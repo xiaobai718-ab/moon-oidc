@@ -89,6 +89,7 @@ async fn send_authorization_response(
   response : @oidc.AuthorizationResponse,
   provider~ : @oidc.Provider? = None,
   cookie~ : String? = None,
+  cookie_headers~ : Array[String] = [],
 ) -> Unit {
   let headers : Map[@http.CaseInsensitiveString, String] = {
     "Cache-Control": "no-store",
@@ -108,7 +109,13 @@ async fn send_authorization_response(
             @oidc.Redirect(uri) => {
               headers["Location"] = uri
               // Upstream response_modes/query.js and fragment.js answer 303.
-              send_host_response(conn, 303, "See Other", extra_headers=headers)
+              send_host_response(
+                conn,
+                303,
+                "See Other",
+                extra_headers=headers,
+                cookie_headers~,
+              )
             }
             @oidc.Html(body) => {
               headers["Content-Type"] = "text/html; charset=utf-8"
@@ -117,6 +124,7 @@ async fn send_authorization_response(
                 response.status,
                 "OK",
                 extra_headers=headers,
+                cookie_headers~,
               )
               conn.write(@utf8.encode(body))
             }
@@ -127,6 +135,7 @@ async fn send_authorization_response(
                 response.status,
                 "OK",
                 extra_headers=headers,
+                cookie_headers~,
               )
               conn.write(@utf8.encode(body))
             }
@@ -137,6 +146,7 @@ async fn send_authorization_response(
                 response.status,
                 "OK",
                 extra_headers=headers,
+                cookie_headers~,
               )
               conn.write(@utf8.encode(value.stringify()))
             }
@@ -151,7 +161,7 @@ async fn send_authorization_response(
   if response.mode == @oidc.response_mode_form_post {
     headers["Content-Type"] = "text/html; charset=utf-8"
     headers["Content-Security-Policy"] = "default-src 'none'; script-src 'unsafe-inline'; form-action http: https:"
-    send_host_response(conn, 200, "OK", extra_headers=headers)
+    send_host_response(conn, 200, "OK", extra_headers=headers, cookie_headers~)
     conn.write(@utf8.encode(form_post_page(response)))
   } else if response.mode == @oidc.response_mode_web_message {
     headers["Content-Type"] = "text/html; charset=utf-8"
@@ -164,12 +174,24 @@ async fn send_authorization_response(
     } else {
       (200, "OK")
     }
-    send_host_response(conn, code, reason, extra_headers=headers)
+    send_host_response(
+      conn,
+      code,
+      reason,
+      extra_headers=headers,
+      cookie_headers~,
+    )
     conn.write(@utf8.encode(web_message_page(response)))
   } else {
     headers["Location"] = authorization_location(response)
     // Upstream response_modes/query.js and fragment.js answer 303, not 302.
-    send_host_response(conn, 303, "See Other", extra_headers=headers)
+    send_host_response(
+      conn,
+      303,
+      "See Other",
+      extra_headers=headers,
+      cookie_headers~,
+    )
   }
   conn.end_response()
 }

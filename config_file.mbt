@@ -1608,6 +1608,8 @@ fn parse_cookie_options(
       }
       let same_site = match options.get("sameSite") {
         None => base.same_site()
+        Some(True) => "strict"
+        Some(False) => ""
         Some(String(value)) =>
           match normalize_same_site(value) {
             Ok(value) => value
@@ -1615,7 +1617,9 @@ fn parse_cookie_options(
           }
         Some(_) =>
           return Err(
-            InvalidConfig("cookies." + key + ".sameSite must be a string"),
+            InvalidConfig(
+              "cookies." + key + ".sameSite must be a string or boolean",
+            ),
           )
       }
       let domain = match optional_string(options, "domain") {
@@ -1636,6 +1640,17 @@ fn parse_cookie_options(
         Ok(x) => x
         Err(e) => return Err(e)
       }
+      let max_age_ms = match options.get("maxAge") {
+        None => None
+        Some(Number(n, ..)) if n == n.round() && n.abs() <= 9007199254740991.0 =>
+          Some(n.to_int64())
+        _ =>
+          return Err(
+            InvalidConfig(
+              "cookies." + key + ".maxAge must be an integer in milliseconds",
+            ),
+          )
+      }
       match
         CookieOptions::new(
           http_only~,
@@ -1644,6 +1659,7 @@ fn parse_cookie_options(
           path~,
           secure~,
           signed~,
+          max_age_ms~,
         ) {
         Ok(value) => Ok(value)
         Err(reason) => Err(InvalidConfig(reason))
@@ -1900,8 +1916,8 @@ fn parse_formats(fields : Map[String, Json]) -> Result[Formats, ConfigError] {
 
 ///|
 /// Parse the `cookies` table: upstream `names.session/interaction/resume` and the
-/// `long`/`short` options (`httpOnly`, `sameSite`). `keys` (signed cookies) is
-/// refused when non-empty because the host keeps session state server-side.
+/// `long`/`short` options and Keygrip-compatible signing keys. Programmatic
+/// deployments may instead inject a CookieKeygrip instance.
 fn parse_cookie_config(
   fields : Map[String, Json],
 ) -> Result[Cookies, ConfigError] {
@@ -1963,6 +1979,7 @@ fn parse_cookie_config(
         long,
         short,
         keys,
+        keygrip: None,
       })
     }
     Some(_) => Err(InvalidConfig("cookies must be an object"))

@@ -23,7 +23,7 @@ import urllib.request
 from authlib.integrations.requests_client import OAuth2Session
 from authlib.jose import JsonWebKey, JsonWebToken
 
-from interaction_client import follow_interaction, interaction_form
+from interaction_client import follow_interaction, interaction_form, resume_interaction
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -125,6 +125,7 @@ def main():
             status, _, headers = request(base + action, dict(
                 prompt=prompt, username='alice',
                 password='demo-password', consent='yes'), {'Origin': base})
+            status, _, headers = resume_interaction(base, (status, '', headers), request)
             assert status == 303, (status, headers)
             callback = headers['Location']
             assert callback.startswith(redirect_uri), callback

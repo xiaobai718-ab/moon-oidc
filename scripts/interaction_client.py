@@ -52,3 +52,17 @@ def follow_interaction(base, response, get):
 def interaction_id(page):
     action, _ = interaction_form(page)
     return action.rsplit('/', 1)[1]
+
+
+def resume_interaction(base, response, get):
+    """Follow a successful submission only to the provider's resume route."""
+    status, _, headers = response
+    if status != 303 or not headers.get('Location'):
+        return response
+    target = urllib.parse.urlsplit(urllib.parse.urljoin(base + '/', headers['Location']))
+    provider = urllib.parse.urlsplit(base)
+    if ((target.scheme, target.netloc) != (provider.scheme, provider.netloc)
+            or not re.fullmatch(r'/auth/[A-Za-z0-9_-]+', target.path)):
+        return response
+    assert not target.query and not target.fragment
+    return get(urllib.parse.urlunsplit(target))

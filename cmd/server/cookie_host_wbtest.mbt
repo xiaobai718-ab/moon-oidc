@@ -46,3 +46,58 @@ test "cookie host emits and clears the signature with the same attributes" {
   assert_eq(expired[1].value, "")
   assert_eq(expired[1].max_age, Some(0L))
 }
+
+///|
+test "interaction cookies use distinct paths and resume forces host-only HttpOnly attributes" {
+  let provider = @oidc.load_config(
+      "{\"issuer\":\"https://id.example.com\",\"clients\":[],\"users\":[],\"cookies\":{\"keys\":[\"key\"],\"short\":{\"domain\":\"example.com\",\"httpOnly\":false,\"sameSite\":false}}}",
+      None,
+    )
+    .unwrap()
+    .provider()
+  let headers = interaction_cookie_headers(provider, "uid", "browser")
+  let interaction = signed_response_cookies(provider.cookies(), headers[0])
+  let continuation = signed_response_cookies(provider.cookies(), headers[1])
+  assert_eq(interaction[0].path, Some("/interaction/uid"))
+  assert_eq(continuation[0].path, Some("/auth/uid"))
+  assert_eq(interaction[0].domain, Some("example.com"))
+  assert_eq(continuation[0].domain, None)
+  assert_true(!interaction[0].http_only && continuation[0].http_only)
+  assert_eq(continuation[0].extensions, [])
+  assert_eq(
+    interaction_browser(
+      { "_interaction": "uid:browser" },
+      "_interaction",
+      "uid",
+    ),
+    "browser",
+  )
+  let mismatch = try {
+    interaction_browser(
+      { "_interaction": "other:browser" },
+      "_interaction",
+      "uid",
+    )
+    |> ignore
+    false
+  } catch {
+    _ => true
+  }
+  assert_true(mismatch)
+}
+
+///|
+test "cookie maxAge uses milliseconds and boolean sameSite true selects Strict" {
+  let provider = @oidc.load_config(
+      "{\"issuer\":\"https://id.example.com\",\"clients\":[],\"users\":[],\"cookies\":{\"long\":{\"maxAge\":15000,\"sameSite\":true}}}",
+      None,
+    )
+    .unwrap()
+    .provider()
+  let cookies = signed_response_cookies(
+    provider.cookies(),
+    "_session=value; Max-Age=3600",
+  )
+  assert_eq(cookies[0].max_age, Some(15L))
+  assert_true(cookies[0].extensions.contains("SameSite=Strict"))
+}

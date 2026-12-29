@@ -13,6 +13,56 @@ let host_session_lookup : Ref[(String) -> @oidc.Session?] = Ref(_ => None)
 let cookie_renewals : Map[String, Array[@http.Cookie]] = Map([])
 
 ///|
+fn interaction_cookie_headers(
+  provider : @oidc.Provider,
+  uid : String,
+  browser : String,
+  clear~ : Bool = false,
+) -> Array[String] {
+  let value = if clear { "" } else { uid + ":" + browser }
+  let age = if clear {
+    0L
+  } else {
+    provider.ttl_for("Interaction").interaction()
+  }
+  [
+    provider.cookie_name("interaction").unwrap() +
+    "=" +
+    value +
+    "; Path=/interaction/" +
+    uid +
+    "; Max-Age=" +
+    age.to_string(),
+    provider.cookie_name("resume").unwrap() +
+    "=" +
+    value +
+    "; Path=" +
+    provider.routes().authorization() +
+    "/" +
+    uid +
+    "; Max-Age=" +
+    age.to_string(),
+  ]
+}
+
+///|
+fn interaction_browser(
+  cookies : Map[String, String],
+  name : String,
+  uid : String,
+) -> String raise BadInput {
+  match cookies.get(name) {
+    Some(value) =>
+      match value.split(":").collect() {
+        [stored_uid, browser] if stored_uid == uid && !browser.is_empty() =>
+          browser.to_owned()
+        _ => raise BadInput("Interaction cookie does not match this request")
+      }
+    None => raise BadInput("Missing interaction cookie")
+  }
+}
+
+///|
 fn verified_cookies(
   raw : String,
   config : @oidc.Cookies,
@@ -50,8 +100,13 @@ fn option_cookie(
     name
   }
   let opts = config.options(base_name).unwrap()
-  let domain = opts.domain()
-  let path = opts.path().unwrap_or(path.unwrap_or("/"))
+  let is_resume_cookie = config.name("resume") == Some(base_name)
+  let domain = if is_resume_cookie { None } else { opts.domain() }
+  let path = if is_resume_cookie {
+    path.unwrap_or("/")
+  } else {
+    opts.path().unwrap_or(path.unwrap_or("/"))
+  }
   @http.Cookie::Cookie(
     name,
     value,
@@ -59,13 +114,21 @@ fn option_cookie(
     domain?,
     max_age?,
     secure=opts.secure().unwrap_or(host_cookie_secure.val),
-    http_only=opts.http_only(),
-    extensions=["SameSite=" + same_site_label(opts.same_site())],
+    http_only=is_resume_cookie || opts.http_only(),
+    extensions=if opts.same_site().is_empty() {
+      []
+    } else {
+      ["SameSite=" + same_site_label(opts.same_site())]
+    },
   )
 }
 
 ///|
-fn prepare_cookie_context(conn : @http.ServerConnection, raw : String) -> Unit {
+fn prepare_cookie_context(
+  conn : @http.ServerConnection,
+  raw : String,
+  request_path~ : String = "/",
+) -> Unit {
   let config = host_cookie_config.val
   let values = parse_cookies_raw(raw) catch { _ => return }
   let pending : Array[@http.Cookie] = []
@@ -81,11 +144,18 @@ fn prepare_cookie_context(conn : @http.ServerConnection, raw : String) -> Unit {
                   config,
                   name + ".sig",
                   config.signature(name, value).unwrap(),
+                  path=Some(if kind == "session" { "/" } else { request_path }),
                 ),
               )
             None =>
               pending.push(
-                option_cookie(config, name + ".sig", "", max_age=Some(0L)),
+                option_cookie(
+                  config,
+                  name + ".sig",
+                  "",
+                  max_age=Some(0L),
+                  path=Some(if kind == "session" { "/" } else { request_path }),
+                ),
               )
             _ => ()
           }
@@ -128,6 +198,9 @@ fn signed_response_cookies(
     }
   }
   if config.name("session") == Some(name) {
+    if max_age != Some(0L) && config.long().max_age_ms() is Some(ms) {
+      max_age = Some(ms / 1000L)
+    }
     let parts = value.split(":").collect()
     if parts.length() >= 2 &&
       (host_session_lookup.val)(parts[1].to_owned()) is Some(session) &&
@@ -156,6 +229,7 @@ async fn send_host_response(
   status : Int32,
   reason : String,
   extra_headers~ : Map[@http.CaseInsensitiveString, String] = Map([]),
+  cookie_headers~ : Array[String] = [],
 ) -> Unit {
   let pending = cookie_renewals
     .get(conn.remote_addr().to_string())
@@ -164,6 +238,11 @@ async fn send_host_response(
   let cookies = match extra_headers.get("Set-Cookie") {
     Some(raw) => signed_response_cookies(host_cookie_config.val, raw)
     None => []
+  }
+  for raw in cookie_headers {
+    for cookie in signed_response_cookies(host_cookie_config.val, raw) {
+      cookies.push(cookie)
+    }
   }
   if !cookies.is_empty() {
     extra_headers.remove("Set-Cookie")

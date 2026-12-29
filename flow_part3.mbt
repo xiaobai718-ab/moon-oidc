@@ -315,9 +315,21 @@ fn AuthorizationServer::userinfo_claims(
 ///
 fn AuthorizationServer::cleanup(self : AuthorizationServer) -> Unit {
   let now = (self.clock)()
+  for key in (self.store.list)("interaction") {
+    match (self.store.get)(key) {
+      Some(record) =>
+        match interaction_restore(record) {
+          Some((id, interaction)) if interaction.expires <= now =>
+            self.remove_interaction(id)
+          None => (self.store.delete)(key)
+          _ => ()
+        }
+      None => ()
+    }
+  }
   for (id, item) in self.pending.to_array() {
     if item.expires <= now {
-      self.pending.remove(id)
+      self.remove_interaction(id)
       self.tell("interaction.destroyed", data={
         "client_id": Json::string(item.request.client_id),
         "interaction_id": Json::string(id),

@@ -40,3 +40,38 @@ test "cookie configuration retains signing and scope attributes" {
     is Err(_),
   )
 }
+
+///|
+test "cookie signing accepts a custom Keygrip implementation and its rotation index" {
+  let keygrip = CookieKeygrip::new(
+    sign=data => cookie_signature("custom-key", "cookie", data),
+    index=(data, signature) => {
+      if signature == cookie_signature("custom-key", "cookie", data) {
+        Some(0)
+      } else if signature == cookie_signature("previous-key", "cookie", data) {
+        Some(1)
+      } else {
+        None
+      }
+    },
+  )
+  let cookies = Cookies::default().with_keygrip(keygrip)
+  assert_true(cookies.signs("_session"))
+  assert_eq(
+    cookies.verify(
+      "_session",
+      "value",
+      cookies.signature("_session", "value").unwrap(),
+    ),
+    Some(0),
+  )
+  assert_eq(
+    cookies.verify(
+      "_session",
+      "value",
+      cookie_signature("previous-key", "cookie", "_session=value"),
+    ),
+    Some(1),
+  )
+  assert_eq(cookies.verify("_session", "value", "wrong"), None)
+}

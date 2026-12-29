@@ -639,7 +639,7 @@ pub fn AuthorizationServer::interaction_reasons(
   self : AuthorizationServer,
   id : String,
 ) -> Array[String]? {
-  match self.pending.get(id) {
+  match self.lookup_interaction(id) {
     Some(interaction) => Some(interaction.reasons.copy())
     None => None
   }
@@ -673,7 +673,7 @@ pub fn AuthorizationServer::interaction_details(
   id : String,
   browser : String,
 ) -> Result[InteractionDetails, OAuthError] {
-  let interaction = match self.pending.get(id) {
+  let interaction = match self.lookup_interaction(id) {
     Some(interaction) if interaction.expires > (self.clock)() &&
       interaction.browser == browser => interaction
     _ =>
@@ -714,7 +714,7 @@ pub fn AuthorizationServer::interaction_result(
   result : InteractionResult,
   merge_with_last_submission~ : Bool = true,
 ) -> Result[String, OAuthError] {
-  let interaction = match self.pending.get(id) {
+  let interaction = match self.lookup_interaction(id) {
     Some(interaction) if interaction.expires > (self.clock)() &&
       interaction.browser == browser => interaction
     _ =>
@@ -727,6 +727,7 @@ pub fn AuthorizationServer::interaction_result(
     result,
     merge_with_last_submission,
   )
+  self.save_interaction(id)
   Ok(
     match self.provider.url_for("resume", uid=Some(id)) {
       Some(url) => url
@@ -771,7 +772,7 @@ pub fn AuthorizationServer::interaction_finished_with_session(
   merge_with_last_submission~ : Bool = true,
   session_id~ : String? = None,
 ) -> Result[InteractionCompletion, OAuthError] {
-  let interaction = match self.pending.get(id) {
+  let interaction = match self.lookup_interaction(id) {
     Some(interaction) if interaction.expires > (self.clock)() &&
       interaction.browser == browser => interaction
     _ =>
@@ -785,9 +786,10 @@ pub fn AuthorizationServer::interaction_finished_with_session(
     merge_with_last_submission,
   )
   interaction.result = merged.copy()
+  self.save_interaction(id)
   match merged.error {
     Some(error) => {
-      self.pending.remove(id)
+      self.remove_interaction(id)
       self.tell("interaction.ended", data={
         "client_id": Json::string(interaction.request.client_id),
       })
@@ -806,6 +808,7 @@ pub fn AuthorizationServer::interaction_finished_with_session(
     Ok(_) => ()
     Err(error) => return Err(error)
   }
+  self.save_interaction(id)
   if merged.login is Some(login) {
     if login.account_id.is_empty() || (login.ts is Some(ts) && ts < 0L) {
       return Err(
@@ -879,7 +882,7 @@ pub fn AuthorizationServer::abort_interaction(
   id : String,
   browser : String,
 ) -> Result[AuthorizationResponse, OAuthError] {
-  let interaction = match self.pending.get(id) {
+  let interaction = match self.lookup_interaction(id) {
     Some(interaction) if interaction.expires > (self.clock)() &&
       interaction.browser == browser => interaction
     _ =>
@@ -887,7 +890,7 @@ pub fn AuthorizationServer::abort_interaction(
         oauth_error("invalid_request", "Invalid or expired interaction"),
       )
   }
-  self.pending.remove(id)
+  self.remove_interaction(id)
   self.tell("interaction.ended", data={
     "client_id": Json::string(interaction.request.client_id),
   })
@@ -1011,6 +1014,7 @@ fn AuthorizationServer::decide(
     result: InteractionResult::new(),
     grant_id: None,
   }
+  self.save_interaction(id)
   self.tell("interaction.started", data={
     "client_id": Json::string(request.client_id),
   })
@@ -1737,7 +1741,7 @@ pub fn AuthorizationServer::login(
   amr~ : Array[String] = [],
   auth_time~ : Int64? = None,
 ) -> Result[AuthorizationResponse, OAuthError] {
-  let interaction = match self.pending.get(id) {
+  let interaction = match self.lookup_interaction(id) {
     Some(i) if i.expires > (self.clock)() && i.browser == browser => i
     _ =>
       return Err(
@@ -1745,13 +1749,14 @@ pub fn AuthorizationServer::login(
       )
   }
   interaction.attempts += 1
+  self.save_interaction(id)
   if interaction.attempts >= 5 {
-    self.pending.remove(id)
+    self.remove_interaction(id)
   }
   guard subject is Some(subject) else {
     return Err(oauth_error("access_denied", "Invalid username or password"))
   }
-  self.pending.remove(id)
+  self.remove_interaction(id)
   self.tell("interaction.ended", data={
     "client_id": Json::string(interaction.request.client_id),
     "subject": Json::string(subject),

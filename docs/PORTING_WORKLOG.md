@@ -13,6 +13,8 @@
 
 - 本片：嵌套 InteractionLogin/InteractionConsent、顶层块替换合并、remember/transient、认证 ts 和 error_description；独立 ConsentGrant 增删/过滤 OIDC 与资源 scope/claims/RAR、归属/TTL、code/access/refresh 绑定与级联撤销；快照持久化新模型，恢复先验证后提交。交互/持久化 17 项回归通过，签名 Cookie 真实 HTTP 5 项通过。仍需会话 UID/浏览器 ID 分离与轮换、交互恢复路由和完整 Adapter 模型，不把该领域标为全完成。
 
+- 下一片：interaction/resume 双 Cookie 按各自路径签发/清除；resume 强制 host-only/HttpOnly；Cookie maxAge 毫秒与 SameSite 布尔值、自定义 CookieKeygrip；真实 POST→303 /auth/:uid→授权响应；Interaction 通过 Store 持久化、保留完整响应模式/state/结果并恢复。19 项针对性测试与 6 项真实 HTTP 检查通过；client_demo 28 项流程通过。全量回归正在运行。
+
 ## 当前仍在推进（不能声明整体完成）
 
 1. 交互模型：嵌套 login/consent 结果，顶层替换合并、remember/transient、认证 ts、consent.grantId；完整公开模型及 Adapter 生命周期。

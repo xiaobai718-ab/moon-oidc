@@ -60,14 +60,14 @@ pub fn AuthorizationServer::approve(
   acr~ : String? = None,
   amr~ : Array[String] = [],
 ) -> Result[AuthorizationResponse, OAuthError] {
-  let interaction = match self.pending.get(id) {
+  let interaction = match self.lookup_interaction(id) {
     Some(i) if i.expires > (self.clock)() && i.browser == browser => i
     _ =>
       return Err(
         oauth_error("invalid_request", "Invalid or expired consent interaction"),
       )
   }
-  self.pending.remove(id)
+  self.remove_interaction(id)
   self.tell("interaction.ended", data={
     "client_id": Json::string(interaction.request.client_id),
   })
@@ -166,8 +166,8 @@ fn write_act(fields : Map[String, Json], act : Json?) -> Unit {
 }
 
 ///|
-/// and used-code tombstones. Pending login interactions are intentionally not
-/// persisted; they are short-lived browser state that must be restarted.
+/// and used-code tombstones. Browser-bound interactions are persisted too,
+/// so a submitted interaction can safely resume across a process restart.
 fn grant_snapshot(grant : CodeGrant) -> Json {
   let fields : Map[String, Json] = {
     "client_id": Json::string(grant.request.client_id),
@@ -594,6 +594,9 @@ pub fn AuthorizationServer::snapshot(self : AuthorizationServer) -> Json {
       _ => ()
     }
   }
+  let interactions = (self.store.list)("interaction").filter_map(key => {
+    (self.store.get)(key)
+  })
   let grants = (self.store.list)("grant").filter_map(key => {
     (self.store.get)(key)
   })
@@ -614,6 +617,7 @@ pub fn AuthorizationServer::snapshot(self : AuthorizationServer) -> Json {
     "consents": Json::array(consents),
     "grants": Json::array(grants),
     "grant_refs": Json::array(grant_refs),
+    "interactions": Json::array(interactions),
   }
 }
 
@@ -632,7 +636,7 @@ pub fn AuthorizationServer::restore(
       for
         kind in [
           "codes", "access", "used", "refresh", "family", "session", "consent", "grant",
-          "grant_ref",
+          "grant_ref", "interaction",
         ] {
         for key in (staged.store.list)(kind) {
           if (staged.store.get)(key) is Some(record) {
@@ -660,6 +664,19 @@ fn AuthorizationServer::restore_records(
     } &&
     (version.to_int() == 1 || version.to_int() == 2 || version.to_int() == 3) else {
     return Err("unsupported state document version or shape")
+  }
+  let interactions = match json {
+    { "interactions": Array(items), .. } => items
+    _ => []
+  }
+  for item in interactions {
+    guard interaction_restore(item) is Some(_) else {
+      return Err("malformed interaction entry")
+    }
+  }
+  for item in interactions {
+    let (id, _) = interaction_restore(item).unwrap()
+    (self.store.put)(store_key("interaction", id), item)
   }
   let grants = match json {
     { "grants": Array(items), .. } => items

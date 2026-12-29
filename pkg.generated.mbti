@@ -614,13 +614,20 @@ pub fn ConsentGrant::resource_scopes(Self, String) -> Array[String]
 pub fn ConsentGrant::resource_scopes_encountered(Self, String) -> Array[String]
 pub fn ConsentGrant::resource_scopes_filtered(Self, String, Array[String]) -> Array[String]
 
+pub struct CookieKeygrip {
+  sign : (String) -> String
+  index : (String, String) -> Int32?
+}
+pub fn CookieKeygrip::new(sign~ : (String) -> String, index~ : (String, String) -> Int32?) -> Self
+
 pub struct CookieOptions {
   // private fields
 }
 pub fn CookieOptions::default() -> Self
 pub fn CookieOptions::domain(Self) -> String?
 pub fn CookieOptions::http_only(Self) -> Bool
-pub fn CookieOptions::new(http_only? : Bool, same_site? : String, domain? : String?, path? : String?, secure? : Bool?, signed? : Bool) -> Result[Self, String]
+pub fn CookieOptions::max_age_ms(Self) -> Int64?
+pub fn CookieOptions::new(http_only? : Bool, same_site? : String, domain? : String?, path? : String?, secure? : Bool?, signed? : Bool, max_age_ms? : Int64?) -> Result[Self, String]
 pub fn CookieOptions::path(Self) -> String?
 pub fn CookieOptions::same_site(Self) -> String
 pub fn CookieOptions::secure(Self) -> Bool?
@@ -638,6 +645,7 @@ pub fn Cookies::short(Self) -> CookieOptions
 pub fn Cookies::signature(Self, String, String) -> String?
 pub fn Cookies::signs(Self, String) -> Bool
 pub fn Cookies::verify(Self, String, String, String) -> Int32?
+pub fn Cookies::with_keygrip(Self, CookieKeygrip) -> Self
 pub fn Cookies::with_keys(Self, Array[String]) -> Self
 
 pub(all) struct CredentialConfiguration {

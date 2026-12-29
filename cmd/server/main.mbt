@@ -266,7 +266,11 @@ async fn main {
     same_site_label(session_cookie_options.same_site())
   server.run_forever(
     (req, conn) => {
-      prepare_cookie_context(conn, req.headers.get("Cookie").unwrap_or(""))
+      prepare_cookie_context(
+        conn,
+        req.headers.get("Cookie").unwrap_or(""),
+        request_path=req.path.split("?").next().unwrap_or("/").to_owned(),
+      )
       defer cookie_renewals.remove(conn.remote_addr().to_string())
       let path = req.path.split("?").next().unwrap_or("")
       let origin_header = req.headers.get("Origin").unwrap_or("")
@@ -385,25 +389,45 @@ async fn main {
             raise BadInput("Unknown authorization resume route")
           }
           let cookies = parse_cookies(req.headers.get("Cookie").unwrap_or(""))
-          let cookie_value = match cookies.get(session_cookie_name) {
-            Some(value) => value
-            None =>
-              match cookies.get(resume_cookie_name) {
-                Some(value) => value
-                None =>
-                  raise BadInput(
-                    "Missing browser cookie for authorization resume",
-                  )
-              }
-          }
-          let browser = cookie_value
-            .split(":")
-            .next()
-            .unwrap_or(cookie_value)
-            .to_owned()
+          let browser = interaction_browser(cookies, resume_cookie_name, uid)
           match engine.interaction_details(uid, browser) {
             Err(e) => respond(conn, 400, @json.ToJson::to_json(e))
-            Ok(details) => send_html_page(conn, interaction_page(details))
+            Ok(details) => {
+              guard details.result is Some(_) else {
+                raise BadInput("Interaction has no submitted result")
+              }
+              match
+                engine.interaction_finished_with_session(
+                  uid,
+                  browser,
+                  @oidc.InteractionResult::oidc(),
+                ) {
+                Err(e) => respond(conn, 400, @json.ToJson::to_json(e))
+                Ok(completed) => {
+                  persist_state(engine, state_path)
+                  let cookie = completed.session.map(session => {
+                    session_cookie_name +
+                    "=" +
+                    browser +
+                    ":" +
+                    session.sid +
+                    session_cookie_flags
+                  })
+                  send_authorization_response(
+                    conn,
+                    completed.response,
+                    provider=Some(provider),
+                    cookie~,
+                    cookie_headers=interaction_cookie_headers(
+                      provider,
+                      uid,
+                      browser,
+                      clear=true,
+                    ),
+                  )
+                }
+              }
+            }
           }
         } else if (req.meth == Get || req.meth == Post) &&
           path.has_prefix("/interaction/") &&

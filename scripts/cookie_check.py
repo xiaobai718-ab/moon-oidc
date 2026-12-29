@@ -14,6 +14,7 @@ import urllib.parse
 import urllib.request
 
 from client_demo import Client
+from interaction_client import resume_interaction
 
 
 def signature(key, value):
@@ -78,6 +79,11 @@ def main():
             start(['old-key'])
             client = Client(base)
             params, _, interaction = client.start()
+            initial_jar = next(h.cookiejar for h in client.opener.handlers
+                if isinstance(h, urllib.request.HTTPCookieProcessor))
+            paths = {c.name: c.path for c in initial_jar}
+            assert paths['_interaction'] == '/interaction/' + interaction
+            assert paths['_interaction_resume'] == '/auth/' + interaction
             status, _, headers = client.login(interaction)
             assert status == 303 and 'code=' in headers['Location']
             jar = next(h.cookiejar for h in client.opener.handlers
@@ -109,9 +115,9 @@ def main():
             print('PASS tampered cookie is refused and its signature is cleared')
             transient = Client(base)
             _, _, interaction = transient.start()
-            status, _, headers = transient.request('/interaction/' + interaction,
+            status, _, headers = resume_interaction(base, transient.request('/interaction/' + interaction,
                 {'username': 'alice', 'password': 'demo-password', 'consent': 'yes', 'remember': 'false'},
-                {'Origin': base})
+                {'Origin': base}), lambda url: transient.request(urllib.parse.urlsplit(url).path))
             assert status == 303 and 'code=' in headers['Location']
             session_headers = [c for c in headers.get_all('Set-Cookie', [])
                                if c.startswith(('_session=', '_session.sig='))]
@@ -119,7 +125,19 @@ def main():
                                                    for c in session_headers), session_headers
             assert transient.request(query)[0] == 303
             print('PASS remember=false issues signed browser-session cookies and retains SSO')
-            print('PASS: signed cookie HTTP checks (5 checks)')
+            restarting = Client(base)
+            _, _, pending = restarting.start()
+            submitted = restarting.request('/interaction/' + pending,
+                {'username': 'alice', 'password': 'demo-password', 'consent': 'yes'}, {'Origin': base})
+            assert submitted[0] == 303 and submitted[2]['Location'] == base + '/auth/' + pending
+            assert Client(base).request('/auth/' + pending)[0] == 400
+            stop()
+            start(['new-key', 'old-key'])
+            resumed = restarting.request('/auth/' + pending)
+            assert resumed[0] == 303 and 'code=' in resumed[2]['Location'], resumed
+            assert restarting.request('/auth/' + pending)[0] == 400
+            print('PASS scoped cookies bind the resume route and pending login survives restart exactly once')
+            print('PASS: signed cookie HTTP checks (6 checks)')
         finally:
             stop()
 

@@ -18,7 +18,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from interaction_client import follow_interaction, interaction_form, interaction_id
+from interaction_client import follow_interaction, interaction_form, interaction_id, resume_interaction
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -81,8 +81,10 @@ class Client:
         status, page, _ = self.request(action)
         if status != 200: return status, page, {}
         _, prompt = interaction_form(page)
-        return self.request(action, dict(prompt=prompt, username=username,
-            password=password, consent=consent), {'Origin': self.base})
+        return resume_interaction(self.base,
+            self.request(action, dict(prompt=prompt, username=username,
+                password=password, consent=consent), {'Origin': self.base}),
+            lambda url: self.request(urllib.parse.urlsplit(url).path))
     def exchange(self, code, verifier, **updates):
         form = dict(grant_type='authorization_code', client_id='demo-web', code=code,
             redirect_uri='http://127.0.0.1:8080/callback', code_verifier=verifier)
