@@ -494,6 +494,23 @@ fn normalize_resources(
   if !provider.features().resource_indicators() {
     return Ok([])
   }
+  let values = if values.is_empty() {
+    match (provider.default_resource, client_id) {
+      (Some(select), Some(id)) =>
+        match provider.client(id) {
+          Some(client) =>
+            match select(client, None) {
+              Ok(Some(resource)) => [resource]
+              Ok(None) => []
+              Err(error) => return Err(error)
+            }
+          None => []
+        }
+      _ => []
+    }
+  } else {
+    values
+  }
   for value in values {
     guard valid_resource_uri(value) else {
       return Err(oauth_error("invalid_target", "Invalid resource indicator"))
@@ -532,15 +549,6 @@ fn unique_resources(values : Array[String]) -> Array[String] {
     }
   }
   unique
-}
-
-///|
-/// Whether two resource lists name the same set of resource servers, whatever
-/// order the requests spelled them in and however often a client repeated one.
-fn same_resource_set(a : Array[String], b : Array[String]) -> Bool {
-  let left = unique_resources(a)
-  let right = unique_resources(b)
-  left.length() == right.length() && left.all(item => right.contains(item))
 }
 
 ///|

@@ -8,6 +8,102 @@ fn resource_client() -> Client {
 }
 
 ///|
+test "OIDC tokens default to UserInfo while explicit resource requests select a granted target" {
+  let provider = Provider::new(
+    "https://id.example.com",
+    [resource_client()],
+    features=Features::all_enabled(),
+    resource_server_resolver=Some((resource, _) => {
+      Ok(ResourceServerInfo::new(resource, ["read"], format="jwt").unwrap())
+    }),
+  ).unwrap()
+  let count = Ref(0)
+  let engine = AuthorizationServer::new(
+    provider,
+    accounts=test_accounts(),
+    clock=() => 1000L,
+    random=() => {
+      count.val += 1
+      "selection-id-" + count.val.to_string()
+    },
+    sign=claims => claims.stringify(),
+  )
+  let request = {
+    ..valid_request(),
+    scope: "openid read",
+    resources: ["https://a.example.com", "https://b.example.com"],
+  }
+  let first = issue_code_for(engine, request)
+  let tokens = engine
+    .exchange(first, "demo-web", request.redirect_uri, verifier)
+    .unwrap()
+  guard tokens is { "access_token": String(identity), .. } else {
+    fail("identity token")
+  }
+  assert_true(engine.userinfo(identity) is Ok(_))
+  assert_eq(engine.find_access_token(identity).unwrap().resources, [])
+  let second = issue_code_for(engine, request)
+  let tokens = engine
+    .exchange(second, "demo-web", request.redirect_uri, verifier, resources=[
+      "https://b.example.com",
+    ])
+    .unwrap()
+  guard tokens
+    is { "access_token": String(resource), "scope": String("read"), .. } else {
+    fail("resource token")
+  }
+  assert_true(
+    @json.parse(resource) is { "aud": String("https://b.example.com"), .. },
+  )
+  assert_true(engine.userinfo(resource) is Err({ error: "invalid_token", .. }))
+}
+
+///|
+test "defaultResource and useGrantedResource participate in validation and token selection" {
+  let provider = Provider::new(
+    "https://id.example.com",
+    [resource_client()],
+    features=Features::all_enabled(),
+    resource_server_resolver=Some((resource, _) => {
+      Ok(ResourceServerInfo::new(resource, ["read"]).unwrap())
+    }),
+    default_resource=Some((_, choices) => {
+      Ok(
+        match choices {
+          Some(resources) => resources.last()
+          None => Some("https://default.example.com")
+        },
+      )
+    }),
+    use_granted_resource=Some((_, _, _) => true),
+  ).unwrap()
+  let validated = provider
+    .validate_authorization({ ..valid_request(), scope: "openid read", })
+    .unwrap()
+  assert_eq(validated.resources, ["https://default.example.com"])
+  assert_eq(
+    provider
+    .select_token_resources(
+      "demo-web",
+      ["https://a.example.com", "https://b.example.com"],
+      [],
+      ["openid", "read"],
+    )
+    .unwrap(),
+    ["https://b.example.com"],
+  )
+  assert_true(
+    provider.select_token_resources(
+      "demo-web",
+      ["https://a.example.com"],
+      ["https://outside.example.com"],
+      ["openid"],
+    )
+    is Err({ error: "invalid_target", .. }),
+  )
+}
+
+///|
 test "resource resolver controls audience scope TTL and opaque introspection claims" {
   let now = Ref(1000L)
   let signed = Ref(0)

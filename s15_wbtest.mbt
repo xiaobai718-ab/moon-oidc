@@ -16,6 +16,7 @@ fn resource_engine(
     // issueRefreshToken skips refresh tokens for audience-bound grants, so the
     // deployment opts in explicitly (lib/helpers/defaults.js#issueRefreshToken).
     issue_refresh_token=Some(_facts => true),
+    use_granted_resource=Some((_, _, _) => true),
     features=Features::all_enabled(),
     formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
@@ -270,6 +271,7 @@ fn two_resource_engine(
     [demo_client(), confidential_client()],
     resources=["https://api.example.com", "https://b.example.com"],
     issue_refresh_token=Some(_facts => true),
+    use_granted_resource=Some((_, _, _) => true),
     features=Features::all_enabled(),
     formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
@@ -289,7 +291,7 @@ fn two_resource_engine(
 }
 
 ///|
-test "a grant for two resources carries both in aud" {
+test "multiple granted resources require selecting one access token audience" {
   let signed : Array[Json] = []
   let engine = two_resource_engine(Ref(1000L), signed)
   let request = {
@@ -297,38 +299,51 @@ test "a grant for two resources carries both in aud" {
     resources: ["https://api.example.com", "https://b.example.com"],
   }
   let id = engine.begin(request, "browser").unwrap()
+  let first = engine
+    .login(id, "browser", Some("demo-user"), consent=true)
+    .unwrap()
+  assert_true(
+    engine.exchange(
+      first.parameter("code").unwrap(),
+      "demo-web",
+      valid_request().redirect_uri,
+      verifier,
+    )
+    is Err({ error: "invalid_target", .. }),
+  )
+  let id = engine.begin(request, "browser").unwrap()
   let response = engine
     .login(id, "browser", Some("demo-user"), consent=true)
     .unwrap()
-  let code = response.parameter("code").unwrap()
   let tokens = engine
-    .exchange(code, "demo-web", valid_request().redirect_uri, verifier)
+    .exchange(
+      response.parameter("code").unwrap(),
+      "demo-web",
+      valid_request().redirect_uri,
+      verifier,
+      resources=["https://api.example.com"],
+    )
     .unwrap()
   guard tokens
     is { "access_token": String(access), "refresh_token": String(refresh), .. } else {
-    fail("expected access and refresh tokens")
-  }
-  let both = "[\"https://api.example.com\",\"https://b.example.com\"]"
-  assert_eq(
-    access_audience_json(signed).map(aud => aud.stringify()),
-    Some(both),
-  )
-  // Introspection reports the same audience set it signed.
-  assert_eq(
-    match engine.introspect(access, "demo-web") {
-      { "aud": aud, .. } => aud.stringify()
-      _ => "no aud"
-    },
-    both,
-  )
-  // The audience set survives rotation, and is still not an identity token.
-  let rotated = engine.refresh(refresh, "demo-web").unwrap()
-  guard rotated is { "access_token": String(next), .. } else {
-    fail("expected a rotated token")
+    fail("tokens")
   }
   assert_eq(
-    access_audience_json(signed).map(aud => aud.stringify()),
-    Some(both),
+    access_audience_json(signed),
+    Some(Json::string("https://api.example.com")),
+  )
+  assert_true(
+    engine.introspect(access, "demo-web")
+    is { "aud": String("https://api.example.com"), .. },
+  )
+  // The refresh grant retains the complete consented resource set.
+  let rotated = engine
+    .refresh(refresh, "demo-web", resources=["https://b.example.com"])
+    .unwrap()
+  guard rotated is { "access_token": String(next), .. } else { fail("refresh") }
+  assert_eq(
+    access_audience_json(signed),
+    Some(Json::string("https://b.example.com")),
   )
   assert_true(engine.userinfo(next) is Err({ error: "invalid_token", .. }))
 }
@@ -357,90 +372,87 @@ test "a repeated resource is one audience" {
 }
 
 ///|
-test "the token request repeats the granted resource set" {
+test "token resource selection allows approved subsets and rejects unresolved multiple targets" {
   let signed : Array[Json] = []
   let engine = two_resource_engine(Ref(1000L), signed)
-  let both = {
+  let request = {
     ..valid_request(),
     resources: ["https://api.example.com", "https://b.example.com"],
   }
-  let first = engine.begin(both, "browser").unwrap()
-  let granted = engine
+  let first = engine.begin(request, "browser").unwrap()
+  let first = engine
     .login(first, "browser", Some("demo-user"), consent=true)
     .unwrap()
-  // A subset of the approved set is a different audience.
   assert_true(
     engine.exchange(
-      granted.parameter("code").unwrap(),
+      first.parameter("code").unwrap(),
       "demo-web",
       valid_request().redirect_uri,
       verifier,
       resources=["https://api.example.com"],
     )
-    is Err({ error: "invalid_target", .. }),
+    is Ok(_),
   )
-  // The same set spelled in another order is the same audience set.
-  let second = engine.begin(both, "browser").unwrap()
-  let again = engine
+  let second = engine.begin(request, "browser").unwrap()
+  let second = engine
     .login(second, "browser", Some("demo-user"), consent=true)
     .unwrap()
   assert_true(
     engine.exchange(
-      again.parameter("code").unwrap(),
+      second.parameter("code").unwrap(),
       "demo-web",
       valid_request().redirect_uri,
       verifier,
       resources=["https://b.example.com", "https://api.example.com"],
     )
-    is Ok({ "access_token": String(_), .. }),
+    is Err({ error: "invalid_target", .. }),
   )
-  // Repeating one of them changes nothing either: a set is a set.
-  let third = engine.begin(both, "browser").unwrap()
-  let last = engine
+  let third = engine.begin(request, "browser").unwrap()
+  let third = engine
     .login(third, "browser", Some("demo-user"), consent=true)
     .unwrap()
   assert_true(
     engine.exchange(
-      last.parameter("code").unwrap(),
+      third.parameter("code").unwrap(),
       "demo-web",
       valid_request().redirect_uri,
       verifier,
-      resources=[
-        "https://api.example.com", "https://api.example.com", "https://b.example.com",
-      ],
+      resources=["https://api.example.com", "https://api.example.com"],
     )
-    is Ok({ "access_token": String(_), .. }),
+    is Ok(_),
   )
 }
 
 ///|
-test "client_credentials can name several resources" {
+test "client credentials must target a single resource server" {
   let signed : Array[Json] = []
   let engine = two_resource_engine(Ref(1000L), signed)
-  let tokens = engine
-    .client_credentials(
+  assert_true(
+    engine.client_credentials(
       "confidential-app",
       Some("openid"),
       client_secret=Some("client-secret"),
       resources=["https://api.example.com", "https://b.example.com"],
     )
+    is Err({ error: "invalid_target", .. }),
+  )
+  let tokens = engine
+    .client_credentials(
+      "confidential-app",
+      Some("openid"),
+      client_secret=Some("client-secret"),
+      resources=["https://api.example.com"],
+    )
     .unwrap()
-  guard tokens is { "access_token": String(access), .. } else {
-    fail("expected an access token")
-  }
-  let both = "[\"https://api.example.com\",\"https://b.example.com\"]"
+  guard tokens is { "access_token": String(access), .. } else { fail("token") }
   assert_eq(
-    access_audience_json(signed).map(aud => aud.stringify()),
-    Some(both),
+    access_audience_json(signed),
+    Some(Json::string("https://api.example.com")),
   )
-  assert_eq(
-    match engine.introspect(access, "confidential-app") {
-      { "aud": aud, .. } => aud.stringify()
-      _ => "no aud"
-    },
-    both,
+  assert_true(
+    engine.introspect(access, "confidential-app")
+    is { "aud": String("https://api.example.com"), .. },
   )
-  // One resource the deployment does not serve rejects the whole request.
   assert_true(
     engine.client_credentials(
       "confidential-app",

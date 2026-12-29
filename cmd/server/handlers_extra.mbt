@@ -909,6 +909,7 @@ async fn handle_token_branch(
       dpop_proof~,
       dpop_jkt~,
       mtls_cert~,
+      resources=fields.resources,
     )
     // Approval consumes the device grant and may issue durable tokens.
     persist_state(engine, state_path)
@@ -998,6 +999,7 @@ async fn handle_token_branch(
       dpop_proof~,
       dpop_jkt~,
       mtls_cert~,
+      resources=fields.resources,
     )
     // Approval consumes the backchannel request and may issue durable tokens.
     persist_state(engine, state_path)

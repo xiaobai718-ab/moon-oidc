@@ -72,3 +72,5 @@
 - 账户适配器新增 `AccountAdapter::new` / `AccountStore::from_adapter`，可提供账户查找、认证、任意声明来源和带 purpose/client/scopes/requested/token 的声明回调。ID Token（授权码、刷新、设备）及 UserInfo 已接入上下文；2 项真实引擎流程回归通过。异步宿主加载及完整 rejected-claims/账户查找上下文仍需继续核对。
 
 - 新增 `resource_server_resolver~` / `ResourceServerInfo::new`，可按客户端解析资源 audience、scope、TTL、opaque/JWT 格式及宿主格式化回调；新增 `extra_token_claims~`，不能覆盖协议声明，额外声明持久化并由内省返回。所有签发路径改为传播策略错误并按实际记录返回 expires_in；授权码 ID Token 改读 IdToken TTL。资源回调及既有资源/令牌回归 30/30 通过。多资源选择、defaultResource/useGrantedResource 及完整资源签名加密配置仍继续实施，保持 partial。
+
+- 资源选择新增 `default_resource~` / `use_granted_resource~`。授权码与刷新按上游默认选择 UserInfo，显式资源只能选已批准子集；单访问令牌不再签给多个资源。刷新记录保留原授权资源集合，Device/CIBA 的 token 入口接收 resource 并复用选择规则。新增/调整的 16 项资源场景通过，旧多 audience 测试改为单资源授权与选择断言。完整同配置差分和边界仍需最终回归。

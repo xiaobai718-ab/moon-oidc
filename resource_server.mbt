@@ -56,6 +56,68 @@ pub type ExtraTokenClaims = (AccessTokenContext) -> Result[
 ]
 
 ///|
+pub type DefaultResource = (Client, Array[String]?) -> Result[
+  String?,
+  OAuthError,
+]
+
+///|
+pub type UseGrantedResource = (Client, Array[String], Array[String]) -> Bool
+
+///|
+fn Provider::select_token_resources(
+  self : Provider,
+  client_id : String,
+  granted : Array[String],
+  requested : Array[String],
+  scopes : Array[String],
+) -> Result[Array[String], OAuthError] {
+  if !self.features().resource_indicators() {
+    return Ok([])
+  }
+  let client = match self.client(client_id) {
+    Some(client) => client
+    None => return Err(oauth_error("invalid_client", "Unknown resource client"))
+  }
+  let use_granted = match self.use_granted_resource {
+    Some(policy) => policy(client, granted.copy(), scopes.copy())
+    None => false
+  }
+  let candidates = if !requested.is_empty() {
+    unique_resources(requested)
+  } else if !self.features().userinfo() ||
+    !scopes.contains("openid") ||
+    use_granted {
+    unique_resources(granted)
+  } else {
+    []
+  }
+  guard candidates.all(resource => granted.contains(resource)) else {
+    return Err(oauth_error("invalid_target", "Resource was not authorized"))
+  }
+  if candidates.length() <= 1 {
+    return Ok(candidates)
+  }
+  match self.default_resource {
+    Some(select) =>
+      match select(client, Some(candidates.copy())) {
+        Ok(Some(resource)) if candidates.contains(resource) => Ok([resource])
+        Err(error) => Err(error)
+        _ =>
+          Err(
+            oauth_error("invalid_target", "Default resource is not authorized"),
+          )
+      }
+    None =>
+      Err(
+        oauth_error(
+          "invalid_target", "Only a single resource must be requested or resolved",
+        ),
+      )
+  }
+}
+
+///|
 pub fn Provider::resource_server_info(
   self : Provider,
   resource : String,

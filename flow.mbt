@@ -956,6 +956,13 @@ fn AuthorizationServer::issue_access_token(
 ) -> Result[String, OAuthError] {
   let now = (self.clock)()
   let mut lifetime = self.ttl_of(artifact)
+  guard request.resources.length() <= 1 else {
+    return Err(
+      oauth_error(
+        "invalid_target", "Only one resource may receive an access token",
+      ),
+    )
+  }
   let mut format = self.provider.formats().access_token()
   let mut audience = audience_claim(request.resources, request.client_id)
   let mut formatter : ((Json) -> Result[String, OAuthError])? = None

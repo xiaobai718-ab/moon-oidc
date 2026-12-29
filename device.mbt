@@ -399,16 +399,28 @@ fn AuthorizationServer::issue_grant_tokens(
   amr~ : Array[String] = [],
   sid~ : String? = None,
   rar~ : Array[Json] = [],
+  requested_resources~ : Array[String] = [],
 ) -> Result[Json, OAuthError] {
   guard self.store.count("access") < 4096 else {
     return Err(oauth_error("temporarily_unavailable", "Too many active grants"))
+  }
+  let selected_resources = match
+    self.provider.select_token_resources(
+      client_id, resources, requested_resources, scopes,
+    ) {
+    Ok(selected) => selected
+    Err(error) => return Err(error)
   }
   let now = (self.clock)()
   match self.require_sender_constraint(jkt, cert) {
     Ok(_) => ()
     Err(error) => return Err(error)
   }
-  let request = synthetic_authorization(client_id, scopes.copy(), resources)
+  let request = synthetic_authorization(
+    client_id,
+    scopes.copy(),
+    selected_resources,
+  )
   let access_token = match
     self.issue_access_token(request, subject, auth_time, sid, jkt, cert~) {
     Ok(token) => token
@@ -544,6 +556,7 @@ pub fn AuthorizationServer::device_token(
   dpop_proof~ : String? = None,
   dpop_jkt~ : String? = None,
   mtls_cert~ : String? = None,
+  resources~ : Array[String] = [],
 ) -> Result[Json, OAuthError] {
   match
     self.provider.authenticate_client(
@@ -624,6 +637,7 @@ pub fn AuthorizationServer::device_token(
         dpop_jkt,
         self.bound_cert(mtls_cert),
         current.resources,
+        requested_resources=resources,
       )
     }
     _ => Err(oauth_error("invalid_grant", "Invalid device authorization"))

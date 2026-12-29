@@ -140,6 +140,8 @@ pub struct Provider {
   priv resources : Array[String]
   priv resource_server_resolver : ResourceServerResolver?
   priv extra_token_claims : ExtraTokenClaims?
+  priv default_resource : DefaultResource?
+  priv use_granted_resource : UseGrantedResource?
   /// Rules a dynamic registration has to pass before the client is stored.
   priv registration_rules : Array[RegistrationRule]
   /// RFC 7636 / RFC 9700 2.1.1: when a deployment wants a different PKCE policy it
@@ -317,6 +319,8 @@ pub fn Provider::new(
   resources~ : Array[String] = [],
   resource_server_resolver~ : ResourceServerResolver? = None,
   extra_token_claims~ : ExtraTokenClaims? = None,
+  default_resource~ : DefaultResource? = None,
+  use_granted_resource~ : UseGrantedResource? = None,
   registration_rules~ : Array[RegistrationRule] = [],
   pkce_required~ : ((Client) -> Bool)? = None,
   ttl~ : Ttl = Ttl::default(),
@@ -803,6 +807,8 @@ pub fn Provider::new(
     resources: resources.copy(),
     resource_server_resolver,
     extra_token_claims,
+    default_resource,
+    use_granted_resource,
     registration_rules: registration_rules.copy(),
     pkce_required,
     ttl,

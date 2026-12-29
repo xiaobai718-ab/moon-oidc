@@ -517,6 +517,7 @@ pub fn AuthorizationServer::ciba_token(
   dpop_proof~ : String? = None,
   dpop_jkt~ : String? = None,
   mtls_cert~ : String? = None,
+  resources~ : Array[String] = [],
 ) -> Result[Json, OAuthError] {
   match
     self.provider.authenticate_client(
@@ -631,6 +632,7 @@ pub fn AuthorizationServer::ciba_token(
         dpop_jkt,
         self.bound_cert(mtls_cert),
         current.resources,
+        requested_resources=resources,
         acr=current.acr,
         amr=current.amr,
         sid=current.session_uid,

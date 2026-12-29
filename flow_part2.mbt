@@ -876,14 +876,18 @@ pub fn AuthorizationServer::redeem(
       ),
     )
   }
-  // RFC 8707 §2.2: the token request may repeat the audience the user approved,
-  // but it may not substitute a different one.
-  if !resources.is_empty() &&
-    !same_resource_set(resources, ticket.grant().request.resources) {
-    return Err(
-      oauth_error("invalid_target", "Token request changed the resource"),
-    )
+  let granted_resources = ticket.resources.copy()
+  let selected_resources = match
+    self.provider.select_token_resources(
+      client_id,
+      granted_resources,
+      resources,
+      ticket.scopes,
+    ) {
+    Ok(selected) => selected
+    Err(error) => return Err(error)
   }
+  let ticket = { ..ticket, resources: selected_resources, }
   self.cleanup()
   guard self.store.count("access") < 4096 else {
     return Err(oauth_error("temporarily_unavailable", "Too many active grants"))
@@ -1050,7 +1054,7 @@ pub fn AuthorizationServer::redeem(
       sid: ticket.sid,
       jkt: dpop_jkt,
       cert,
-      resources: ticket.grant().request.resources,
+      resources: granted_resources,
       act: None,
       details: ticket.authorization_details.copy(),
       claims: ticket.claims,
@@ -1284,11 +1288,15 @@ pub fn AuthorizationServer::refresh(
       wanted
     }
   }
-  // RFC 8707 §2.2: a resource-bound refresh keeps its audience.
-  if !resources.is_empty() && !same_resource_set(resources, grant.resources) {
-    return Err(
-      oauth_error("invalid_target", "Refresh asked for a different resource"),
-    )
+  let selected_resources = match
+    self.provider.select_token_resources(
+      client_id,
+      grant.resources,
+      resources,
+      scopes,
+    ) {
+    Ok(selected) => selected
+    Err(error) => return Err(error)
   }
   let jkt = match grant.jkt {
     Some(expected) =>
@@ -1493,7 +1501,7 @@ pub fn AuthorizationServer::refresh(
       sid: grant.sid,
       jkt,
       cert,
-      resources: grant.resources,
+      resources: selected_resources,
       act: grant.act,
       details: grant.details.copy(),
       claims: grant.claims,
@@ -1529,7 +1537,7 @@ pub fn AuthorizationServer::refresh(
     nonce: None,
     prompt: [],
     max_age: None,
-    resources: grant.resources,
+    resources: selected_resources,
     // The refreshed access token carries the same granted details, so the credential
     // endpoint can still accept what the authorization allowed.
     authorization_details: grant.details.copy(),
