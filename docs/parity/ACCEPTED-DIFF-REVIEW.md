@@ -1,5 +1,7 @@
 # 接受差异复核与移植清单
 
+> 后续实现已推进到通用JOSE/JWE、mTLS、实际CIBA、Cookie/交互及RP元数据/注册恢复。当前入口是[CURRENT_IMPLEMENTATION.md](../CURRENT_IMPLEMENTATION.md)，实际验证见[PORTING_WORKLOG.md](../PORTING_WORKLOG.md)。本文件的493/493、67/74和早期小范围任务是历史快照；不能用作最新提交的验证结果，也不能因已补代表性流程就把完整能力改为verified。
+
 复核起点：MoonOIDC `54d7480`；固定参考：node-oidc-provider v9.16.1 / `6b5d64a4028a641e0f372bea4338394dc506cddc`。用户要求完整功能与行为移植，没有同意缩减为 MoonOIDC 自选 profile。以下结论覆盖原先全部 12 条 accepted。
 
 ## 判定原则

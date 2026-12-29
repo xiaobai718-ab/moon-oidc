@@ -4,6 +4,8 @@
 
 本文是接手入口；[PORTING_WORKLOG.md](PORTING_WORKLOG.md)保留分片经过和实际测试记录。旧HANDOFF、S阶段计划、旧双边报告和旧测试数量仅作历史背景。推送状态以`git log`、远端分支和对应提交CI为准。
 
+最新本地完整验证（代码`0dd1429`）：fmt/check/build通过，Native **545/545**通过；全部11个签名/HTTP/第三方客户端验证脚本通过，另有126组合请求加密矩阵通过。真实双边为**75/77**观测一致，两项为JWKS密钥数量和类型库存。见[验证摘要](parity/latest-verification.json)及[双边差异摘要](parity/latest-bilateral-summary.json)。这些是已执行测试的范围，不代表完整上游或OIDF认证。
+
 ## 本批补齐的实现
 
 | 领域 | 实际接线 | 验证入口 |

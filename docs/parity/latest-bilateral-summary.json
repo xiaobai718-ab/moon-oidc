@@ -1,0 +1,47 @@
+{
+  "schema": "moonoidc.bilateral-summary/1",
+  "code_commit": "0dd142920db34e090b3f8ca3f9f21a8cc1239358",
+  "reference_version": "9.16.1",
+  "reference_commit": "6b5d64a4028a641e0f372bea4338394dc506cddc",
+  "driver": "tests/differential/upstream/drive.mjs",
+  "runner": "scripts/bilateral_check.py",
+  "agreeing": 75,
+  "total": 77,
+  "differences": [
+    {
+      "id": "jwks.key_count",
+      "same": false,
+      "upstream": 2,
+      "moonoidc": 14
+    },
+    {
+      "id": "jwks.kty",
+      "same": false,
+      "upstream": [
+        "EC",
+        "RSA"
+      ],
+      "moonoidc": [
+        "EC",
+        "EC",
+        "EC",
+        "EC",
+        "EC",
+        "EC",
+        "OKP",
+        "RSA",
+        "RSA",
+        "RSA",
+        "RSA",
+        "RSA",
+        "RSA",
+        "RSA"
+      ]
+    }
+  ],
+  "limits": [
+    "This is the existing 77-observation corpus, not all upstream tests or OIDF certification.",
+    "The native example auto-generates a larger issuer key inventory. Full issuer JWKS configuration remains a porting task.",
+    "Raw local reports and logs are under _build/final-bilateral and are not committed."
+  ]
+}

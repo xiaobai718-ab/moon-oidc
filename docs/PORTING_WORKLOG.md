@@ -104,3 +104,11 @@
 - 共享secret不再被限制为client_secret_jwt专用：标准client_secret静态配置可同时支持Basic/POST认证及JOSE；哈希仅用于密码认证，原secret用于HMAC/对称JOSE。动态注册按Client.needsSecret语义为JOSE用途签发密钥，并在更新时保留可用的原密钥；Basic/POST仍校验注册方法与正确密码。29项相关配置/认证回归通过，扩展的真实注册+加密响应检查待本轮最终复验。
 - 8fae274快照的完整Native测试539/539通过。新增JWE和共享密钥后的最终完整测试尚未执行，不能沿用539数字代表最终树。
 - git fetch origin曾因Recv failure: Connection was reset失败；尚未集中推送，完成最终验证后重试远端同步。
+
+### 本批最终验证
+
+- 最终代码0dd1429：moon fmt --check、Native check --deny-warn、build通过；完整Native **545项全部通过**，日志`_build/final-native.log`。文档生成器`moon run tools/parity_report.mbtx --check`通过。能力状态仍保持69 verified/53 partial，不批量提升状态。
+- 整批11个签名/HTTP检查通过，日志`_build/final-http/`：Node双向14算法；client_demo28；restart4；cookie6；signing44签名；JWE响应78组合/156响应；mTLS；CIBA（包括通知503后重启重试和签名请求）；RP metadata/注册更新/重启以及Basic/POST/none共享加密secret；demo RP4；Authlib6。独立请求JWE矩阵另已通过126组合及对称PAR。
+- 中立driver的8项自测通过；固定上游与原生宿主各记录77项观测，**75/77一致**。仅`jwks.key_count`（2对14）和`jwks.kty`库存不同。原始报告`_build/final-bilateral/`，已提交精简摘要`docs/parity/latest-bilateral-summary.json`。没有把差异屏蔽；可配置issuer JWKS仍属后续任务。
+- 新交接入口`docs/CURRENT_IMPLEMENTATION.md`，启动提示已更新。旧493/493、67/74与“全完成”统计均标为历史，不再作为当前证据。
+- 远端fetch以HTTP/1.1重试成功，未发现远端新增分叉；所有修改先在本地分片提交，再集中推送。远端CI结果必须按推送SHA另查，不能用本地通过替代。

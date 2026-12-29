@@ -15,12 +15,12 @@
   "feature.ciba": {
     "evidence": [
       "s22_wbtest.mbt: approved backchannel request yields tokens; ping/push delivery structures",
-      "test/ciba/ciba.test.js; lib/helpers/features.js: upstream_mirror_wbtest.mbt (ciba switch gates backchannel endpoint; backchannel approval and polling)"
+      "test/ciba/ciba.test.js; lib/helpers/features.js: upstream_mirror_wbtest.mbt (ciba switch gates backchannel endpoint; backchannel approval and polling)",
+      "ciba_client_wbtest.mbt; ciba_hooks_wbtest.mbt; scripts/ciba_check.py: real approval, ping, poll, UserInfo, restart retry and ES256 requests"
     ],
-    "note": "CIBA request, approval, token polling and Ping/Push delivery descriptors are implemented; host-side approval UI and notification POST retry/timeout are host concerns per D-024.",
+    "note": "Registered poll/ping modes, asynchronous hint/policy/user-code/device hooks, real ping transport, durable retry outbox, signed CIBA Request Objects, and bound device approval are implemented. Push is rejected for new configurations to match the fixed upstream.",
     "remaining": [
-      "differential runs for all three delivery modes",
-      "Full-parity scope review: see ACCEPTED-DIFF-REVIEW.md; representative migrated tests do not establish complete behaviour. Resolve associated open/in-progress divergences and supply equivalent host/API semantics before verification."
+      "Complete CIBA nonce/claims/RAR and Grant-style result context, all lifecycle events, errors and fixed-upstream test coverage."
     ]
   },
   "feature.claimsParameter": {
@@ -79,12 +79,14 @@
     "evidence": [
       "s46_wbtest.mbt: signed and encrypted UserInfo responses",
       "s63_wbtest.mbt: JARM encrypted response metadata seals the authorization response",
-      "tests/differential/upstream/drive.mjs (bilateral run): the JARM encryption algorithm members are published and match the reference server (D-031)."
+      "tests/differential/upstream/drive.mjs (bilateral run): the JARM encryption algorithm members are published and match the reference server (D-031).",
+      "scripts/encryption_http_check.py: 78 combinations and 156 independently decrypted responses",
+      "scripts/request_encryption_check.py: 126 encrypted JAR combinations plus encrypted PAR, PKCE, ID Token verification and UserInfo",
+      "vendor/jwe/compatibility_wbtest.mbt: original Authlib P-521 minimal-coordinate vector and authenticated-tag tamper refusal"
     ],
-    "note": "ID Token, UserInfo, introspection and JARM encryption exist alongside request-object encryption; the supported RSA-OAEP/AES-GCM/CBC matrix and first registered JWK selection are documented in D-024.",
+    "note": "Native response and request JWE support 13 key-management algorithms and six content ciphers. Requests enforce feature/algorithm gates and named-client shared secrets; EC keys cover P-256/P-384/P-521.",
     "remaining": [
-      "differential comparison with upstream",
-      "Full-parity scope review: see ACCEPTED-DIFF-REVIEW.md; representative migrated tests do not establish complete behaviour. Resolve associated open/in-progress divergences and supply equivalent host/API semantics before verification."
+      "Complete upstream optional JOSE algorithms/key types and configurable issuer JWKS/selection/rotation; finish registered request-encryption metadata and all feature cross-validation."
     ]
   },
   "feature.fapi": {
@@ -140,13 +142,13 @@
     ]
   },
   "feature.mTLS": {
-    "note": "Proxy-header tls_client_auth and RFC 8705 certificate-bound tokens are implemented; self_signed_tls_client_auth and TLS stack certificate handling are out of scope per D-024.",
+    "note": "MtlsOptions provides certificate/authorization/subject callbacks. Self-signed registered-certificate authentication, PKI subject/SAN matching and certificate-bound token paths are implemented with an explicitly trusted-proxy native example.",
     "remaining": [
-      "differential comparison with upstream",
-      "Full-parity scope review: see ACCEPTED-DIFF-REVIEW.md; representative migrated tests do not establish complete behaviour. Resolve associated open/in-progress divergences and supply equivalent host/API semantics before verification."
+      "Complete all mTLS feature object and client-binding metadata semantics, request contexts, events and same-configuration upstream comparisons."
     ],
     "evidence": [
-      "test/certificate_bound_access_tokens: upstream_mirror_wbtest.mbt (certificate-bound access token)"
+      "test/certificate_bound_access_tokens: upstream_mirror_wbtest.mbt (certificate-bound access token)",
+      "mtls_wbtest.mbt; scripts/mtls_check.py: real certificate authentication and bound UserInfo"
     ]
   },
   "feature.pushedAuthorizationRequests": {
@@ -238,12 +240,12 @@
     "evidence": [
       "s46_wbtest.mbt: userinfo and introspection response metadata",
       "s63_wbtest.mbt: client metadata choices are parsed validated and stored",
-      "test/configuration/client_metadata.test.js: upstream_mirror_wbtest.mbt (response-shape metadata validated)"
+      "test/configuration/client_metadata.test.js: upstream_mirror_wbtest.mbt (response-shape metadata validated)",
+      "metadata_choices_wbtest.mbt; scripts/metadata_choices_check.py: register, update, restart, independent ID Token verification and JWT/Basic/POST/none client credentials"
     ],
-    "note": "Configured and dynamically registered clients store and echo the response-shape metadata choices and validate signing algorithms against enabledJWA; authorization_encrypted_response_* is sealed by the engine.",
+    "note": "Preference lists are resolved before static/dynamic client defaults and credential generation; supported explicit values win, otherwise the first supported offered value wins. CIMD authentication preference independently prioritizes private_key_jwt. Offered lists are stripped.",
     "remaining": [
-      "differential comparison with upstream",
-      "Full-parity scope review: see ACCEPTED-DIFF-REVIEW.md; representative migrated tests do not establish complete behaviour. Resolve associated open/in-progress divergences and supply equivalent host/API semantics before verification."
+      "Complete all upstream client metadata fields, default values, custom-validator ordering and feature-dependent choice recognition before declaring the whole feature equivalent."
     ]
   },
   "feature.userinfo": {
@@ -619,10 +621,9 @@
     ]
   },
   "model.InitialAccessToken": {
-    "note": "The host compares MOON_OIDC_INITIAL_ACCESS_TOKEN as a static initial access bearer; adapter-backed lifecycle models are a host boundary documented in D-024.",
+    "note": "The native example still compares a configured static initial-access bearer. A complete adapter-backed InitialAccessToken lifecycle is not yet implemented.",
     "remaining": [
-      "differential comparison with upstream",
-      "Full-parity scope review: see ACCEPTED-DIFF-REVIEW.md; representative migrated tests do not establish complete behaviour. Resolve associated open/in-progress divergences and supply equivalent host/API semantics before verification."
+      "Implement the actual model, expiration, issuance, lookup and adapter lifecycle; the static environment variable does not establish parity."
     ],
     "evidence": [
       "lib/models/initial_access_token.js: cmd/server/main_wbtest.mbt (registration initial access bearer)"
@@ -697,9 +698,9 @@
       "s62_wbtest.mbt: clientDefaults apply to configured and dynamically registered clients",
       "lib/helpers/defaults.js#clientDefaults: upstream_mirror_wbtest.mbt"
     ],
-    "note": "token_endpoint_auth_method, response_types and grant_types defaults are configurable and applied when a client omits the property; the built-in fallback remains MoonOIDC's none/[] compatibility default.",
+    "note": "Client defaults are configurable, but built-in defaults remain none authentication and unrestricted response_types, differing from upstream client_secret_basic and [code].",
     "remaining": [
-      "differential comparison with upstream"
+      "Port exact upstream defaults and explicit demo/fixture configuration without introducing hidden legacy-default fallbacks."
     ]
   },
   "config.ttl": {
@@ -785,14 +786,12 @@
   "config.cookies": {
     "evidence": [
       "s48_wbtest.mbt: cookie names, long/short attributes, validation of names/SameSite/unsupported keys",
-      "lib/helpers/defaults.js#cookies: upstream_mirror_wbtest.mbt"
+      "lib/helpers/defaults.js#cookies: upstream_mirror_wbtest.mbt",
+      "scripts/cookie_check.py: six real HTTP checks including rotation, tampering, scoped resume and restart"
     ],
-    "note": "Cookies carries the session, interaction and resume names plus long/short httpOnly and sameSite options (upstream names _session/_interaction/_interaction_resume with HttpOnly and SameSite=Lax). Provider::cookie_name resolves a kind and Provider::cookies exposes the options; the configuration file accepts names/long/short and refuses invalid names, SameSite values and signed-cookie keys. The host names and clears the session cookie with the configured name and attributes.",
+    "note": "Keygrip HMAC-SHA1 .sig signing, key rotation, custom Keygrip, long/short attributes, scoped interaction/resume cookie paths and transient sessions are connected to the native host.",
     "remaining": [
-      "signed cookie keys (.sig) and long/short rotation secrets",
-      "domain and path cookie options",
-      "differential compare against the reference server",
-      "Full-parity scope review: see ACCEPTED-DIFF-REVIEW.md; representative migrated tests do not establish complete behaviour. Resolve associated open/in-progress divergences and supply equivalent host/API semantics before verification."
+      "Complete session UID/browser identifier lifecycle and every cookie/session option with upstream comparisons."
     ]
   },
   "config.discovery": {
@@ -837,13 +836,13 @@
     ]
   },
   "config.jwks": {
-    "note": "Signing and encryption keys are host-managed files with rotation (keystore.mbt) and the sign callback carries them; inline configuration jwks is host-owned per D-024.",
+    "note": "The native host persists signing and request-encryption keys, publishes generalized signing and EC encryption public keys, and supports static client jwks.keys. Issuer private-JWKS configuration remains incomplete.",
     "remaining": [
-      "differential comparison with upstream",
-      "Full-parity scope review: see ACCEPTED-DIFF-REVIEW.md; representative migrated tests do not establish complete behaviour. Resolve associated open/in-progress divergences and supply equivalent host/API semantics before verification."
+      "Implement full issuer JWKS injection and use/alg/key_ops selection, external signing and equivalent rotation/inventory configuration."
     ],
     "evidence": [
-      "test/configuration/client_keystore.test.js: upstream_mirror_wbtest.mbt (inline client_jwks parsing)"
+      "test/configuration/client_keystore.test.js: upstream_mirror_wbtest.mbt (inline client_jwks parsing)",
+      "cmd/server/signing.mbt; scripts/signing_http_check.py; scripts/request_encryption_check.py"
     ]
   },
   "config.scopes": {
@@ -922,12 +921,13 @@
   "config.enabledJWA": {
     "evidence": [
       "s57_wbtest.mbt: metadata, config validation, client assertion and DPoP restrictions",
-      "test/configuration/omit_algs.test.js: upstream_mirror_wbtest.mbt"
+      "test/configuration/omit_algs.test.js: upstream_mirror_wbtest.mbt",
+      "scripts/jose_check.mjs: 14 bidirectional algorithms and client assertion replay refusal",
+      "request_encryption_wbtest.mbt: algorithm and encryption feature gates"
     ],
-    "note": "Per-purpose allow-lists for the algorithms this build implements are configurable and validated at load time; discovery, configured/dynamic clients, client assertions, request objects and DPoP verification read them. The narrower supported algorithm inventory and RS256 host signer are documented in D-024.",
+    "note": "Per-purpose allow-lists control generalized JOSE signing, response JWE and request decryption as well as Discovery and client metadata validation.",
     "remaining": [
-      "differential comparison with upstream",
-      "Full-parity scope review: see ACCEPTED-DIFF-REVIEW.md; representative migrated tests do not establish complete behaviour. Resolve associated open/in-progress divergences and supply equivalent host/API semantics before verification."
+      "Implement optional remaining algorithms/key types and exact key-inventory/feature/client-schema derivation; advertised algorithms alone are not sufficient evidence."
     ]
   },
   "config.clockTolerance": {
@@ -1013,11 +1013,12 @@
   "api.interactionDetails_result_finished": {
     "evidence": [
       "s65_wbtest.mbt: interaction_result merges submissions, exposes saved result in interaction_details, and interaction_finished completes or denies",
-      "lib/provider.js#interactionResult/#interactionFinished/#interactionDetails: upstream_mirror_wbtest.mbt (resume URL, merge, merge_with_last_submission=false, error denial, wrong browser)"
+      "lib/provider.js#interactionResult/#interactionFinished/#interactionDetails: upstream_mirror_wbtest.mbt (resume URL, merge, merge_with_last_submission=false, error denial, wrong browser)",
+      "interaction_result_wbtest.mbt; scripts/cookie_check.py; scripts/client_demo.py"
     ],
-    "note": "AuthorizationServer::interaction_result saves a typed InteractionResult with mergeWithLastSubmission semantics and returns the resume URL; interaction_finished applies the merged result (login subject/consent/acr/amr or denial error) and returns the authorization response. interaction_details exposes the saved result and abort_interaction remains the denial shortcut.",
+    "note": "Nested login/consent results, top-level replacement semantics, remember/transient, authentication ts and consent.grantId are implemented. Interaction/resume cookies and persisted resume state complete actual POST to 303 to authorization responses.",
     "remaining": [
-      "Full-parity scope review: see ACCEPTED-DIFF-REVIEW.md; representative migrated tests do not establish complete behaviour. Resolve associated open/in-progress divergences and supply equivalent host/API semantics before verification."
+      "Finish complete public model/Adapter and session identifier/touch semantics and compare all callbacks/events."
     ]
   },
   "api.backchannelResult": {
@@ -1130,11 +1131,12 @@
   },
   "api.accounts_adapter": {
     "evidence": [
-      "test/configuration/account_find_by_id.test.js + test/helpers/account_claims.test.js: upstream_mirror_wbtest.mbt (account lookup, scope-filtered claims, rejections and duplicates)"
+      "test/configuration/account_find_by_id.test.js + test/helpers/account_claims.test.js: upstream_mirror_wbtest.mbt (account lookup, scope-filtered claims, rejections and duplicates)",
+      "account_adapter_wbtest.mbt; docs/PORTING_WORKLOG.md"
     ],
-    "note": "AccountStore is the account/profile adapter port: authenticate verifies PBKDF2 records, account/claims/all_claims resolve a subject and release profile/email claims only for granted scopes; duplicate or incomplete records are refused.",
+    "note": "AccountAdapter supports injected authentication, account lookup and contextual claims; static accounts remain a usable example.",
     "remaining": [
-      "Full-parity scope review: see ACCEPTED-DIFF-REVIEW.md; representative migrated tests do not establish complete behaviour. Resolve associated open/in-progress divergences and supply equivalent host/API semantics before verification."
+      "Complete asynchronous account/claims boundaries and upstream rejected-claim and request-context semantics."
     ]
   }
 }

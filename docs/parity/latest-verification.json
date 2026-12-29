@@ -1,0 +1,32 @@
+{
+  "schema": "moonoidc.local-verification/1",
+  "code_commit": "0dd142920db34e090b3f8ca3f9f21a8cc1239358",
+  "reference_version": "9.16.1",
+  "reference_commit": "6b5d64a4028a641e0f372bea4338394dc506cddc",
+  "format_check": true,
+  "native_check_deny_warn": true,
+  "native_build": true,
+  "native_tests": { "total": 545, "passed": 545, "failed": 0 },
+  "registry_render_check": true,
+  "http_batch": {
+    "jose_check.mjs": { "passed": true, "algorithms": 14, "bidirectional": true },
+    "client_demo.py": { "passed": true, "checks": 28 },
+    "restart_check.py": { "passed": true, "checks": 4 },
+    "cookie_check.py": { "passed": true, "checks": 6 },
+    "signing_http_check.py": { "passed": true, "algorithms": 11, "signatures": 44 },
+    "encryption_http_check.py": { "passed": true, "combinations": 78, "responses": 156 },
+    "mtls_check.py": { "passed": true },
+    "ciba_check.py": { "passed": true, "restart_retry": true, "signed_request": true },
+    "metadata_choices_check.py": { "passed": true, "registration_restart": true, "shared_jose_secrets": true },
+    "rp_flow_check.py": { "passed": true, "checks": 4 },
+    "interop_authlib.py": { "passed": true, "checks": 6 }
+  },
+  "request_encryption_check.py": { "passed": true, "combinations": 126, "encrypted_par": true },
+  "bilateral": { "driver_self_tests": 8, "agreeing": 75, "total": 77, "detail": "latest-bilateral-summary.json" },
+  "limits": [
+    "Local validation is not the status of a remote CI run.",
+    "This corpus is not the complete upstream test suite or OIDF certification.",
+    "Capability counts and representative tests are not a completion percentage.",
+    "Remaining implementation work is documented in ../CURRENT_IMPLEMENTATION.md."
+  ]
+}
