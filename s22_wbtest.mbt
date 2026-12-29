@@ -227,21 +227,8 @@ test "ping delivery tells the client and leaves polling intact" {
   match engine.ciba_approve(id, "demo-user", 1000L, consent=true).unwrap() {
     Ping(endpoint, notification) => {
       assert_eq(endpoint, "https://rp.example/ciba")
-      // The notification token names the client and the request it is about.
-      let claims = @json.parse(notification)
-      assert_true(
-        claims
-        is {
-          "iss": String("https://id.example.com"),
-          "aud": String("demo-web"),
-          ..
-        },
-      )
-      let notified = match claims {
-        { "auth_req_id": String(value), .. } => value
-        _ => ""
-      }
-      assert_eq(notified, id)
+      // The notification bearer is the opaque credential the client provided.
+      assert_eq(notification, "client-notification-token")
     }
     _ => fail("expected ping delivery")
   }

@@ -29,8 +29,8 @@ pub let ciba_max_lifetime : Int64 = 600L
 pub(all) enum CibaDelivery {
   /// Nothing: the client polls the token endpoint.
   PollOnly
-  /// ping (CIBA §10.2): POST an empty body to the endpoint, with the notification
-  /// token as the bearer credential; the client then polls.
+  /// ping (CIBA §10.2): POST {auth_req_id} as JSON with the client's original
+  /// notification token as the bearer credential; the client then polls.
   Ping(String, String)
   /// push (CIBA §10.3): POST the document to the endpoint with the notification
   /// token as the bearer credential. The document is the token response or an
@@ -370,28 +370,6 @@ pub fn AuthorizationServer::ciba_info(
 }
 
 ///|
-/// The bearer credential the host presents to the client's notification endpoint
-/// (CIBA §10). It is a short-lived signed JWT naming the client and the request.
-fn AuthorizationServer::ciba_notification_token(
-  self : AuthorizationServer,
-  client_id : String,
-  auth_req_id : String,
-) -> String {
-  let now = (self.clock)()
-  let claims : Map[String, Json] = {
-    "iss": Json::string(self.provider.issuer),
-    "aud": Json::string(client_id),
-    "iat": Json::number(now.to_double()),
-    "exp": Json::number(
-      (now + self.ttl_of("BackchannelAuthenticationRequest")).to_double(),
-    ),
-    "jti": Json::string((self.random)()),
-    "auth_req_id": Json::string(auth_req_id),
-  }
-  (self.sign)(Json::object(claims))
-}
-
-///|
 /// Record the user's out-of-band decision and say what the host has to deliver.
 /// In poll mode nothing is delivered and the client polls the token endpoint; in
 /// ping mode the client is told and then polls; in push mode this call carries the
@@ -462,10 +440,13 @@ pub fn AuthorizationServer::ciba_approve(
       }
     None => return Ok(PollOnly)
   }
-  let notification = self.ciba_notification_token(
-    request.client_id,
-    auth_req_id,
-  )
+  let notification = match request.notification_token {
+    Some(token) => token
+    None =>
+      return Err(
+        oauth_error("invalid_request", "Missing client notification token"),
+      )
+  }
   if request.delivery != "push" {
     // ping: the client is told, then polls for the outcome.
     return Ok(Ping(endpoint, notification))

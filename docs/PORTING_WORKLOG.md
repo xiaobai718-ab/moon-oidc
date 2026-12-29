@@ -65,3 +65,7 @@
 - 44ac0ba 全量回归实际为523项/521通过/2失败，两处均为client_auth_wbtest仍断言旧算法列表，已更新，尚待重跑。此前3轮全量数字不能替代最终验证。
 
 - 最后 mTLS PKCE流测试加入后4/4通过；client_auth metadata方法裁剪测试1/1复验通过。mTLS仍需完整features开关对象/API和客户端证书绑定声明的进一步对齐，当前API与宿主核心认证路径已能运行。无运行测试会话。
+
+### CIBA 通知语义修正
+
+- 检查固定上游 Client.backchannelPing 发现，通知 Authorization bearer 应为客户端传入的 client_notification_token，不能是服务器另签的 JWT。已修复 ciba_approve 返回原始 credential；ping body 应为JSON {auth_req_id}，后续宿主发送接口继续实现。相应 ping/push delivery 2/2 回归通过。该修复不表示真实 CIBA 通知/触发回调已全部完成。
