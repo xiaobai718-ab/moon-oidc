@@ -247,6 +247,7 @@ async fn main {
     }
   })
   host_session_lookup.val = sid => engine.session(sid)
+  configure_ciba_host(provider, engine, accounts, state_path)
   engine.set_response_signer(claims => {
     sign_jwt(signing_key, active_key.kid, "oauth-authz-resp+jwt", claims)
   })
@@ -307,961 +308,1020 @@ async fn main {
     (if session_cookie_options.http_only() { "; HttpOnly" } else { "" }) +
     "; SameSite=" +
     same_site_label(session_cookie_options.same_site())
-  server.run_forever(
-    (req, conn) => {
-      prepare_cookie_context(
-        conn,
-        req.headers.get("Cookie").unwrap_or(""),
-        request_path=req.path.split("?").next().unwrap_or("/").to_owned(),
+  @async.with_task_group(group => {
+    if provider.features().ciba() {
+      group.spawn_bg(
+        () => {
+          while true {
+            @async.sleep(1000)
+            if engine.retry_ciba_notifications() > 0 {
+              persist_state(engine, state_path)
+            }
+          }
+        },
+        no_wait=true,
       )
-      defer cookie_renewals.remove(conn.remote_addr().to_string())
-      let path = req.path.split("?").next().unwrap_or("")
-      let origin_header = req.headers.get("Origin").unwrap_or("")
-      let cors_profile = match route_cors_profile(provider, path) {
-        Some(profile) =>
-          // Upstream attaches the middleware to the endpoint's own methods plus
-          // OPTIONS; another method reaches the router's 404 without CORS headers.
-          if req.meth == Options ||
-            (profile.allow_methods == "GET" && req.meth == Get) ||
-            (profile.allow_methods == "POST" && req.meth == Post) {
-            Some(profile)
-          } else {
-            None
-          }
-        None => None
-      }
-      let cors_client_based = match cors_profile {
-        Some(profile) => profile.client_based
-        None => false
-      }
-      let cors_headers : Map[@http.CaseInsensitiveString, String] = match
-        cors_profile {
-        Some(profile) =>
-          cors_response_headers(
-            profile,
-            origin_header,
-            provider.require_dpop_nonce(),
-          )
-        None => Map([])
-      }
-      // Every JSON answer from this request goes through this closure so the
-      // endpoint's CORS headers travel with errors as well as successes, like
-      // upstream's shared cors middleware that runs before the error handler.
-      let respond = async fn(
-        c : @http.ServerConnection,
-        code : Int32,
-        body : Json,
-      ) -> Unit {
-        send_json_with_headers(c, code, body, cors_headers)
-      }
-      try {
-        // Endpoint paths come from the provider's route table, so a configured remap is
-        // honoured by dispatch and by the discovery document alike.
-        let routes = provider.routes()
-        let features = provider.features()
-        let attestation = req.headers.get("OAuth-Client-Attestation")
-        let attestation_pop = req.headers.get("OAuth-Client-Attestation-Pop")
-        let dpop_proof = req.headers.get("DPoP")
-        if req.meth == Options && cors_profile is Some(profile) {
-          // Upstream mounts an OPTIONS route beside every CORS-enabled endpoint; a
-          // preflight answers 204, while OPTIONS without a request-method header is
-          // not a preflight and falls through to the router's 404.
-          let headers = cors_preflight_headers(
-            profile,
-            origin_header,
-            req.headers.get("Access-Control-Request-Method"),
-            req.headers.get("Access-Control-Request-Headers"),
-          )
-          if req.headers.get("Access-Control-Request-Method") is Some(_) {
-            send_host_response(conn, 204, "No Content", extra_headers=headers)
-          } else {
-            send_host_response(conn, 404, "Not Found", extra_headers=headers)
-          }
-          conn.end_response()
-        } else if req.meth == Get && path == "/health" {
-          respond(conn, 200, {
-            "milestone": "M2",
-            "token_issuance": true,
-            "clients": provider.client_ids().length(),
-            "accounts": accounts.length(),
-          })
-        } else if req.meth == Get && path == "/metrics" {
-          respond_text(conn, metrics.prometheus())
-        } else if req.meth == Get &&
-          (
-            path == "/.well-known/openid-configuration" ||
-            path == "/.well-known/oauth-authorization-server"
-          ) {
-          // RFC 8414 and OIDC Discovery serve the same metadata document, as upstream
-          // does: both routes go through the one handler.
-          respond(conn, 200, metadata)
-        } else if req.meth == Get && path == routes.jwks() {
-          respond(conn, 200, jwks)
-        } else if req.meth == Post &&
-          path == routes.challenge() &&
-          challenge_enabled(provider) {
-          let (body, challenge_headers) = challenge_response(
-            provider,
-            engine,
-            now(),
-            dpop_nonce,
-            random_id,
-          )
-          for (name, value) in challenge_headers {
-            cors_headers[name] = value
-          }
-          respond(conn, 200, Json::object(body))
-        } else if (
-            req.meth == Get ||
-            (req.meth == Post && provider.enable_http_post_methods())
-          ) &&
-          path == routes.authorization() {
-          handle_authorization_branch(
-            provider, engine, accounts, issuer, now, state_path, dpop_replays, dpop_nonce,
-            logout_requests, session_cookie_name, resume_cookie_name, session_cookie_flags,
-            session_cookie_expired, metadata, jwks, req, conn, path, origin_header,
-            cors_headers, cors_client_based, cors_profile, features, routes, attestation,
-            attestation_pop, dpop_proof, signing_key,
-          )
-        } else if req.meth == Get &&
-          path.has_prefix(routes.authorization() + "/") {
-          // Upstream authorization resume route: GET /auth/:uid resumes a
-          // pending interaction for the browser that started it.
-          let uid = path[routes.authorization().length() + 1:].to_owned()
-          guard !uid.is_empty() && !uid.contains("/") else {
-            raise BadInput("Unknown authorization resume route")
-          }
-          let cookies = parse_cookies(req.headers.get("Cookie").unwrap_or(""))
-          let browser = interaction_browser(cookies, resume_cookie_name, uid)
-          match engine.interaction_details(uid, browser) {
-            Err(e) => respond(conn, 400, @json.ToJson::to_json(e))
-            Ok(details) => {
-              guard details.result is Some(_) else {
-                raise BadInput("Interaction has no submitted result")
+    }
+    server.run_forever(
+      (req, conn) => {
+        prepare_cookie_context(
+          conn,
+          req.headers.get("Cookie").unwrap_or(""),
+          request_path=req.path.split("?").next().unwrap_or("/").to_owned(),
+        )
+        defer cookie_renewals.remove(conn.remote_addr().to_string())
+        let path = req.path.split("?").next().unwrap_or("")
+        let origin_header = req.headers.get("Origin").unwrap_or("")
+        let cors_profile = match route_cors_profile(provider, path) {
+          Some(profile) =>
+            // Upstream attaches the middleware to the endpoint's own methods plus
+            // OPTIONS; another method reaches the router's 404 without CORS headers.
+            if req.meth == Options ||
+              (profile.allow_methods == "GET" && req.meth == Get) ||
+              (profile.allow_methods == "POST" && req.meth == Post) {
+              Some(profile)
+            } else {
+              None
+            }
+          None => None
+        }
+        let cors_client_based = match cors_profile {
+          Some(profile) => profile.client_based
+          None => false
+        }
+        let cors_headers : Map[@http.CaseInsensitiveString, String] = match
+          cors_profile {
+          Some(profile) =>
+            cors_response_headers(
+              profile,
+              origin_header,
+              provider.require_dpop_nonce(),
+            )
+          None => Map([])
+        }
+        // Every JSON answer from this request goes through this closure so the
+        // endpoint's CORS headers travel with errors as well as successes, like
+        // upstream's shared cors middleware that runs before the error handler.
+        let respond = async fn(
+          c : @http.ServerConnection,
+          code : Int32,
+          body : Json,
+        ) -> Unit {
+          send_json_with_headers(c, code, body, cors_headers)
+        }
+        try {
+          // Endpoint paths come from the provider's route table, so a configured remap is
+          // honoured by dispatch and by the discovery document alike.
+          let routes = provider.routes()
+          let features = provider.features()
+          let attestation = req.headers.get("OAuth-Client-Attestation")
+          let attestation_pop = req.headers.get("OAuth-Client-Attestation-Pop")
+          let dpop_proof = req.headers.get("DPoP")
+          if req.meth == Options && cors_profile is Some(profile) {
+            // Upstream mounts an OPTIONS route beside every CORS-enabled endpoint; a
+            // preflight answers 204, while OPTIONS without a request-method header is
+            // not a preflight and falls through to the router's 404.
+            let headers = cors_preflight_headers(
+              profile,
+              origin_header,
+              req.headers.get("Access-Control-Request-Method"),
+              req.headers.get("Access-Control-Request-Headers"),
+            )
+            if req.headers.get("Access-Control-Request-Method") is Some(_) {
+              send_host_response(conn, 204, "No Content", extra_headers=headers)
+            } else {
+              send_host_response(conn, 404, "Not Found", extra_headers=headers)
+            }
+            conn.end_response()
+          } else if req.meth == Get && path == "/health" {
+            respond(conn, 200, {
+              "milestone": "M2",
+              "token_issuance": true,
+              "clients": provider.client_ids().length(),
+              "accounts": accounts.length(),
+            })
+          } else if req.meth == Get && path == "/metrics" {
+            respond_text(conn, metrics.prometheus())
+          } else if req.meth == Get &&
+            (
+              path == "/.well-known/openid-configuration" ||
+              path == "/.well-known/oauth-authorization-server"
+            ) {
+            // RFC 8414 and OIDC Discovery serve the same metadata document, as upstream
+            // does: both routes go through the one handler.
+            respond(conn, 200, metadata)
+          } else if req.meth == Get && path == routes.jwks() {
+            respond(conn, 200, jwks)
+          } else if req.meth == Post &&
+            path == routes.challenge() &&
+            challenge_enabled(provider) {
+            let (body, challenge_headers) = challenge_response(
+              provider,
+              engine,
+              now(),
+              dpop_nonce,
+              random_id,
+            )
+            for (name, value) in challenge_headers {
+              cors_headers[name] = value
+            }
+            respond(conn, 200, Json::object(body))
+          } else if (
+              req.meth == Get ||
+              (req.meth == Post && provider.enable_http_post_methods())
+            ) &&
+            path == routes.authorization() {
+            handle_authorization_branch(
+              provider, engine, accounts, issuer, now, state_path, dpop_replays,
+              dpop_nonce, logout_requests, session_cookie_name, resume_cookie_name,
+              session_cookie_flags, session_cookie_expired, metadata, jwks, req,
+              conn, path, origin_header, cors_headers, cors_client_based, cors_profile,
+              features, routes, attestation, attestation_pop, dpop_proof, signing_key,
+            )
+          } else if req.meth == Get &&
+            path.has_prefix(routes.authorization() + "/") {
+            // Upstream authorization resume route: GET /auth/:uid resumes a
+            // pending interaction for the browser that started it.
+            let uid = path[routes.authorization().length() + 1:].to_owned()
+            guard !uid.is_empty() && !uid.contains("/") else {
+              raise BadInput("Unknown authorization resume route")
+            }
+            let cookies = parse_cookies(req.headers.get("Cookie").unwrap_or(""))
+            let browser = interaction_browser(cookies, resume_cookie_name, uid)
+            match engine.interaction_details(uid, browser) {
+              Err(e) => respond(conn, 400, @json.ToJson::to_json(e))
+              Ok(details) => {
+                guard details.result is Some(_) else {
+                  raise BadInput("Interaction has no submitted result")
+                }
+                match
+                  engine.interaction_finished_with_session(
+                    uid,
+                    browser,
+                    @oidc.InteractionResult::oidc(),
+                  ) {
+                  Err(e) => respond(conn, 400, @json.ToJson::to_json(e))
+                  Ok(completed) => {
+                    persist_state(engine, state_path)
+                    let cookie = completed.session.map(session => {
+                      session_cookie_name +
+                      "=" +
+                      browser +
+                      ":" +
+                      session.sid +
+                      session_cookie_flags
+                    })
+                    send_authorization_response(
+                      conn,
+                      completed.response,
+                      provider=Some(provider),
+                      cookie~,
+                      cookie_headers=interaction_cookie_headers(
+                        provider,
+                        uid,
+                        browser,
+                        clear=true,
+                      ),
+                    )
+                  }
+                }
               }
-              match
-                engine.interaction_finished_with_session(
-                  uid,
-                  browser,
-                  @oidc.InteractionResult::oidc(),
-                ) {
-                Err(e) => respond(conn, 400, @json.ToJson::to_json(e))
-                Ok(completed) => {
-                  persist_state(engine, state_path)
-                  let cookie = completed.session.map(session => {
+            }
+          } else if (req.meth == Get || req.meth == Post) &&
+            path.has_prefix("/interaction/") &&
+            features.dev_interactions() {
+            handle_interaction_branch(
+              provider, engine, accounts, issuer, now, state_path, dpop_replays,
+              dpop_nonce, logout_requests, session_cookie_name, resume_cookie_name,
+              session_cookie_flags, session_cookie_expired, metadata, jwks, req,
+              conn, path, origin_header, cors_headers, cors_client_based, cors_profile,
+              features, routes, attestation, attestation_pop, dpop_proof, signing_key,
+            )
+          } else if req.meth == Post &&
+            path == routes.pushed_authorization_request() &&
+            features.pushed_authorization_requests() {
+            guard req.headers
+              .get("Content-Type")
+              .unwrap_or("")
+              .has_prefix("application/x-www-form-urlencoded") else {
+              raise BadInput(
+                "Expected form-encoded pushed authorization request",
+              )
+            }
+            let fields = parse_form(read_body(conn))
+            let header_subject = req.headers.get("X-Client-Cert-Subject")
+            let (
+              client_id,
+              client_secret,
+              client_assertion,
+              client_assertion_type,
+              tls_subject,
+            ) = resolve_client(
+              req.headers.get("Authorization").unwrap_or(""),
+              fields,
+              header_subject,
+              attestation~,
+            )
+            ensure_client_id_metadata_client(provider, client_id)
+            match
+              provider.authenticate_client(
+                client_id,
+                secret=client_secret,
+                assertion=client_assertion,
+                assertion_type=client_assertion_type,
+                tls_subject~,
+                tls_context=mtls_request_context(provider, req.headers),
+                attestation~,
+                attestation_pop~,
+                dpop_proof~,
+                audience=provider.issuer() +
+                  routes.pushed_authorization_request(),
+                now=now(),
+              ) {
+              Ok(client) => {
+                if cors_client_based &&
+                  !origin_header.is_empty() &&
+                  !provider.allows_cors_origin(origin_header, client) {
+                  cors_headers.remove("Access-Control-Allow-Origin")
+                  respond(
+                    conn,
+                    400,
+                    origin_not_allowed_error(origin_header, client.client_id),
+                  )
+                  return
+                }
+                let request = request_from_par_fields(
+                  engine,
+                  client,
+                  provider,
+                  fields,
+                  now(),
+                )
+                match engine.push_authorization(request, client.client_id) {
+                  Ok(document) => respond(conn, 201, document)
+                  Err(e) =>
+                    respond_error_with_event(
+                      provider,
+                      path,
+                      conn,
+                      e,
+                      cors_headers,
+                      basic=req.headers.get("Authorization") is Some(_),
+                    )
+                }
+              }
+              Err(e) =>
+                respond_error_with_event(
+                  provider,
+                  path,
+                  conn,
+                  e,
+                  cors_headers,
+                  basic=req.headers.get("Authorization") is Some(_),
+                )
+            }
+          } else if req.meth == Post && path == "/login" {
+            if req.headers.get("Origin") is Some(origin) {
+              guard origin == issuer else { raise BadInput("Origin mismatch") }
+            }
+            let fields = parse_form(read_body(conn))
+            let cookies = parse_cookies(req.headers.get("Cookie").unwrap_or(""))
+            let cookie_value = required_value(
+              cookies.get(session_cookie_name),
+              session_cookie_name,
+            )
+            let decision = fields.get("consent") == Some("yes")
+            let consent_only = fields.get("mode") == Some("consent")
+            let browser_part = cookie_value
+              .split(":")
+              .next()
+              .unwrap_or(cookie_value)
+              .to_owned()
+            let mut opened_session : String? = None
+            let result = if consent_only {
+              engine.approve(
+                required(fields, "interaction"),
+                browser_part,
+                consent=decision,
+              )
+            } else {
+              let username = fields.get("username").unwrap_or("")
+              let submitted = fields.get("password").unwrap_or("")
+              let subject = match accounts.authenticate(username, submitted) {
+                Some(account) => Some(account.subject)
+                None => None
+              }
+              if subject is Some(value) {
+                if decision {
+                  opened_session = Some(
+                    engine.open_session(
+                      value,
+                      remember=fields.get("remember") != Some("false"),
+                    ).sid,
+                  )
+                }
+              }
+              engine.login(
+                required(fields, "interaction"),
+                browser_part,
+                subject,
+                consent=decision,
+                session_id=opened_session,
+              )
+            }
+            match result {
+              Err(e) => respond(conn, 400, @json.ToJson::to_json(e))
+              Ok(response) => {
+                // A code or front-channel token that was just issued must be
+                // durable before the client is redirected, or a restart could
+                // lose it after the redirect.
+                persist_state(engine, state_path)
+                // A successful password login becomes a browser session, so the
+                // next authorization request from this browser skips the form.
+                let session_value = match opened_session {
+                  Some(sid) => browser_part + ":" + sid
+                  None => cookie_value
+                }
+                send_authorization_response(
+                  conn,
+                  response,
+                  provider=Some(provider),
+                  cookie=Some(
                     session_cookie_name +
                     "=" +
-                    browser +
-                    ":" +
-                    session.sid +
-                    session_cookie_flags
-                  })
-                  send_authorization_response(
+                    session_value +
+                    session_cookie_flags,
+                  ),
+                )
+              }
+            }
+          } else if (
+              req.meth == Get ||
+              (req.meth == Post && provider.enable_http_post_methods())
+            ) &&
+            path == routes.end_session() &&
+            features.rp_initiated_logout() {
+            handle_logout_branch(
+              provider, engine, accounts, issuer, now, state_path, dpop_replays,
+              dpop_nonce, logout_requests, session_cookie_name, resume_cookie_name,
+              session_cookie_flags, session_cookie_expired, metadata, jwks, req,
+              conn, path, origin_header, cors_headers, cors_client_based, cors_profile,
+              features, routes, attestation, attestation_pop, dpop_proof, signing_key,
+            )
+          } else if req.meth == Post &&
+            path == routes.end_session() + "/confirm" &&
+            features.rp_initiated_logout() {
+            handle_login_branch(
+              provider, engine, accounts, issuer, now, state_path, dpop_replays,
+              dpop_nonce, logout_requests, session_cookie_name, resume_cookie_name,
+              session_cookie_flags, session_cookie_expired, metadata, jwks, req,
+              conn, path, origin_header, cors_headers, cors_client_based, cors_profile,
+              features, routes, attestation, attestation_pop, dpop_proof, signing_key,
+            )
+          } else if req.meth == Get &&
+            path == routes.end_session() + "/success" &&
+            features.rp_initiated_logout() {
+            let params = query_parameters(req.path)
+            if params.get("client_id") is Some(client_id) &&
+              provider.client(client_id) is None {
+              raise BadClient("client is invalid")
+            }
+            send_html_page(conn, logout_success_page(params.get("client_id")))
+          } else if req.meth == Post && path == routes.token() {
+            handle_token_branch(
+              provider, engine, accounts, issuer, now, state_path, dpop_replays,
+              dpop_nonce, logout_requests, session_cookie_name, resume_cookie_name,
+              session_cookie_flags, session_cookie_expired, metadata, jwks, req,
+              conn, path, origin_header, cors_headers, cors_client_based, cors_profile,
+              features, routes, attestation, attestation_pop, dpop_proof, signing_key,
+            )
+          } else if req.meth == Post &&
+            path == routes.device_authorization() &&
+            features.device_flow() {
+            guard req.headers
+              .get("Content-Type")
+              .unwrap_or("")
+              .has_prefix("application/x-www-form-urlencoded") else {
+              raise BadInput(
+                "Expected form-encoded device authorization request",
+              )
+            }
+            let fields = parse_form(read_body(conn))
+            let header_subject = req.headers.get("X-Client-Cert-Subject")
+            let (
+              client_id,
+              client_secret,
+              client_assertion,
+              client_assertion_type,
+              tls_subject,
+            ) = resolve_client(
+              req.headers.get("Authorization").unwrap_or(""),
+              fields,
+              header_subject,
+              attestation~,
+            )
+            match
+              provider.authenticate_client(
+                client_id,
+                secret=client_secret,
+                assertion=client_assertion,
+                assertion_type=client_assertion_type,
+                tls_subject~,
+                tls_context=mtls_request_context(provider, req.headers),
+                attestation~,
+                attestation_pop~,
+                dpop_proof~,
+                audience=provider.issuer() + routes.device_authorization(),
+                now=now(),
+              ) {
+              Ok(client) => {
+                if cors_client_based &&
+                  !origin_header.is_empty() &&
+                  !provider.allows_cors_origin(origin_header, client) {
+                  cors_headers.remove("Access-Control-Allow-Origin")
+                  respond(
                     conn,
-                    completed.response,
-                    provider=Some(provider),
-                    cookie~,
-                    cookie_headers=interaction_cookie_headers(
-                      provider,
-                      uid,
-                      browser,
-                      clear=true,
-                    ),
+                    400,
+                    origin_not_allowed_error(origin_header, client.client_id),
                   )
+                  return
+                }
+                match
+                  engine.device_authorize(
+                    client.client_id,
+                    fields.get("scope"),
+                    resources=fields.resources,
+                  ) {
+                  Ok(document) => respond(conn, 200, document)
+                  Err(e) =>
+                    respond_error_with_event(
+                      provider,
+                      path,
+                      conn,
+                      e,
+                      cors_headers,
+                      basic=req.headers.get("Authorization") is Some(_),
+                    )
                 }
               }
-            }
-          }
-        } else if (req.meth == Get || req.meth == Post) &&
-          path.has_prefix("/interaction/") &&
-          features.dev_interactions() {
-          handle_interaction_branch(
-            provider, engine, accounts, issuer, now, state_path, dpop_replays, dpop_nonce,
-            logout_requests, session_cookie_name, resume_cookie_name, session_cookie_flags,
-            session_cookie_expired, metadata, jwks, req, conn, path, origin_header,
-            cors_headers, cors_client_based, cors_profile, features, routes, attestation,
-            attestation_pop, dpop_proof, signing_key,
-          )
-        } else if req.meth == Post &&
-          path == routes.pushed_authorization_request() &&
-          features.pushed_authorization_requests() {
-          guard req.headers
-            .get("Content-Type")
-            .unwrap_or("")
-            .has_prefix("application/x-www-form-urlencoded") else {
-            raise BadInput("Expected form-encoded pushed authorization request")
-          }
-          let fields = parse_form(read_body(conn))
-          let header_subject = req.headers.get("X-Client-Cert-Subject")
-          let (
-            client_id,
-            client_secret,
-            client_assertion,
-            client_assertion_type,
-            tls_subject,
-          ) = resolve_client(
-            req.headers.get("Authorization").unwrap_or(""),
-            fields,
-            header_subject,
-            attestation~,
-          )
-          ensure_client_id_metadata_client(provider, client_id)
-          match
-            provider.authenticate_client(
-              client_id,
-              secret=client_secret,
-              assertion=client_assertion,
-              assertion_type=client_assertion_type,
-              tls_subject~,
-              tls_context=mtls_request_context(provider, req.headers),
-              attestation~,
-              attestation_pop~,
-              dpop_proof~,
-              audience=provider.issuer() + routes.pushed_authorization_request(),
-              now=now(),
-            ) {
-            Ok(client) => {
-              if cors_client_based &&
-                !origin_header.is_empty() &&
-                !provider.allows_cors_origin(origin_header, client) {
-                cors_headers.remove("Access-Control-Allow-Origin")
-                respond(
+              Err(e) =>
+                respond_error_with_event(
+                  provider,
+                  path,
                   conn,
-                  400,
-                  origin_not_allowed_error(origin_header, client.client_id),
+                  e,
+                  cors_headers,
+                  basic=req.headers.get("Authorization") is Some(_),
                 )
-                return
-              }
-              let request = request_from_par_fields(
-                engine,
-                client,
-                provider,
-                fields,
-                now(),
+            }
+          } else if req.meth == Post &&
+            path == routes.backchannel_authentication() &&
+            features.ciba() {
+            guard req.headers
+              .get("Content-Type")
+              .unwrap_or("")
+              .has_prefix("application/x-www-form-urlencoded") else {
+              raise BadInput(
+                "Expected form-encoded backchannel authentication request",
               )
-              match engine.push_authorization(request, client.client_id) {
-                Ok(document) => respond(conn, 201, document)
-                Err(e) =>
-                  respond_error_with_event(
-                    provider,
-                    path,
-                    conn,
-                    e,
-                    cors_headers,
-                    basic=req.headers.get("Authorization") is Some(_),
-                  )
+            }
+            let fields = parse_form(read_body(conn))
+            let header_subject = req.headers.get("X-Client-Cert-Subject")
+            let (
+              client_id,
+              client_secret,
+              client_assertion,
+              client_assertion_type,
+              tls_subject,
+            ) = resolve_client(
+              req.headers.get("Authorization").unwrap_or(""),
+              fields,
+              header_subject,
+              attestation~,
+            )
+            match
+              provider.authenticate_client(
+                client_id,
+                secret=client_secret,
+                assertion=client_assertion,
+                assertion_type=client_assertion_type,
+                tls_subject~,
+                tls_context=mtls_request_context(provider, req.headers),
+                attestation~,
+                attestation_pop~,
+                dpop_proof~,
+                audience=provider.issuer() + routes.backchannel_authentication(),
+                now=now(),
+              ) {
+              Ok(client) =>
+                match
+                  engine.backchannel_authenticate_async(
+                    client.client_id,
+                    fields.get("scope"),
+                    login_hint=fields.get("login_hint"),
+                    login_hint_token=fields.get("login_hint_token"),
+                    id_token_hint=fields.get("id_token_hint"),
+                    request_context=fields.get("request_context"),
+                    user_code=fields.get("user_code"),
+                    binding_message=fields.get("binding_message"),
+                    requested_expiry=parse_seconds(
+                      fields.get("requested_expiry"),
+                    ),
+                    client_notification_token=fields.get(
+                      "client_notification_token",
+                    ),
+                    resources=fields.resources,
+                  ) {
+                  Ok(document) => {
+                    persist_state(engine, state_path)
+                    respond(conn, 200, document)
+                  }
+                  Err(e) =>
+                    respond_error_with_event(
+                      provider,
+                      path,
+                      conn,
+                      e,
+                      cors_headers,
+                      basic=req.headers.get("Authorization") is Some(_),
+                    )
+                }
+              Err(e) =>
+                respond_error_with_event(
+                  provider,
+                  path,
+                  conn,
+                  e,
+                  cors_headers,
+                  basic=req.headers.get("Authorization") is Some(_),
+                )
+            }
+          } else if (req.meth == Get || req.meth == Post) &&
+            features.ciba() &&
+            features.dev_interactions() &&
+            path.has_prefix(routes.backchannel_authentication() + "/") {
+            handle_ciba_device(
+              provider,
+              engine,
+              accounts,
+              req,
+              conn,
+              path[routes.backchannel_authentication().length() + 1:].to_owned(),
+              state_path,
+              now(),
+            )
+          } else if req.meth == Get &&
+            path == routes.code_verification() &&
+            features.device_flow() {
+            let query = req.path.split("?").collect()
+            let params = if query.length() == 2 {
+              parse_form(query[1].to_owned())
+            } else {
+              empty_form()
+            }
+            let raw_code = params.get("user_code").unwrap_or("")
+            let session = request_session(req, engine, name=session_cookie_name)
+            match engine.device_info(raw_code) {
+              Some(info) =>
+                send_html_page(
+                  conn,
+                  device_consent_page(
+                    info,
+                    session is Some(_),
+                    "",
+                    action=routes.code_verification(),
+                  ),
+                )
+              None =>
+                send_html_page(
+                  conn,
+                  device_code_page(
+                    if raw_code.is_empty() {
+                      ""
+                    } else {
+                      "用户代码无效或已过期"
+                    },
+                    action=routes.code_verification(),
+                  ),
+                )
+            }
+          } else if req.meth == Post &&
+            path == routes.code_verification() &&
+            features.device_flow() {
+            if req.headers.get("Origin") is Some(origin) {
+              guard origin == issuer else { raise BadInput("Origin mismatch") }
+            }
+            let fields = parse_form(read_body(conn))
+            let raw_code = required(fields, "user_code")
+            let session = request_session(req, engine, name=session_cookie_name)
+            match engine.device_info(raw_code) {
+              Some(info) =>
+                complete_device_approval(
+                  conn,
+                  engine,
+                  accounts,
+                  info,
+                  fields,
+                  session,
+                  device_path=routes.code_verification(),
+                  cookie_name=session_cookie_name,
+                  cookie_flags=session_cookie_flags,
+                )
+              None =>
+                send_html_page(
+                  conn,
+                  device_code_page(
+                    "用户代码无效或已过期",
+                    action=routes.code_verification(),
+                  ),
+                )
+            }
+          } else if req.meth == Post &&
+            path == routes.registration() &&
+            features.registration() {
+            handle_register(conn, provider, req, now())
+          } else if path.has_prefix(routes.registration() + "/") &&
+            features.registration_management() &&
+            (req.meth == Get || req.meth == Put || req.meth == Delete) {
+            let client_id = path[routes.registration().length() + 1:].to_owned()
+            if client_id.is_empty() {
+              respond(conn, 404, { "error": "not_found" })
+            } else {
+              handle_registration_manage(conn, provider, req, client_id, now())
+            }
+          } else if (req.meth == Get || req.meth == Post || req.meth == Options) &&
+            path == routes.userinfo() &&
+            features.userinfo() {
+            handle_registration_branch(
+              provider, engine, accounts, issuer, now, state_path, dpop_replays,
+              dpop_nonce, logout_requests, session_cookie_name, resume_cookie_name,
+              session_cookie_flags, session_cookie_expired, metadata, jwks, req,
+              conn, path, origin_header, cors_headers, cors_client_based, cors_profile,
+              features, routes, attestation, attestation_pop, dpop_proof, signing_key,
+            )
+          } else if req.meth == Get &&
+            path == "/.well-known/openid-credential-issuer" &&
+            features.openid4vci() {
+            // OID4VCI §11.2: what a wallet reads before it asks for anything.
+            respond(conn, 200, provider.credential_issuer_metadata())
+          } else if req.meth == Get &&
+            path.has_prefix("/credential_offer/") &&
+            features.openid4vci() {
+            // OID4VCI §4.1.2: the wallet dereferences the offer URI it was handed. The
+            // record is single use, so a second read of the same URI finds nothing.
+            let id = path[18:].to_owned()
+            match engine.credential_offer_at(id) {
+              Ok(offer) => respond(conn, 200, offer)
+              Err(e) =>
+                respond_error_with_event(
+                  provider,
+                  path,
+                  conn,
+                  e,
+                  cors_headers,
+                  basic=false,
+                )
+            }
+          } else if req.meth == Post &&
+            path == routes.credential() &&
+            features.openid4vci() {
+            guard req.headers
+              .get("Content-Type")
+              .unwrap_or("")
+              .has_prefix("application/json") else {
+              raise BadInput("Expected a JSON credential request")
+            }
+            let auth = req.headers.get("Authorization").unwrap_or("")
+            guard auth.has_prefix("Bearer ") else {
+              raise BadInput("A bearer access token is required")
+            }
+            let credential_token = auth[7:].to_owned()
+            if cors_client_based && !origin_header.is_empty() {
+              match engine.access_token_client_id(credential_token) {
+                Some(client_id) =>
+                  match provider.client(client_id) {
+                    Some(client) =>
+                      if !provider.allows_cors_origin(origin_header, client) {
+                        cors_headers.remove("Access-Control-Allow-Origin")
+                        respond(
+                          conn,
+                          400,
+                          origin_not_allowed_error(origin_header, client_id),
+                        )
+                        return
+                      }
+                    None => ()
+                  }
+                None => ()
               }
             }
-            Err(e) =>
-              respond_error_with_event(
-                provider,
-                path,
-                conn,
-                e,
-                cors_headers,
-                basic=req.headers.get("Authorization") is Some(_),
-              )
-          }
-        } else if req.meth == Post && path == "/login" {
-          if req.headers.get("Origin") is Some(origin) {
-            guard origin == issuer else { raise BadInput("Origin mismatch") }
-          }
-          let fields = parse_form(read_body(conn))
-          let cookies = parse_cookies(req.headers.get("Cookie").unwrap_or(""))
-          let cookie_value = required_value(
-            cookies.get(session_cookie_name),
-            session_cookie_name,
-          )
-          let decision = fields.get("consent") == Some("yes")
-          let consent_only = fields.get("mode") == Some("consent")
-          let browser_part = cookie_value
-            .split(":")
-            .next()
-            .unwrap_or(cookie_value)
-            .to_owned()
-          let mut opened_session : String? = None
-          let result = if consent_only {
-            engine.approve(
-              required(fields, "interaction"),
-              browser_part,
-              consent=decision,
-            )
-          } else {
-            let username = fields.get("username").unwrap_or("")
-            let submitted = fields.get("password").unwrap_or("")
-            let subject = match accounts.authenticate(username, submitted) {
-              Some(account) => Some(account.subject)
+            let credential_nonce = match
+              (req.headers.get("DPoP"), provider.require_dpop_nonce()) {
+              (Some(_), true) =>
+                Some(@oidc.dpop_nonce_for(dpop_nonce, random_id, now()))
+              _ => None
+            }
+            let dpop_jkt = match req.headers.get("DPoP") {
+              Some(proof) =>
+                Some(
+                  @oidc.verify_dpop_proof(
+                    proof,
+                    "POST",
+                    issuer + routes.credential(),
+                    Some(@oidc.dpop_ath(credential_token)),
+                    dpop_replays,
+                    now(),
+                    nonce=credential_nonce,
+                    allowed_algs=provider
+                      .enabled_jwa()
+                      .dpop_signing_alg_values(),
+                    on_replay=Some((jkt, jti) => {
+                      metrics.record("replay_detection.saved")
+                      provider.emit(
+                        "replay_detection.saved",
+                        Json::object({
+                          "event": Json::string("replay_detection.saved"),
+                          "iss": Json::string(jkt),
+                          "jti": Json::string(jti),
+                        }),
+                      )
+                    }),
+                    on_expire=Some(_ => {
+                      metrics.record("replay_detection.destroyed")
+                    }),
+                  ) catch {
+                    _ => raise BadInput("Invalid DPoP proof")
+                  },
+                )
               None => None
             }
-            if subject is Some(value) {
-              if decision {
-                opened_session = Some(
-                  engine.open_session(
-                    value,
-                    remember=fields.get("remember") != Some("false"),
-                  ).sid,
-                )
-              }
-            }
-            engine.login(
-              required(fields, "interaction"),
-              browser_part,
-              subject,
-              consent=decision,
-              session_id=opened_session,
+            let credential_cert = client_cert_thumbprint(
+              provider.cert_bound_tokens(),
+              req.headers.get("X-Client-Cert"),
             )
-          }
-          match result {
-            Err(e) => respond(conn, 400, @json.ToJson::to_json(e))
-            Ok(response) => {
-              // A code or front-channel token that was just issued must be
-              // durable before the client is redirected, or a restart could
-              // lose it after the redirect.
-              persist_state(engine, state_path)
-              // A successful password login becomes a browser session, so the
-              // next authorization request from this browser skips the form.
-              let session_value = match opened_session {
-                Some(sid) => browser_part + ":" + sid
-                None => cookie_value
-              }
-              send_authorization_response(
-                conn,
-                response,
-                provider=Some(provider),
-                cookie=Some(
-                  session_cookie_name +
-                  "=" +
-                  session_value +
-                  session_cookie_flags,
-                ),
-              )
+            let request = registration_body(conn) catch {
+              _ => raise BadInput("Malformed credential request")
             }
-          }
-        } else if (
-            req.meth == Get ||
-            (req.meth == Post && provider.enable_http_post_methods())
-          ) &&
-          path == routes.end_session() &&
-          features.rp_initiated_logout() {
-          handle_logout_branch(
-            provider, engine, accounts, issuer, now, state_path, dpop_replays, dpop_nonce,
-            logout_requests, session_cookie_name, resume_cookie_name, session_cookie_flags,
-            session_cookie_expired, metadata, jwks, req, conn, path, origin_header,
-            cors_headers, cors_client_based, cors_profile, features, routes, attestation,
-            attestation_pop, dpop_proof, signing_key,
-          )
-        } else if req.meth == Post &&
-          path == routes.end_session() + "/confirm" &&
-          features.rp_initiated_logout() {
-          handle_login_branch(
-            provider, engine, accounts, issuer, now, state_path, dpop_replays, dpop_nonce,
-            logout_requests, session_cookie_name, resume_cookie_name, session_cookie_flags,
-            session_cookie_expired, metadata, jwks, req, conn, path, origin_header,
-            cors_headers, cors_client_based, cors_profile, features, routes, attestation,
-            attestation_pop, dpop_proof, signing_key,
-          )
-        } else if req.meth == Get &&
-          path == routes.end_session() + "/success" &&
-          features.rp_initiated_logout() {
-          let params = query_parameters(req.path)
-          if params.get("client_id") is Some(client_id) &&
-            provider.client(client_id) is None {
-            raise BadClient("client is invalid")
-          }
-          send_html_page(conn, logout_success_page(params.get("client_id")))
-        } else if req.meth == Post && path == routes.token() {
-          handle_token_branch(
-            provider, engine, accounts, issuer, now, state_path, dpop_replays, dpop_nonce,
-            logout_requests, session_cookie_name, resume_cookie_name, session_cookie_flags,
-            session_cookie_expired, metadata, jwks, req, conn, path, origin_header,
-            cors_headers, cors_client_based, cors_profile, features, routes, attestation,
-            attestation_pop, dpop_proof, signing_key,
-          )
-        } else if req.meth == Post &&
-          path == routes.device_authorization() &&
-          features.device_flow() {
-          guard req.headers
-            .get("Content-Type")
-            .unwrap_or("")
-            .has_prefix("application/x-www-form-urlencoded") else {
-            raise BadInput("Expected form-encoded device authorization request")
-          }
-          let fields = parse_form(read_body(conn))
-          let header_subject = req.headers.get("X-Client-Cert-Subject")
-          let (
-            client_id,
-            client_secret,
-            client_assertion,
-            client_assertion_type,
-            tls_subject,
-          ) = resolve_client(
-            req.headers.get("Authorization").unwrap_or(""),
-            fields,
-            header_subject,
-            attestation~,
-          )
-          match
-            provider.authenticate_client(
-              client_id,
-              secret=client_secret,
-              assertion=client_assertion,
-              assertion_type=client_assertion_type,
-              tls_subject~,
-              tls_context=mtls_request_context(provider, req.headers),
-              attestation~,
-              attestation_pop~,
-              dpop_proof~,
-              audience=provider.issuer() + routes.device_authorization(),
-              now=now(),
-            ) {
-            Ok(client) => {
-              if cors_client_based &&
-                !origin_header.is_empty() &&
-                !provider.allows_cors_origin(origin_header, client) {
-                cors_headers.remove("Access-Control-Allow-Origin")
-                respond(
-                  conn,
-                  400,
-                  origin_not_allowed_error(origin_header, client.client_id),
-                )
-                return
-              }
-              match
-                engine.device_authorize(
-                  client.client_id,
-                  fields.get("scope"),
-                  resources=fields.resources,
-                ) {
-                Ok(document) => respond(conn, 200, document)
-                Err(e) =>
-                  respond_error_with_event(
-                    provider,
-                    path,
-                    conn,
-                    e,
-                    cors_headers,
-                    basic=req.headers.get("Authorization") is Some(_),
-                  )
-              }
+            // OID4VCI §9: a deferred credential is polled by transaction id, with no
+            // proof — the holder key was captured when the wallet first asked.
+            let deferred = match request {
+              { "transaction_id": String(transaction_id), .. } =>
+                Some(transaction_id)
+              _ => None
             }
-            Err(e) =>
-              respond_error_with_event(
-                provider,
-                path,
-                conn,
-                e,
-                cors_headers,
-                basic=req.headers.get("Authorization") is Some(_),
-              )
-          }
-        } else if req.meth == Post &&
-          path == routes.backchannel_authentication() &&
-          features.ciba() {
-          guard req.headers
-            .get("Content-Type")
-            .unwrap_or("")
-            .has_prefix("application/x-www-form-urlencoded") else {
-            raise BadInput(
-              "Expected form-encoded backchannel authentication request",
-            )
-          }
-          let fields = parse_form(read_body(conn))
-          let header_subject = req.headers.get("X-Client-Cert-Subject")
-          let (
-            client_id,
-            client_secret,
-            client_assertion,
-            client_assertion_type,
-            tls_subject,
-          ) = resolve_client(
-            req.headers.get("Authorization").unwrap_or(""),
-            fields,
-            header_subject,
-            attestation~,
-          )
-          match
-            provider.authenticate_client(
-              client_id,
-              secret=client_secret,
-              assertion=client_assertion,
-              assertion_type=client_assertion_type,
-              tls_subject~,
-              tls_context=mtls_request_context(provider, req.headers),
-              attestation~,
-              attestation_pop~,
-              dpop_proof~,
-              audience=provider.issuer() + routes.backchannel_authentication(),
-              now=now(),
-            ) {
-            Ok(client) =>
-              match
-                engine.backchannel_authenticate(
-                  client.client_id,
-                  fields.get("scope"),
-                  login_hint=fields.get("login_hint"),
-                  binding_message=fields.get("binding_message"),
-                  requested_expiry=parse_seconds(fields.get("requested_expiry")),
-                  client_notification_token=fields.get(
-                    "client_notification_token",
-                  ),
-                  resources=fields.resources,
-                ) {
-                Ok(document) => respond(conn, 200, document)
-                Err(e) =>
-                  respond_error_with_event(
-                    provider,
-                    path,
-                    conn,
-                    e,
-                    cors_headers,
-                    basic=req.headers.get("Authorization") is Some(_),
-                  )
-              }
-            Err(e) =>
-              respond_error_with_event(
-                provider,
-                path,
-                conn,
-                e,
-                cors_headers,
-                basic=req.headers.get("Authorization") is Some(_),
-              )
-          }
-        } else if req.meth == Get &&
-          path == routes.code_verification() &&
-          features.device_flow() {
-          let query = req.path.split("?").collect()
-          let params = if query.length() == 2 {
-            parse_form(query[1].to_owned())
-          } else {
-            empty_form()
-          }
-          let raw_code = params.get("user_code").unwrap_or("")
-          let session = request_session(req, engine, name=session_cookie_name)
-          match engine.device_info(raw_code) {
-            Some(info) =>
-              send_html_page(
-                conn,
-                device_consent_page(
-                  info,
-                  session is Some(_),
-                  "",
-                  action=routes.code_verification(),
-                ),
-              )
-            None =>
-              send_html_page(
-                conn,
-                device_code_page(
-                  if raw_code.is_empty() {
-                    ""
-                  } else {
-                    "用户代码无效或已过期"
-                  },
-                  action=routes.code_verification(),
-                ),
-              )
-          }
-        } else if req.meth == Post &&
-          path == routes.code_verification() &&
-          features.device_flow() {
-          if req.headers.get("Origin") is Some(origin) {
-            guard origin == issuer else { raise BadInput("Origin mismatch") }
-          }
-          let fields = parse_form(read_body(conn))
-          let raw_code = required(fields, "user_code")
-          let session = request_session(req, engine, name=session_cookie_name)
-          match engine.device_info(raw_code) {
-            Some(info) =>
-              complete_device_approval(
-                conn,
-                engine,
-                accounts,
-                info,
-                fields,
-                session,
-                device_path=routes.code_verification(),
-                cookie_name=session_cookie_name,
-                cookie_flags=session_cookie_flags,
-              )
-            None =>
-              send_html_page(
-                conn,
-                device_code_page(
-                  "用户代码无效或已过期",
-                  action=routes.code_verification(),
-                ),
-              )
-          }
-        } else if req.meth == Post &&
-          path == routes.registration() &&
-          features.registration() {
-          handle_register(conn, provider, req, now())
-        } else if path.has_prefix(routes.registration() + "/") &&
-          features.registration_management() &&
-          (req.meth == Get || req.meth == Put || req.meth == Delete) {
-          let client_id = path[routes.registration().length() + 1:].to_owned()
-          if client_id.is_empty() {
-            respond(conn, 404, { "error": "not_found" })
-          } else {
-            handle_registration_manage(conn, provider, req, client_id, now())
-          }
-        } else if (req.meth == Get || req.meth == Post || req.meth == Options) &&
-          path == routes.userinfo() &&
-          features.userinfo() {
-          handle_registration_branch(
-            provider, engine, accounts, issuer, now, state_path, dpop_replays, dpop_nonce,
-            logout_requests, session_cookie_name, resume_cookie_name, session_cookie_flags,
-            session_cookie_expired, metadata, jwks, req, conn, path, origin_header,
-            cors_headers, cors_client_based, cors_profile, features, routes, attestation,
-            attestation_pop, dpop_proof, signing_key,
-          )
-        } else if req.meth == Get &&
-          path == "/.well-known/openid-credential-issuer" &&
-          features.openid4vci() {
-          // OID4VCI §11.2: what a wallet reads before it asks for anything.
-          respond(conn, 200, provider.credential_issuer_metadata())
-        } else if req.meth == Get &&
-          path.has_prefix("/credential_offer/") &&
-          features.openid4vci() {
-          // OID4VCI §4.1.2: the wallet dereferences the offer URI it was handed. The
-          // record is single use, so a second read of the same URI finds nothing.
-          let id = path[18:].to_owned()
-          match engine.credential_offer_at(id) {
-            Ok(offer) => respond(conn, 200, offer)
-            Err(e) =>
-              respond_error_with_event(
-                provider,
-                path,
-                conn,
-                e,
-                cors_headers,
-                basic=false,
-              )
-          }
-        } else if req.meth == Post &&
-          path == routes.credential() &&
-          features.openid4vci() {
-          guard req.headers
-            .get("Content-Type")
-            .unwrap_or("")
-            .has_prefix("application/json") else {
-            raise BadInput("Expected a JSON credential request")
-          }
-          let auth = req.headers.get("Authorization").unwrap_or("")
-          guard auth.has_prefix("Bearer ") else {
-            raise BadInput("A bearer access token is required")
-          }
-          let credential_token = auth[7:].to_owned()
-          if cors_client_based && !origin_header.is_empty() {
-            match engine.access_token_client_id(credential_token) {
-              Some(client_id) =>
-                match provider.client(client_id) {
-                  Some(client) =>
-                    if !provider.allows_cors_origin(origin_header, client) {
-                      cors_headers.remove("Access-Control-Allow-Origin")
-                      respond(
-                        conn,
-                        400,
-                        origin_not_allowed_error(origin_header, client_id),
-                      )
-                      return
-                    }
-                  None => ()
-                }
-              None => ()
-            }
-          }
-          let credential_nonce = match
-            (req.headers.get("DPoP"), provider.require_dpop_nonce()) {
-            (Some(_), true) =>
-              Some(@oidc.dpop_nonce_for(dpop_nonce, random_id, now()))
-            _ => None
-          }
-          let dpop_jkt = match req.headers.get("DPoP") {
-            Some(proof) =>
-              Some(
-                @oidc.verify_dpop_proof(
-                  proof,
-                  "POST",
-                  issuer + routes.credential(),
-                  Some(@oidc.dpop_ath(credential_token)),
-                  dpop_replays,
-                  now(),
-                  nonce=credential_nonce,
-                  allowed_algs=provider.enabled_jwa().dpop_signing_alg_values(),
-                  on_replay=Some((jkt, jti) => {
-                    metrics.record("replay_detection.saved")
-                    provider.emit(
-                      "replay_detection.saved",
-                      Json::object({
-                        "event": Json::string("replay_detection.saved"),
-                        "iss": Json::string(jkt),
-                        "jti": Json::string(jti),
-                      }),
+            match deferred {
+              Some(transaction_id) =>
+                match
+                  engine.deferred_credential(
+                    credential_token,
+                    transaction_id,
+                    dpop_jkt~,
+                    mtls_cert=credential_cert,
+                  ) {
+                  Ok(@oidc.Pending(body)) => respond(conn, 202, body)
+                  Ok(@oidc.Ready(document)) => respond(conn, 200, document)
+                  Err(e) =>
+                    respond_error_with_event(
+                      provider,
+                      path,
+                      conn,
+                      e,
+                      cors_headers,
+                      basic=req.headers.get("Authorization") is Some(_),
                     )
-                  }),
-                  on_expire=Some(_ => {
-                    metrics.record("replay_detection.destroyed")
-                  }),
-                ) catch {
-                  _ => raise BadInput("Invalid DPoP proof")
-                },
-              )
-            None => None
-          }
-          let credential_cert = client_cert_thumbprint(
-            provider.cert_bound_tokens(),
-            req.headers.get("X-Client-Cert"),
-          )
-          let request = registration_body(conn) catch {
-            _ => raise BadInput("Malformed credential request")
-          }
-          // OID4VCI §9: a deferred credential is polled by transaction id, with no
-          // proof — the holder key was captured when the wallet first asked.
-          let deferred = match request {
-            { "transaction_id": String(transaction_id), .. } =>
-              Some(transaction_id)
-            _ => None
-          }
-          match deferred {
-            Some(transaction_id) =>
-              match
-                engine.deferred_credential(
-                  credential_token,
-                  transaction_id,
-                  dpop_jkt~,
-                  mtls_cert=credential_cert,
-                ) {
-                Ok(@oidc.Pending(body)) => respond(conn, 202, body)
-                Ok(@oidc.Ready(document)) => respond(conn, 200, document)
-                Err(e) =>
-                  respond_error_with_event(
-                    provider,
-                    path,
-                    conn,
-                    e,
-                    cors_headers,
-                    basic=req.headers.get("Authorization") is Some(_),
-                  )
-              }
-            None =>
-              match
-                engine.issue_credential(
-                  credential_token,
-                  request,
-                  dpop_jkt~,
-                  mtls_cert=credential_cert,
-                ) {
-                Ok(document) => respond(conn, 200, document)
-                Err(e) =>
-                  respond_error_with_event(
-                    provider,
-                    path,
-                    conn,
-                    e,
-                    cors_headers,
-                    basic=req.headers.get("Authorization") is Some(_),
-                  )
-              }
-          }
-        } else if req.meth == Post &&
-          path == routes.revocation() &&
-          features.revocation() {
-          guard req.headers
-            .get("Content-Type")
-            .unwrap_or("")
-            .has_prefix("application/x-www-form-urlencoded") else {
-            raise BadInput("Expected form-encoded revocation request")
-          }
-          let fields = parse_form(read_body(conn))
-          let header_subject = req.headers.get("X-Client-Cert-Subject")
-          let (client_id, secret, assertion, assertion_type, tls_subject) = resolve_client(
-            req.headers.get("Authorization").unwrap_or(""),
-            fields,
-            header_subject,
-            attestation~,
-          )
-          match
-            provider.authenticate_client(
-              client_id,
-              secret~,
-              assertion~,
-              assertion_type~,
-              tls_subject~,
-              tls_context=mtls_request_context(provider, req.headers),
-              attestation~,
-              attestation_pop~,
-              dpop_proof~,
-              audience=provider.issuer() + routes.revocation(),
-              now=now(),
-            ) {
-            Ok(client) => {
-              if cors_client_based &&
-                !origin_header.is_empty() &&
-                !provider.allows_cors_origin(origin_header, client) {
-                cors_headers.remove("Access-Control-Allow-Origin")
-                respond(
-                  conn,
-                  400,
-                  origin_not_allowed_error(origin_header, client.client_id),
-                )
-                return
-              }
-              engine.revoke(fields.get("token").unwrap_or(""), client_id)
-              persist_state(engine, state_path)
-              // RFC 7009: an unknown token is not an error.
-              cors_headers["Cache-Control"] = "no-store"
-              cors_headers["Connection"] = "close"
-              send_host_response(conn, 200, "OK", extra_headers=cors_headers)
-              conn.end_response()
+                }
+              None =>
+                match
+                  engine.issue_credential(
+                    credential_token,
+                    request,
+                    dpop_jkt~,
+                    mtls_cert=credential_cert,
+                  ) {
+                  Ok(document) => respond(conn, 200, document)
+                  Err(e) =>
+                    respond_error_with_event(
+                      provider,
+                      path,
+                      conn,
+                      e,
+                      cors_headers,
+                      basic=req.headers.get("Authorization") is Some(_),
+                    )
+                }
             }
-            Err(e) =>
-              respond_error_with_event(
-                provider,
-                path,
-                conn,
-                e,
-                cors_headers,
-                basic=req.headers.get("Authorization") is Some(_),
-              )
-          }
-        } else if req.meth == Post &&
-          path == routes.introspection() &&
-          features.introspection() {
-          guard req.headers
-            .get("Content-Type")
-            .unwrap_or("")
-            .has_prefix("application/x-www-form-urlencoded") else {
-            raise BadInput("Expected form-encoded introspection request")
-          }
-          let fields = parse_form(read_body(conn))
-          let header_subject = req.headers.get("X-Client-Cert-Subject")
-          let (client_id, secret, assertion, assertion_type, tls_subject) = resolve_client(
-            req.headers.get("Authorization").unwrap_or(""),
-            fields,
-            header_subject,
-            attestation~,
-          )
-          match
-            provider.authenticate_client(
-              client_id,
-              secret~,
-              assertion~,
-              assertion_type~,
-              tls_subject~,
-              tls_context=mtls_request_context(provider, req.headers),
-              attestation~,
-              attestation_pop~,
-              dpop_proof~,
-              audience=provider.issuer() + routes.introspection(),
-              now=now(),
-            ) {
-            Ok(client) => {
-              if cors_client_based &&
-                !origin_header.is_empty() &&
-                !provider.allows_cors_origin(origin_header, client) {
-                cors_headers.remove("Access-Control-Allow-Origin")
-                respond(
-                  conn,
-                  400,
-                  origin_not_allowed_error(origin_header, client.client_id),
-                )
-                return
-              }
-              // Upstream's default `features.introspection.allowedPolicy`
-              // (lib/helpers/defaults.js) does not refuse a public client outright: a
-              // token that belongs to another client is answered `active: false`, so a
-              // caller cannot learn whether it exists. The engine already scopes its
-              // answer to the calling client.
-              // `features.jwtIntrospection`: a client that registered an algorithm gets
-              // the same object wrapped in a `token-introspection+jwt` when the request
-              // negotiates it; a client requiring encryption is refused without that
-              // Accept value.
-              let accept_jwt = accepts_introspection_jwt(
-                req.headers.get("Accept").unwrap_or(""),
-              )
-              match
-                engine.introspect_response(
-                  fields.get("token").unwrap_or(""),
-                  client_id,
-                  accept_jwt~,
-                ) {
-                Ok(@oidc.Plain(answer)) => respond(conn, 200, answer)
-                Ok(@oidc.Signed(jwt)) =>
-                  respond_jwt(
-                    conn,
-                    jwt,
-                    cors_headers,
-                    content_type="application/token-introspection+jwt; charset=utf-8",
-                  )
-                Err(e) =>
-                  respond_error_with_event(
-                    provider,
-                    path,
-                    conn,
-                    e,
-                    cors_headers,
-                    basic=req.headers.get("Authorization") is Some(_),
-                  )
-              }
+          } else if req.meth == Post &&
+            path == routes.revocation() &&
+            features.revocation() {
+            guard req.headers
+              .get("Content-Type")
+              .unwrap_or("")
+              .has_prefix("application/x-www-form-urlencoded") else {
+              raise BadInput("Expected form-encoded revocation request")
             }
-            Err(e) =>
-              respond_error_with_event(
-                provider,
-                path,
-                conn,
-                e,
-                cors_headers,
-                basic=req.headers.get("Authorization") is Some(_),
-              )
+            let fields = parse_form(read_body(conn))
+            let header_subject = req.headers.get("X-Client-Cert-Subject")
+            let (client_id, secret, assertion, assertion_type, tls_subject) = resolve_client(
+              req.headers.get("Authorization").unwrap_or(""),
+              fields,
+              header_subject,
+              attestation~,
+            )
+            match
+              provider.authenticate_client(
+                client_id,
+                secret~,
+                assertion~,
+                assertion_type~,
+                tls_subject~,
+                tls_context=mtls_request_context(provider, req.headers),
+                attestation~,
+                attestation_pop~,
+                dpop_proof~,
+                audience=provider.issuer() + routes.revocation(),
+                now=now(),
+              ) {
+              Ok(client) => {
+                if cors_client_based &&
+                  !origin_header.is_empty() &&
+                  !provider.allows_cors_origin(origin_header, client) {
+                  cors_headers.remove("Access-Control-Allow-Origin")
+                  respond(
+                    conn,
+                    400,
+                    origin_not_allowed_error(origin_header, client.client_id),
+                  )
+                  return
+                }
+                engine.revoke(fields.get("token").unwrap_or(""), client_id)
+                persist_state(engine, state_path)
+                // RFC 7009: an unknown token is not an error.
+                cors_headers["Cache-Control"] = "no-store"
+                cors_headers["Connection"] = "close"
+                send_host_response(conn, 200, "OK", extra_headers=cors_headers)
+                conn.end_response()
+              }
+              Err(e) =>
+                respond_error_with_event(
+                  provider,
+                  path,
+                  conn,
+                  e,
+                  cors_headers,
+                  basic=req.headers.get("Authorization") is Some(_),
+                )
+            }
+          } else if req.meth == Post &&
+            path == routes.introspection() &&
+            features.introspection() {
+            guard req.headers
+              .get("Content-Type")
+              .unwrap_or("")
+              .has_prefix("application/x-www-form-urlencoded") else {
+              raise BadInput("Expected form-encoded introspection request")
+            }
+            let fields = parse_form(read_body(conn))
+            let header_subject = req.headers.get("X-Client-Cert-Subject")
+            let (client_id, secret, assertion, assertion_type, tls_subject) = resolve_client(
+              req.headers.get("Authorization").unwrap_or(""),
+              fields,
+              header_subject,
+              attestation~,
+            )
+            match
+              provider.authenticate_client(
+                client_id,
+                secret~,
+                assertion~,
+                assertion_type~,
+                tls_subject~,
+                tls_context=mtls_request_context(provider, req.headers),
+                attestation~,
+                attestation_pop~,
+                dpop_proof~,
+                audience=provider.issuer() + routes.introspection(),
+                now=now(),
+              ) {
+              Ok(client) => {
+                if cors_client_based &&
+                  !origin_header.is_empty() &&
+                  !provider.allows_cors_origin(origin_header, client) {
+                  cors_headers.remove("Access-Control-Allow-Origin")
+                  respond(
+                    conn,
+                    400,
+                    origin_not_allowed_error(origin_header, client.client_id),
+                  )
+                  return
+                }
+                // Upstream's default `features.introspection.allowedPolicy`
+                // (lib/helpers/defaults.js) does not refuse a public client outright: a
+                // token that belongs to another client is answered `active: false`, so a
+                // caller cannot learn whether it exists. The engine already scopes its
+                // answer to the calling client.
+                // `features.jwtIntrospection`: a client that registered an algorithm gets
+                // the same object wrapped in a `token-introspection+jwt` when the request
+                // negotiates it; a client requiring encryption is refused without that
+                // Accept value.
+                let accept_jwt = accepts_introspection_jwt(
+                  req.headers.get("Accept").unwrap_or(""),
+                )
+                match
+                  engine.introspect_response(
+                    fields.get("token").unwrap_or(""),
+                    client_id,
+                    accept_jwt~,
+                  ) {
+                  Ok(@oidc.Plain(answer)) => respond(conn, 200, answer)
+                  Ok(@oidc.Signed(jwt)) =>
+                    respond_jwt(
+                      conn,
+                      jwt,
+                      cors_headers,
+                      content_type="application/token-introspection+jwt; charset=utf-8",
+                    )
+                  Err(e) =>
+                    respond_error_with_event(
+                      provider,
+                      path,
+                      conn,
+                      e,
+                      cors_headers,
+                      basic=req.headers.get("Authorization") is Some(_),
+                    )
+                }
+              }
+              Err(e) =>
+                respond_error_with_event(
+                  provider,
+                  path,
+                  conn,
+                  e,
+                  cors_headers,
+                  basic=req.headers.get("Authorization") is Some(_),
+                )
+            }
+          } else {
+            respond(conn, 404, { "error": "not_found" })
           }
-        } else {
-          respond(conn, 404, { "error": "not_found" })
+        } catch {
+          BadInput(message) => {
+            provider.emit_endpoint_error(
+              endpoint_name_for_path(provider, path),
+              @oidc.OAuthError::{
+                error: "invalid_request",
+                error_description: message,
+              },
+            )
+            respond(conn, 400, {
+              "error": "invalid_request",
+              "error_description": message,
+            })
+          }
+          BadClient(message) => {
+            provider.emit_endpoint_error(
+              endpoint_name_for_path(provider, path),
+              @oidc.OAuthError::{
+                error: "invalid_client",
+                error_description: message,
+              },
+            )
+            respond(conn, 400, {
+              "error": "invalid_client",
+              "error_description": message,
+            })
+          }
+          _ => {
+            provider.emit_endpoint_error(
+              endpoint_name_for_path(provider, path),
+              @oidc.OAuthError::{
+                error: "server_error",
+                error_description: "",
+              },
+            )
+            respond(conn, 500, { "error": "server_error" })
+          }
         }
-      } catch {
-        BadInput(message) => {
-          provider.emit_endpoint_error(endpoint_name_for_path(provider, path), @oidc.OAuthError::{
-            error: "invalid_request",
-            error_description: message,
-          })
-          respond(conn, 400, {
-            "error": "invalid_request",
-            "error_description": message,
-          })
-        }
-        BadClient(message) => {
-          provider.emit_endpoint_error(endpoint_name_for_path(provider, path), @oidc.OAuthError::{
-            error: "invalid_client",
-            error_description: message,
-          })
-          respond(conn, 400, {
-            "error": "invalid_client",
-            "error_description": message,
-          })
-        }
-        _ => {
-          provider.emit_endpoint_error(endpoint_name_for_path(provider, path), @oidc.OAuthError::{
-            error: "server_error",
-            error_description: "",
-          })
-          respond(conn, 500, { "error": "server_error" })
-        }
-      }
-    },
-    allow_failure=true,
-    max_connections=32,
-  )
+      },
+      allow_failure=true,
+      max_connections=32,
+    )
+  })
 }
 
 ///|
 /// Persist the durable protocol state. Writing a temporary file and renaming it
 /// over the previous one means a crash leaves either the old or the new document,
 /// never a half-written one.
+let persistence_lock : @async.Mutex = @async.Mutex::Mutex()
+
+///|
 async fn persist_state(
   engine : @oidc.AuthorizationServer,
   path : String,
 ) -> Unit {
+  persistence_lock.acquire()
+  defer persistence_lock.release()
   let text = engine.snapshot().stringify()
   let tmp = path + ".tmp"
   @fs.write_text(tmp, text)

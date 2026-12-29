@@ -18,3 +18,7 @@ import {
   "moonbitlang/core/string",
   "moonbitstack/mooncred/jwe",
 }
+
+import {
+  "moonbitlang/core/async",
+} for "wbtest"

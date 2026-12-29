@@ -329,6 +329,7 @@ pub fn AccountStore::from_adapter(AccountAdapter) -> Self
 pub fn AccountStore::length(Self) -> Int32
 pub fn AccountStore::new(Array[Account]) -> Result[Self, ConfigError]
 pub fn AccountStore::resolve_claims(Self, AccountClaimsContext) -> Map[String, @json.Json]?
+pub fn AccountStore::resolve_login_hint(Self, String) -> Account?
 
 pub(all) struct AgreementKey {
   kid : String
@@ -418,9 +419,11 @@ pub fn AuthorizationServer::access_token_client_id(Self, String) -> String?
 pub fn AuthorizationServer::approve(Self, String, String, consent~ : Bool, acr? : String?, amr? : Array[String]) -> Result[AuthorizationResponse, OAuthError]
 pub fn AuthorizationServer::authorize(Self, AuthorizationRequest, String, String?, claims? : String?) -> Result[AuthorizationOutcome, AuthorizationFailure]
 pub fn AuthorizationServer::backchannel_authenticate(Self, String, String?, login_hint? : String?, binding_message? : String?, requested_expiry? : Int64?, client_notification_token? : String?, resources? : Array[String]) -> Result[@json.Json, OAuthError]
+pub async fn AuthorizationServer::backchannel_authenticate_async(Self, String, String?, login_hint? : String?, login_hint_token? : String?, id_token_hint? : String?, binding_message? : String?, requested_expiry? : Int64?, client_notification_token? : String?, request_context? : String?, user_code? : String?, resources? : Array[String]) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::begin(Self, AuthorizationRequest, String, claims? : String?) -> Result[String, OAuthError]
 pub fn AuthorizationServer::begin_session(Self, AuthorizationRequest, String, String?, claims? : String?) -> Result[AuthorizationOutcome, OAuthError]
 pub fn AuthorizationServer::ciba_approve(Self, String, String, Int64, consent~ : Bool, acr? : String?, amr? : Array[String], session_uid? : String?, rar? : Array[@json.Json]) -> Result[CibaDelivery, OAuthError]
+pub async fn AuthorizationServer::ciba_approve_async(Self, String, String, Int64, consent~ : Bool, acr? : String?, amr? : Array[String], session_uid? : String?) -> Result[CibaDelivery, OAuthError]
 pub fn AuthorizationServer::ciba_info(Self, String) -> @json.Json?
 pub fn AuthorizationServer::ciba_token(Self, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, tls_context? : MtlsContext?, attestation? : String?, attestation_pop? : String?, dpop_proof? : String?, dpop_jkt? : String?, mtls_cert? : String?, resources? : Array[String]) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::client_credentials(Self, String, String?, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, tls_context? : MtlsContext?, attestation? : String?, attestation_pop? : String?, dpop_proof? : String?, dpop_jkt? : String?, mtls_cert? : String?, resources? : Array[String]) -> Result[@json.Json, OAuthError]
@@ -433,6 +436,7 @@ pub fn AuthorizationServer::credential_offer_at(Self, String) -> Result[@json.Js
 pub fn AuthorizationServer::credential_offer_uri(Self, String, String, expires? : Int64) -> Result[String, OAuthError]
 pub fn AuthorizationServer::defer_credential(Self, String, @json.Json, dpop_jkt? : String?, mtls_cert? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::deferred_credential(Self, String, String, dpop_jkt? : String?, mtls_cert? : String?) -> Result[DeferredOutcome, OAuthError]
+pub async fn AuthorizationServer::deliver_ciba_notification(Self, String) -> Result[Bool, OAuthError]
 pub fn AuthorizationServer::device_approve(Self, String, String, Int64, consent~ : Bool) -> Result[Unit, OAuthError]
 pub fn AuthorizationServer::device_authorize(Self, String, String?, resources? : Array[String]) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::device_info(Self, String) -> DeviceAuthorization?
@@ -466,12 +470,14 @@ pub fn AuthorizationServer::redeem(Self, CodeTicket, String, String, String, cli
 pub fn AuthorizationServer::refresh(Self, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, tls_context? : MtlsContext?, attestation? : String?, attestation_pop? : String?, dpop_proof? : String?, dpop_jkt? : String?, mtls_cert? : String?, resources? : Array[String], scope? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::release_deferred(Self, String) -> Bool
 pub fn AuthorizationServer::restore(Self, @json.Json) -> Result[Unit, String]
+pub async fn AuthorizationServer::retry_ciba_notifications(Self, limit? : Int32) -> Int32
 pub fn AuthorizationServer::revoke(Self, String, String) -> Unit
 pub fn AuthorizationServer::revoke_client_grants(Self, String, String) -> Bool
 pub fn AuthorizationServer::revoke_grant(Self, String) -> Bool
 pub fn AuthorizationServer::save_grant(Self, ConsentGrant) -> Result[String, OAuthError]
 pub fn AuthorizationServer::session(Self, String) -> Session?
 pub fn AuthorizationServer::set_access_token_signer(Self, (@json.Json) -> String) -> Unit
+pub fn AuthorizationServer::set_ciba_hooks(Self, CibaHooks) -> Unit
 pub fn AuthorizationServer::set_interaction_checks(Self, Array[InteractionCheck]) -> Unit
 pub fn AuthorizationServer::set_interaction_policy(Self, Array[InteractionPrompt]) -> Unit
 pub fn AuthorizationServer::set_introspection_signer(Self, (@json.Json) -> String) -> Unit
@@ -498,11 +504,23 @@ pub fn Cbor::encode(Self) -> Bytes
 pub fn Cbor::field(Self, String) -> Self?
 pub fn Cbor::text_map(Array[(String, Self)]) -> Self
 
+pub(all) struct CibaContext {
+  client : Client
+  parameters : Map[String, @json.Json]
+  account_id : String?
+  auth_req_id : String?
+}
+
 pub(all) enum CibaDelivery {
   PollOnly
   Ping(String, String)
   Push(String, String, @json.Json)
 }
+
+pub struct CibaHooks {
+  // private fields
+}
+pub fn CibaHooks::new(resolve_hint? : (async (CibaContext, String, String) -> Result[String?, OAuthError])?, validate? : (async (CibaContext) -> Result[Unit, OAuthError])?, trigger? : (async (CibaContext, Account) -> Result[Unit, OAuthError])?, notify? : (async (String, String, @json.Json) -> Result[Unit, OAuthError])?) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Client {
@@ -1253,6 +1271,14 @@ pub(all) struct ValidatedAuthorization {
 pub type AttestationKeyResolver = (@json.Json, @json.Json, Client) -> Result[Array[Jwk], String]
 
 pub type AttestationValidator = (Client, @json.Json, @json.Json) -> Result[Unit, OAuthError]
+
+pub type CibaHintResolver = async (CibaContext, String, String) -> Result[String?, OAuthError]
+
+pub type CibaNotifier = async (String, String, @json.Json) -> Result[Unit, OAuthError]
+
+pub type CibaTrigger = async (CibaContext, Account) -> Result[Unit, OAuthError]
+
+pub type CibaValidator = async (CibaContext) -> Result[Unit, OAuthError]
 
 pub type ClientMetadataValidator = (ClientMetadataSource, String, @json.Json?, Map[String, @json.Json]) -> Result[Unit, String]
 

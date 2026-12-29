@@ -69,3 +69,12 @@
 ### CIBA 通知语义修正
 
 - 检查固定上游 Client.backchannelPing 发现，通知 Authorization bearer 应为客户端传入的 client_notification_token，不能是服务器另签的 JWT。已修复 ciba_approve 返回原始 credential；ping body 应为JSON {auth_req_id}，后续宿主发送接口继续实现。相应 ping/push delivery 2/2 回归通过。该修复不表示真实 CIBA 通知/触发回调已全部完成。
+
+### CIBA 实际流程子项（本片）
+
+- 新 CibaHooks：异步账户提示解析、请求策略、认证设备触发、通知发送；标准单提示与binding-message校验；识别账户写入请求，在轮询更新后仍保持账户绑定，错误账户不能审批。
+- 新 backchannel_authenticate_async/ciba_approve_async、deliver/retry接口与持久化 outbox；通知失败按2/4/8/16/32/60秒退避，最多每轮16条；原始TTL不延长，保存请求与通知到snapshot。单进程在途锁防止前台发送与后台重试重复投递。后台每秒检查，重启后继续；发送通知前先持久化。
+- CLI devInteractions 提供 /backchannel/:auth_req_id 设备审批示例，要求登录、Origin、一次性CSRF与浏览器Cookie绑定。实际 ping POST JSON {auth_req_id} 与原始Bearer；FetchAdapter或原生HTTP、2500ms超时、只接受200/204。token正常轮询并返回可用UserInfo凭据。
+- 4项异步回归通过，包含上下文、回调失败清理、重启重试与并发防重复。scripts/ciba_check.py真实HTTP通过审批/通知/领令牌/UserInfo、通知503后重启自动重试、非法binding、未知账户、Origin/跨浏览器拒绝，已接CI。
+- 发现并修复宿主多个请求/后台任务同时写state.json.tmp的竞争：persist_state由Mutex串行化，snapshot在取得锁后读取。
+- 剩余：客户端注册的CIBA delivery-mode/user-code/request-signing元数据、CIBA请求对象、Grant对象式结果/完整事件仍须对齐；当前既有低层API保留旧profile作为兼容入口。不要把此子项表述为整个CIBA已完成。

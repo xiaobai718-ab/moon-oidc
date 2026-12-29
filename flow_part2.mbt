@@ -606,6 +606,16 @@ pub fn AuthorizationServer::snapshot(self : AuthorizationServer) -> Json {
       None => None
     }
   })
+  let backchannel : Map[String, Json] = Map([])
+  for kind in ["ciba", "ciba_notification"] {
+    let entries : Array[Json] = []
+    for key in (self.store.list)(kind) {
+      if (self.store.get)(key) is Some(record) {
+        entries.push({ "key": Json::string(key), "record": record })
+      }
+    }
+    backchannel[kind] = Json::array(entries)
+  }
   {
     "version": Json::number(3),
     "codes": Json::array(codes),
@@ -618,6 +628,7 @@ pub fn AuthorizationServer::snapshot(self : AuthorizationServer) -> Json {
     "grants": Json::array(grants),
     "grant_refs": Json::array(grant_refs),
     "interactions": Json::array(interactions),
+    "backchannel": Json::object(backchannel),
   }
 }
 
@@ -636,7 +647,7 @@ pub fn AuthorizationServer::restore(
       for
         kind in [
           "codes", "access", "used", "refresh", "family", "session", "consent", "grant",
-          "grant_ref", "interaction",
+          "grant_ref", "interaction", "ciba", "ciba_notification",
         ] {
         for key in (staged.store.list)(kind) {
           if (staged.store.get)(key) is Some(record) {
@@ -664,6 +675,39 @@ fn AuthorizationServer::restore_records(
     } &&
     (version.to_int() == 1 || version.to_int() == 2 || version.to_int() == 3) else {
     return Err("unsupported state document version or shape")
+  }
+  let backchannel = match json {
+    { "backchannel": Object(values), .. } => values
+    _ => Map([])
+  }
+  for kind, entries in backchannel {
+    guard ["ciba", "ciba_notification"].contains(kind) &&
+      entries is Array(entries) else {
+      return Err("malformed backchannel snapshot")
+    }
+    for entry in entries {
+      guard entry is { "key": String(key), "record": record, .. } &&
+        key.has_prefix(kind + ":") else {
+        return Err("malformed backchannel record")
+      }
+      if kind == "ciba" {
+        guard ciba_restore(record) is Some(_) else {
+          return Err("malformed CIBA request")
+        }
+      } else {
+        guard record
+          is {
+            "endpoint": String(_),
+            "token": String(_),
+            "body": _,
+            "expires": Number(_, ..),
+            ..
+          } else {
+          return Err("malformed CIBA notification")
+        }
+      }
+      (self.store.put)(key, record)
+    }
   }
   let interactions = match json {
     { "interactions": Array(items), .. } => items

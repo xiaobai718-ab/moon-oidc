@@ -15,6 +15,8 @@ pub struct AuthorizationServer {
   /// lib/models/formats/jwt.js). The ID Token uses `sign` and carries no `typ`.
   priv mut sign_access_token : JwtSigner
   priv mut jose_signer : JoseSigner?
+  priv mut ciba_hooks : CibaHooks?
+  priv ciba_notifying : Map[String, Bool]
   /// Opens an encrypted request object (a JWE compact value) into the signed JWT
   /// it wraps. Absent when the deployment publishes no encryption key.
   priv request_decrypt : ((String) -> Result[String, String])?
@@ -369,6 +371,8 @@ pub fn AuthorizationServer::new(
     sign_introspection: sign,
     sign_access_token: sign,
     jose_signer: None,
+    ciba_hooks: None,
+    ciba_notifying: Map([]),
     request_decrypt,
     observe,
     mdoc_sign,

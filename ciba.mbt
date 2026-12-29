@@ -40,6 +40,7 @@ pub(all) enum CibaDelivery {
 
 ///|
 priv struct CibaRequest {
+  account_id : String?
   client_id : String
   scopes : Array[String]
   binding_message : String?
@@ -72,6 +73,9 @@ fn ciba_entry(request : CibaRequest) -> Json {
     "interval": Json::number(request.interval.to_double()),
     "last_poll": Json::number(request.last_poll.to_double()),
     "status": Json::string(request.status),
+  }
+  if request.account_id is Some(account_id) {
+    fields["account_id"] = Json::string(account_id)
   }
   if request.binding_message is Some(message) {
     fields["binding_message"] = Json::string(message)
@@ -166,6 +170,10 @@ fn ciba_restore(json : Json) -> CibaRequest? {
     _ => []
   }
   Some({
+    account_id: match json {
+      { "account_id": String(id), .. } => Some(id)
+      _ => None
+    },
     client_id,
     scopes,
     binding_message,
@@ -312,6 +320,7 @@ pub fn AuthorizationServer::backchannel_authenticate(
   }
   let auth_req_id = (self.random)()
   let request = {
+    account_id: None,
     client_id,
     scopes: scopes.copy(),
     binding_message,
@@ -410,6 +419,15 @@ pub fn AuthorizationServer::ciba_approve(
   guard request.status == "pending" else {
     return Err(
       oauth_error("invalid_request", "This request was already handled"),
+    )
+  }
+  if (self.store.get)(ciba_key(auth_req_id))
+    is Some({ "account_id": String(expected), .. }) &&
+    expected != subject {
+    return Err(
+      oauth_error(
+        "invalid_request", "The authenticated account does not match the backchannel request",
+      ),
     )
   }
   let updated = if consent {

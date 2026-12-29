@@ -104,6 +104,19 @@ pub fn AccountStore::account(self : AccountStore, subject : String) -> Account? 
 }
 
 ///|
+/// Static demo stores support both account id and login name. An adapter may
+/// supply its own CIBA hint resolver when the identifier has another meaning.
+pub fn AccountStore::resolve_login_hint(
+  self : AccountStore,
+  hint : String,
+) -> Account? {
+  match self.account(hint) {
+    Some(account) => Some(account)
+    None => self.by_username.get(hint)
+  }
+}
+
+///|
 /// Resolve UserInfo claims for a subject under the granted scopes. An unknown
 /// subject yields None, which the server reports as an invalid token rather than
 /// inventing profile data.
