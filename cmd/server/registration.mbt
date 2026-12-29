@@ -18,14 +18,17 @@ fn bearer_token(req : @http.RequestHeader) -> String? {
 }
 
 ///|
-fn registration_auth_method(json : Json) -> String {
+fn registration_auth_method(
+  json : Json,
+  default~ : String = @oidc.client_auth_none,
+) -> String {
   match json {
     Object(fields) =>
       match fields.get("token_endpoint_auth_method") {
         Some(String(value)) => value
-        _ => @oidc.client_auth_none
+        _ => default
       }
-    _ => @oidc.client_auth_none
+    _ => default
   }
 }
 
@@ -301,6 +304,10 @@ async fn ensure_client_id_metadata_client(
     Ok(_) => ()
     Err(_) => return
   }
+  let json = match provider.resolve_client_metadata_choices(json, cimd=true) {
+    Ok(json) => json
+    Err(_) => return
+  }
   let parsed = match
     @oidc.parse_client_registration(
       json,
@@ -334,6 +341,8 @@ async fn handle_register(
   provider : @oidc.Provider,
   req : @http.RequestHeader,
   now : Int64,
+  engine : @oidc.AuthorizationServer,
+  state_path : String,
 ) -> Unit {
   guard registration_initial_access_ok(req) else {
     registration_unauthorized(conn, "Initial access token required")
@@ -342,6 +351,13 @@ async fn handle_register(
   let json = registration_body(conn) catch {
     _ => {
       registration_bad_metadata(conn, "Malformed registration JSON")
+      return
+    }
+  }
+  let json = match provider.resolve_client_metadata_choices(json) {
+    Ok(json) => json
+    Err(reason) => {
+      registration_bad_metadata(conn, reason)
       return
     }
   }
@@ -386,11 +402,16 @@ async fn handle_register(
   while provider.client(client_id) is Some(_) {
     client_id = random_id()
   }
-  let auth_method = registration_auth_method(json)
+  let auth_method = registration_auth_method(
+    json,
+    default=provider.client_defaults().token_endpoint_auth_method,
+  )
   let (secret_hash, client_secret) = if auth_method == @oidc.client_auth_basic ||
     auth_method == @oidc.client_auth_post {
     let secret = random_id()
     (Some(registration_secret_hash(secret)), Some(secret))
+  } else if auth_method == @oidc.client_auth_secret_jwt {
+    (None, Some(random_id()))
   } else {
     (None, None)
   }
@@ -399,7 +420,11 @@ async fn handle_register(
       json,
       client_id,
       secret_hash,
-      None,
+      if auth_method == @oidc.client_auth_secret_jwt {
+        client_secret
+      } else {
+        None
+      },
       documents~,
       extra_client_metadata=provider.extra_client_metadata(),
       source=@oidc.ClientMetadataSource::Registration,
@@ -431,7 +456,8 @@ async fn handle_register(
       registration_secret_hash(access_token),
     ) {
     Err(error) => registration_bad_metadata(conn, error.message())
-    Ok(_) =>
+    Ok(_) => {
+      persist_state(engine, state_path)
       respond(
         conn,
         201,
@@ -444,6 +470,7 @@ async fn handle_register(
           prefix=provider.routes().registration(),
         ),
       )
+    }
   }
 }
 
@@ -477,6 +504,8 @@ async fn handle_registration_put(
   provider : @oidc.Provider,
   client_id : String,
   now : Int64,
+  engine : @oidc.AuthorizationServer,
+  state_path : String,
 ) -> Unit {
   let existing = match provider.client(client_id) {
     Some(client) => client
@@ -491,7 +520,17 @@ async fn handle_registration_put(
       return
     }
   }
-  let auth_method = registration_auth_method(json)
+  let json = match provider.resolve_client_metadata_choices(json) {
+    Ok(json) => json
+    Err(reason) => {
+      registration_bad_metadata(conn, reason)
+      return
+    }
+  }
+  let auth_method = registration_auth_method(
+    json,
+    default=provider.client_defaults().token_endpoint_auth_method,
+  )
   let (secret_hash, new_secret) = if auth_method == @oidc.client_auth_basic ||
     auth_method == @oidc.client_auth_post {
     match existing.secret_hash {
@@ -501,6 +540,12 @@ async fn handle_registration_put(
         (Some(registration_secret_hash(secret)), Some(secret))
       }
     }
+  } else if auth_method == @oidc.client_auth_secret_jwt {
+    if existing.jwt_secret is Some(_) {
+      (None, None)
+    } else {
+      (None, Some(random_id()))
+    }
   } else {
     (None, None)
   }
@@ -509,7 +554,14 @@ async fn handle_registration_put(
       json,
       client_id,
       secret_hash,
-      None,
+      if auth_method == @oidc.client_auth_secret_jwt {
+        match new_secret {
+          Some(secret) => Some(secret)
+          None => existing.jwt_secret
+        }
+      } else {
+        None
+      },
       extra_client_metadata=provider.extra_client_metadata(),
       source=@oidc.ClientMetadataSource::Update,
       subject_types=provider.subject_types(),
@@ -555,6 +607,7 @@ async fn handle_registration_put(
       } else {
         None
       }
+      persist_state(engine, state_path)
       respond(
         conn,
         200,
@@ -576,8 +629,11 @@ async fn handle_registration_delete(
   conn : @http.ServerConnection,
   provider : @oidc.Provider,
   client_id : String,
+  engine : @oidc.AuthorizationServer,
+  state_path : String,
 ) -> Unit {
   if provider.delete_dynamic_client(client_id) {
+    persist_state(engine, state_path)
     send_host_response(conn, 204, "No Content", extra_headers={
       "Cache-Control": "no-store",
       "Connection": "close",
@@ -595,6 +651,8 @@ async fn handle_registration_manage(
   req : @http.RequestHeader,
   client_id : String,
   now : Int64,
+  engine : @oidc.AuthorizationServer,
+  state_path : String,
 ) -> Unit {
   let token = match bearer_token(req) {
     Some(token) => token
@@ -609,8 +667,12 @@ async fn handle_registration_manage(
   }
   match req.meth {
     Get => handle_registration_get(conn, provider, client_id)
-    Put => handle_registration_put(conn, provider, client_id, now)
-    Delete => handle_registration_delete(conn, provider, client_id)
+    Put =>
+      handle_registration_put(
+        conn, provider, client_id, now, engine, state_path,
+      )
+    Delete =>
+      handle_registration_delete(conn, provider, client_id, engine, state_path)
     _ => respond(conn, 404, { "error": "not_found" })
   }
 }

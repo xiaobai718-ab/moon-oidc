@@ -616,6 +616,10 @@ pub fn AuthorizationServer::snapshot(self : AuthorizationServer) -> Json {
     }
     backchannel[kind] = Json::array(entries)
   }
+  let registrations = (self.provider.dynamic_clients.list)("registration").filter_map(key => {
+      (self.provider.dynamic_clients.get)(key)
+    },
+  )
   {
     "version": Json::number(3),
     "codes": Json::array(codes),
@@ -629,6 +633,7 @@ pub fn AuthorizationServer::snapshot(self : AuthorizationServer) -> Json {
     "grant_refs": Json::array(grant_refs),
     "interactions": Json::array(interactions),
     "backchannel": Json::object(backchannel),
+    "registrations": Json::array(registrations),
   }
 }
 
@@ -640,7 +645,8 @@ pub fn AuthorizationServer::restore(
   self : AuthorizationServer,
   json : Json,
 ) -> Result[Unit, String] {
-  let staged = { ..self, store: memory_store(), }
+  let staged_provider = { ..self.provider, dynamic_clients: memory_store(), }
+  let staged = { ..self, store: memory_store(), provider: staged_provider, }
   match staged.restore_records(json) {
     Err(error) => Err(error)
     Ok(_) => {
@@ -652,6 +658,13 @@ pub fn AuthorizationServer::restore(
         for key in (staged.store.list)(kind) {
           if (staged.store.get)(key) is Some(record) {
             (self.store.put)(key, record)
+          }
+        }
+      }
+      for kind in ["registration", "client"] {
+        for key in (staged.provider.dynamic_clients.list)(kind) {
+          if (staged.provider.dynamic_clients.get)(key) is Some(record) {
+            (self.provider.dynamic_clients.put)(key, record)
           }
         }
       }
@@ -675,6 +688,46 @@ fn AuthorizationServer::restore_records(
     } &&
     (version.to_int() == 1 || version.to_int() == 2 || version.to_int() == 3) else {
     return Err("unsupported state document version or shape")
+  }
+  let registrations = match json {
+    Object(fields) =>
+      match fields.get("registrations") {
+        None => []
+        Some(Array(items)) => items
+        Some(_) => return Err("malformed client registration list")
+      }
+    _ => []
+  }
+  for item in registrations {
+    guard dynamic_client_restore(item) is Some(record) else {
+      return Err("malformed client registration record")
+    }
+    let client = record.client
+    guard !self.provider.clients.contains(client.client_id) &&
+      !self.provider.dynamic_clients.has(store_key("client", client.client_id)) &&
+      record.token_hash.has_prefix("pbkdf2-sha256$") &&
+      valid_dynamic_client(
+        client,
+        self.provider.trust_proxy_client_cert || self.provider.mtls is Some(_),
+        enabled=self.provider.enabled_jwa,
+      ) &&
+      valid_ciba_client(
+        client,
+        self.provider.ciba_delivery_modes,
+        self.provider.enabled_jwa,
+      ) &&
+      self.provider.client_auth_methods().contains(client.auth_method) &&
+      client.response_types.all(rt => self.provider.response_types.contains(rt)) else {
+      return Err("invalid or duplicate restored client registration")
+    }
+    (self.provider.dynamic_clients.put)(
+      store_key("registration", client.client_id),
+      item,
+    )
+    (self.provider.dynamic_clients.put)(
+      store_key("client", client.client_id),
+      client_entry(client),
+    )
   }
   let backchannel = match json {
     { "backchannel": Object(values), .. } => values

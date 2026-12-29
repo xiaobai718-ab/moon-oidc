@@ -1187,7 +1187,9 @@ pub fn parse_client_registration(
   guard auth_method == client_auth_none ||
     auth_method == client_auth_basic ||
     auth_method == client_auth_post ||
+    auth_method == client_auth_secret_jwt ||
     auth_method == client_auth_private_key_jwt ||
+    auth_method == "self_signed_tls_client_auth" ||
     auth_method == client_auth_tls ||
     auth_method == client_auth_attest_jwt ||
     auth_method == client_auth_attest_jwt_dpop else {

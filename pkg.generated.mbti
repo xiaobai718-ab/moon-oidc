@@ -1095,6 +1095,7 @@ pub fn Provider::register_response_mode(Self, String, (String, Array[(String, St
 pub fn Provider::registration_metadata(Self, String) -> @json.Json?
 pub fn Provider::require_dpop_nonce(Self) -> Bool
 pub fn Provider::requires_pkce(Self, Client) -> Bool
+pub fn Provider::resolve_client_metadata_choices(Self, @json.Json, cimd? : Bool) -> Result[@json.Json, String]
 pub fn Provider::resource_server_info(Self, String, String) -> Result[ResourceServerInfo, OAuthError]
 pub fn Provider::response_types(Self) -> Array[String]
 pub fn Provider::rotate_refresh_token(Self, RefreshTokenFacts) -> Bool

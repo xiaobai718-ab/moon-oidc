@@ -86,3 +86,11 @@
 - CIBA Request Object 用独立注册签名算法与客户端公钥验签，要求 exp/iat/nbf/jti，校验 issuer/audience、有效期、nbf、client_id，拒绝嵌套和加密请求对象。上游 CIBA 不接受加密 JAR。HTTP 认证仍使用外层，协议字段只取已验证对象；支持 aud 数组。静态配置补读标准 jwks.keys，保留旧 client_jwks。
 - 17项 CIBA 定向回归通过；真实 HTTP 原流程与 ES256签名请求→审批→令牌通过，包括缺失声明、缺失必需请求对象、加密对象、客户端不匹配拒绝。aud数组的最后修改需随最终HTTP再复验。fmt/info/check通过。完整回归尚待最终统一执行。
 - 仍待：CIBA nonce/claims/RAR 等完整请求上下文、Grant 对象式结果、全量事件与上游完整测试迁移。此片不宣称 CIBA 全部行为已等价。
+
+### RP 元数据协商与动态注册恢复
+
+- rpMetadataChoices 开关接入静态 JSON 配置、HTTP 注册/更新和 client-id 元数据文档：显式且受支持的值优先，其次按客户端列表顺序取交集；拒绝非数组、空值、非字符串、无交集及显式值不在列表中的情况；协商列表不回显。CIMD 的认证方式协商独立于该开关，并优先 private_key_jwt。Discovery 自定义展示字段不影响真实算法限制。
+- 修复 HTTP 协商选择 client_secret_jwt 后无法完成注册的问题：生成可用 HMAC secret、更新保留原 secret、正确传入解析器。动态注册解析允许 self_signed_tls_client_auth，实际可用性仍由 provider 方法和证书校验限制。
+- 真实测试发现注册记录和管理令牌原来没有进入 snapshot，服务重启后会丢失；现保存注册、轮换令牌及客户端元数据，恢复时先隔离校验全部记录再统一安装，注册/更新/删除在成功响应前持久化；CIMD 缓存不作为永久注册保存。
+- 定向20项回归通过（注册、JOSE、交互与原子恢复）。scripts/metadata_choices_check.py 真实HTTP四组检查通过：ES256协商+PKCE+独立验签、更新显式RS256优先且重启可用、非法偏好拒绝、协商client_secret_jwt并完成授权码交换。已接入CI。全量回归待统一执行；仍有尚未建模的客户端字段和回调边界，不能据此称全部元数据已等价。
+- CIBA 上一片最后 aud 数组修改已通过完整HTTP复验。

@@ -951,7 +951,7 @@ async fn main {
           } else if req.meth == Post &&
             path == routes.registration() &&
             features.registration() {
-            handle_register(conn, provider, req, now())
+            handle_register(conn, provider, req, now(), engine, state_path)
           } else if path.has_prefix(routes.registration() + "/") &&
             features.registration_management() &&
             (req.meth == Get || req.meth == Put || req.meth == Delete) {
@@ -959,7 +959,15 @@ async fn main {
             if client_id.is_empty() {
               respond(conn, 404, { "error": "not_found" })
             } else {
-              handle_registration_manage(conn, provider, req, client_id, now())
+              handle_registration_manage(
+                conn,
+                provider,
+                req,
+                client_id,
+                now(),
+                engine,
+                state_path,
+              )
             }
           } else if (req.meth == Get || req.meth == Post || req.meth == Options) &&
             path == routes.userinfo() &&

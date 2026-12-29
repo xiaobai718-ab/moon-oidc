@@ -1514,16 +1514,6 @@ pub fn load_config(
     Some(_) =>
       return Err(InvalidConfig("fetchResponseBodyLimits must be an object"))
   }
-  let clients = match
-    parse_clients(
-      fields,
-      extra_properties=extra_client_metadata.properties,
-      subject_types~,
-      client_defaults~,
-    ) {
-    Ok(clients) => clients
-    Err(error) => return Err(error)
-  }
   let accounts = match parse_accounts(fields) {
     Ok(accounts) => accounts
     Err(error) => return Err(error)
@@ -1621,7 +1611,9 @@ pub fn load_config(
       }
     _ => MetadataDocumentPolicy::default()
   }
-  let provider = match
+  // Build the schema before parsing clients so choice metadata is resolved
+  // before defaults and ordinary validation, using these exact provider lists.
+  let make_provider = (clients : Array[Client]) => {
     Provider::new(
       issuer,
       clients,
@@ -1664,7 +1656,34 @@ pub fn load_config(
       client_defaults~,
       fetch_response_body_limits~,
       rar_types~,
+    )
+  }
+  let schema_provider = match make_provider([]) {
+    Ok(provider) => provider
+    Err(error) => return Err(error)
+  }
+  let normalized_fields = fields.copy()
+  if fields.get("clients") is Some(Array(entries)) {
+    let clients : Array[Json] = []
+    for entry in entries {
+      match schema_provider.resolve_client_metadata_choices(entry) {
+        Ok(client) => clients.push(client)
+        Err(reason) => return Err(InvalidConfig(reason))
+      }
+    }
+    normalized_fields["clients"] = Json::array(clients)
+  }
+  let clients = match
+    parse_clients(
+      normalized_fields,
+      extra_properties=extra_client_metadata.properties,
+      subject_types~,
+      client_defaults~,
     ) {
+    Ok(clients) => clients
+    Err(error) => return Err(error)
+  }
+  let provider = match make_provider(clients) {
     Ok(provider) => provider
     Err(error) => return Err(error)
   }
