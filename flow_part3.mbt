@@ -327,15 +327,6 @@ fn AuthorizationServer::cleanup(self : AuthorizationServer) -> Unit {
       None => ()
     }
   }
-  for (id, item) in self.pending.to_array() {
-    if item.expires <= now {
-      self.remove_interaction(id)
-      self.tell("interaction.destroyed", data={
-        "client_id": Json::string(item.request.client_id),
-        "interaction_id": Json::string(id),
-      })
-    }
-  }
   for key in (self.store.list)("codes") {
     match (self.store.get)(key) {
       Some(record) =>

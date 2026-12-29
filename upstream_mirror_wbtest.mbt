@@ -2690,8 +2690,14 @@ test "migrated upstream: event interaction and session lifecycle events" {
           ..
         } => {
           assert_eq(client_id, "demo-web")
-          assert_eq(destroyed_id, stale)
-          saw_destroyed = true
+          // BaseModel.destroy also emits for a successfully resumed interaction,
+          // not just an abandoned one removed by expiry cleanup.
+          assert_true(
+            destroyed_id == first_interaction || destroyed_id == stale,
+          )
+          if destroyed_id == stale {
+            saw_destroyed = true
+          }
         }
         _ => fail("unexpected interaction.destroyed payload")
       }

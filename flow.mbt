@@ -1018,10 +1018,6 @@ fn AuthorizationServer::decide(
   self.tell("interaction.started", data={
     "client_id": Json::string(request.client_id),
   })
-  self.tell("interaction.saved", data={
-    "client_id": Json::string(request.client_id),
-    "interaction_id": Json::string(id),
-  })
   if reasons_need_login(reasons) || keep is None {
     Ok(NeedsLogin(id))
   } else {

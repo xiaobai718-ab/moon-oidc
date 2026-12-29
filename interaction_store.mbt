@@ -213,6 +213,10 @@ fn AuthorizationServer::save_interaction(
 ) -> Unit {
   if self.pending.get(id) is Some(item) {
     (self.store.put)(store_key("interaction", id), interaction_entry(id, item))
+    self.tell("interaction.saved", data={
+      "client_id": Json::string(item.request.client_id),
+      "interaction_id": Json::string(id),
+    })
   }
 }
 
@@ -239,6 +243,13 @@ fn AuthorizationServer::remove_interaction(
   self : AuthorizationServer,
   id : String,
 ) -> Unit {
+  if (self.store.get)(store_key("interaction", id)) is Some(record) &&
+    interaction_restore(record) is Some((_, item)) {
+    self.tell("interaction.destroyed", data={
+      "client_id": Json::string(item.request.client_id),
+      "interaction_id": Json::string(id),
+    })
+  }
   self.pending.remove(id)
   (self.store.delete)(store_key("interaction", id))
 }
