@@ -73,7 +73,7 @@ fn recognized_client_metadata() -> Array[String] {
     "introspection_encrypted_response_enc", "userinfo_signed_response_alg", "userinfo_encrypted_response_alg",
     "userinfo_encrypted_response_enc", "authorization_signed_response_alg", "authorization_encrypted_response_alg",
     "authorization_encrypted_response_enc", "request_object_signing_alg", "default_acr_values",
-    "require_auth_time",
+    "require_auth_time", "id_token_signed_response_alg", "token_endpoint_auth_signing_alg",
   ]
 }
 

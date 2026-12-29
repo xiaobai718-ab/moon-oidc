@@ -46,7 +46,7 @@ pub fn AuthorizationServer::logout_token(
       ),
     }),
   }
-  Ok((self.sign)(Json::object(claims)))
+  self.sign_for_client(client_id, "logout", Json::object(claims))
 }
 
 ///|
@@ -73,7 +73,7 @@ pub fn AuthorizationServer::approve(
   })
   let request = interaction.request
   guard consent else {
-    return Ok(self.authorization_error(request, "access_denied"))
+    return self.authorization_error(request, "access_denied")
   }
   let session = match interaction.session {
     Some(sid) => self.session(sid)
@@ -1110,8 +1110,7 @@ pub fn AuthorizationServer::redeem(
     Ok(token) => token
     Err(error) => return Err(error)
   }
-  let id_token = match
-    self.seal_id_token(client_id, (self.sign)(Json::object(claims))) {
+  let id_token = match self.signed_id_token(client_id, Json::object(claims)) {
     Ok(token) => token
     Err(error) => return Err(error)
   }
@@ -1563,7 +1562,7 @@ pub fn AuthorizationServer::refresh(
         }
       }
     }
-    match self.seal_id_token(client_id, (self.sign)(Json::object(id_claims))) {
+    match self.signed_id_token(client_id, Json::object(id_claims)) {
       Ok(token) => Some(token)
       Err(error) => return Err(error)
     }

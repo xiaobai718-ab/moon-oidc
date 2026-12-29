@@ -46,6 +46,8 @@ fn client_entry(client : Client) -> Json {
     "subject_type": Json::string(client.subject_type),
     "auth_method": Json::string(client.auth_method),
     "jwks": Json::array(client.jwks.map(jwk_entry)),
+    "jose_keys": Json::array(client.jose.keys),
+    "id_token_signed_response_alg": Json::string(client.jose.id_token_alg()),
     "post_logout_redirect_uris": Json::array(
       client.post_logout_redirect_uris.map(Json::string),
     ),
@@ -69,6 +71,9 @@ fn client_entry(client : Client) -> Json {
   }
   if client.secret_hash is Some(secret_hash) {
     fields["secret_hash"] = Json::string(secret_hash)
+  }
+  if client.jose.auth_alg() is Some(alg) {
+    fields["token_endpoint_auth_signing_alg"] = Json::string(alg)
   }
   if client.jwt_secret is Some(jwt_secret) {
     fields["jwt_secret"] = Json::string(jwt_secret)
@@ -255,6 +260,15 @@ fn client_restore(json : Json) -> Client? {
     guard jwk_restore(item) is Some(jwk) else { return None }
     jwks.push(jwk)
   }
+  let keys = match json {
+    { "jose_keys": Array(keys), .. } => keys
+    _ => []
+  }
+  guard json is Object(jose_fields) else { return None }
+  let jose = match client_jose_from_fields(jose_fields, keys) {
+    Ok(jose) => jose
+    Err(_) => return None
+  }
   Some({
     client_id,
     application_type: optional_string_field(json, "application_type").unwrap_or(
@@ -276,6 +290,7 @@ fn client_restore(json : Json) -> Client? {
     secret_hash: optional_string_field(json, "secret_hash"),
     jwt_secret: optional_string_field(json, "jwt_secret"),
     jwks,
+    jose,
     tls_client_subject: optional_string_field(json, "tls_client_subject"),
     backchannel_logout_uri: optional_string_field(
       json, "backchannel_logout_uri",
@@ -391,6 +406,7 @@ fn valid_dynamic_client(
     None => true
   }) &&
   valid_client_auth(client) &&
+  valid_client_jose(client, enabled) &&
   valid_id_token_encryption(client, enabled~) &&
   valid_introspection_signing(client, enabled~) &&
   valid_userinfo_response(client, enabled~) &&
@@ -663,32 +679,18 @@ fn valid_fetch_url(uri : String) -> Bool {
 fn registration_jwks(
   fields : Map[String, Json],
   documents : Map[String, String],
-) -> Result[Array[Jwk], String] {
-  let inline : Array[Jwk] = []
-  let mut has_inline = false
-  match fields.get("jwks") {
-    Some(Array(items)) => {
-      has_inline = true
-      for item in items {
-        match jwk_restore(item) {
-          Some(jwk) => inline.push(jwk)
-          None => return Err("jwks contains an invalid RSA key")
-        }
-      }
-    }
-    Some(_) => return Err("jwks must be an array")
-    None => ()
-  }
-  let jwks_uri = match registration_optional_string(fields, "jwks_uri") {
+) -> Result[Array[Json], String] {
+  let inline = fields.get("jwks")
+  let uri = match registration_optional_string(fields, "jwks_uri") {
     Ok(value) => value
     Err(error) => return Err(error)
   }
-  match jwks_uri {
-    None => Ok(inline)
+  guard !(inline is Some(_) && uri is Some(_)) else {
+    return Err("jwks and jwks_uri cannot both be registered")
+  }
+  let raw = match uri {
+    None => inline
     Some(uri) => {
-      guard !has_inline else {
-        return Err("jwks and jwks_uri cannot both be registered")
-      }
       guard valid_fetch_url(uri) else {
         return Err("jwks_uri must be an https URL without a fragment")
       }
@@ -696,28 +698,30 @@ fn registration_jwks(
         Some(document) => document
         None => return Err("jwks_uri could not be read")
       }
-      let parsed = @json.parse(document) catch {
-        _ => return Err("jwks_uri did not return JSON")
-      }
-      let keys : Array[Jwk] = []
-      match parsed {
-        Object(body) =>
-          match body.get("keys") {
-            Some(Array(items)) =>
-              for item in items {
-                match jwk_restore(item) {
-                  Some(jwk) => keys.push(jwk)
-                  None => return Err("jwks_uri contains an invalid RSA key")
-                }
-              }
-            _ => return Err("jwks_uri must return a keys array")
-          }
-        _ => return Err("jwks_uri must return a JSON object")
-      }
-      guard !keys.is_empty() else { return Err("jwks_uri returned no keys") }
-      Ok(keys)
+      Some(
+        @json.parse(document) catch {
+          _ => return Err("jwks_uri did not return JSON")
+        },
+      )
     }
   }
+  let items = match raw {
+    None => []
+    Some(Array(items)) => items
+    Some({ "keys": Array(items), .. }) => items
+    _ => return Err("jwks must contain a keys array")
+  }
+  if uri is Some(_) && items.is_empty() {
+    return Err("jwks_uri returned no keys")
+  }
+  let keys : Array[Json] = []
+  for item in items {
+    match normalized_public_jwk(item) {
+      Ok(key) => keys.push(key)
+      Err(error) => return Err(error)
+    }
+  }
+  Ok(keys)
 }
 
 ///|
@@ -906,8 +910,13 @@ pub fn parse_client_registration(
     Some(True) => true
     _ => false
   }
-  let jwks = match registration_jwks(fields, documents) {
+  let public_keys = match registration_jwks(fields, documents) {
     Ok(keys) => keys
+    Err(error) => return Err(error)
+  }
+  let jwks = public_keys.filter_map(jwk_restore)
+  let jose = match client_jose_from_fields(fields, public_keys) {
+    Ok(jose) => jose
     Err(error) => return Err(error)
   }
   let tls_client_subject = match
@@ -1171,6 +1180,7 @@ pub fn parse_client_registration(
     secret_hash,
     jwt_secret,
     jwks: jwks.copy(),
+    jose,
     tls_client_subject,
     backchannel_logout_uri,
     client_notification_endpoint,
@@ -1230,8 +1240,14 @@ pub fn parse_client_registration(
   if sector_identifier_uri is Some(uri) {
     metadata["sector_identifier_uri"] = Json::string(uri)
   }
-  if !jwks.is_empty() {
-    metadata["jwks"] = Json::array(jwks.map(jwk_entry))
+  metadata["id_token_signed_response_alg"] = Json::string(
+    client.jose.id_token_alg(),
+  )
+  if client.jose.auth_alg() is Some(alg) {
+    metadata["token_endpoint_auth_signing_alg"] = Json::string(alg)
+  }
+  if !public_keys.is_empty() {
+    metadata["jwks"] = { "keys": Json::array(public_keys) }
   }
   if tls_client_subject is Some(subject) {
     metadata["tls_client_auth_subject"] = Json::string(subject)

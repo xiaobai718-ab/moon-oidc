@@ -27,7 +27,7 @@ test "enabledJWA configures discovery and validates named algorithms" {
     .unwrap()
     .provider()
   assert_eq(defaults.enabled_jwa().dpop_signing_alg_values(), [
-    "ES256", "RS256", "PS256",
+    "ES256", "Ed25519", "EdDSA",
   ])
   // Unknown properties, non-arrays and unsupported algorithms are refused.
   let unknown =
@@ -44,7 +44,7 @@ test "enabledJWA configures discovery and validates named algorithms" {
   assert_true(load_config(wrong_type, None) is Err(InvalidConfig(_)))
   let unsupported =
     #|{"issuer": "https://id.example.com",
-    #| "enabledJWA": {"idTokenSigningAlgValues": ["PS256"]},
+    #| "enabledJWA": {"idTokenSigningAlgValues": ["bogus"]},
     #| "clients": [], "users": []}
   assert_true(
     load_config(unsupported, None)

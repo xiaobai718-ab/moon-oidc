@@ -92,3 +92,50 @@ test "logout parameter follows upstream truthiness" {
   assert_false(logout_requested(form_of({ "logout": "" })))
   assert_false(logout_requested(form_of({ "xsrf": "one" })))
 }
+
+///|
+test "logout hints use the registered algorithm and issuer keys while accepting expired ID Tokens" {
+  let previous = issuer_verification_keys.val
+  defer {
+    issuer_verification_keys.val = previous
+  }
+  let key = @oidc.JoseKey::new(
+    @oidc.generate_signing_jwk("Ed25519", "hint-ed").unwrap(),
+  ).unwrap()
+  issuer_verification_keys.val = [key.public_json()]
+  let provider = @oidc.load_config(
+      "{\"issuer\":\"https://id.example.com\",\"clients\":[{\"client_id\":\"hint-client\",\"redirect_uris\":[\"https://rp.example/cb\"],\"scopes\":[\"openid\"],\"id_token_signed_response_alg\":\"EdDSA\"}],\"users\":[]}",
+      None,
+    )
+    .unwrap()
+    .provider()
+  let claims : Map[String, Json] = {
+    "iss": "https://id.example.com",
+    "aud": "hint-client",
+    "sub": "account",
+    "iat": 1,
+    "exp": 2,
+  }
+  let token = key.sign(Json::object(claims), "EdDSA").unwrap()
+  assert_eq(
+    id_token_audience(verify_logout_hint(token, provider, 1000L)),
+    Some("hint-client"),
+  )
+  claims["nbf"] = Json::number(2000)
+  let future = key.sign(Json::object(claims), "EdDSA").unwrap()
+  let refused = try {
+    verify_logout_hint(future, provider, 1000L) |> ignore
+    false
+  } catch {
+    _ => true
+  }
+  assert_true(refused)
+  let wrong_alg = key.sign(Json::object(claims), "Ed25519").unwrap()
+  let refused = try {
+    verify_logout_hint(wrong_alg, provider, 1000L) |> ignore
+    false
+  } catch {
+    _ => true
+  }
+  assert_true(refused)
+}

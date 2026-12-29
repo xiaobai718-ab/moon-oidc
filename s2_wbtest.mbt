@@ -123,3 +123,9 @@ test "stored consent completes a hybrid request without a prompt" {
   assert_true(response.parameter("code") is Some(_))
   assert_true(response.parameter("id_token") is Some(_))
 }
+
+///|
+fn hash_half(value : String) -> String {
+  let digest = @sha2.hash(@utf8.encode(value), kind=Sha256)
+  @base64.encode(digest[:digest.length() / 2], padding=false, url_safe=true)
+}

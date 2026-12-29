@@ -158,11 +158,28 @@ async fn main {
       key
     }
   }
+  let signing_keys = load_jose_signing_keys(data_dir)
   let jwks : Json = match @oidc.jwks_for(keys, now()) {
     Object(fields) => {
       let entries : Array[Json] = match fields.get("keys") {
         Some(Array(items)) => items.copy()
         _ => []
+      }
+      // Publish each RSA algorithm under the same identifier the signer uses;
+      // an RS256-only JWK must never be used to advertise a PS256 signature.
+      let rsa_signing = entries.copy()
+      for record in rsa_signing {
+        if record is Object(values) && values.get("kid") is Some(String(kid)) {
+          for alg in ["RS384", "RS512", "PS256", "PS384", "PS512"] {
+            let copy : Map[String, Json] = Map([])
+            for name, value in values {
+              copy[name] = value
+            }
+            copy["alg"] = Json::string(alg)
+            copy["kid"] = Json::string(kid + "-" + alg)
+            entries.push(Json::object(copy))
+          }
+        }
       }
       entries.push({
         "kty": Json::string("RSA"),
@@ -173,9 +190,15 @@ async fn main {
         "e": Json::string(enc_key.e),
       })
       entries.push(agreement_key.jwk())
+      for alg in ["ES256", "ES384", "ES512", "Ed25519"] {
+        entries.push(signing_keys[alg].public_json())
+      }
       Json::object({ "keys": Json::array(entries) })
     }
     other => other
+  }
+  if jwks is { "keys": Array(public_keys), .. } {
+    issuer_verification_keys.val = public_keys
   }
   let engine = @oidc.AuthorizationServer::new(
     provider,
@@ -202,6 +225,26 @@ async fn main {
   )
   engine.set_access_token_signer(claims => {
     sign_jwt(signing_key, active_key.kid, "at+jwt", claims)
+  })
+  engine.set_jose_signer((claims, alg, typ) => {
+    if alg.has_prefix("RS") || alg.has_prefix("PS") {
+      @oidc.sign_rsa_jwt(
+        signing_key,
+        if alg == "RS256" {
+          active_key.kid
+        } else {
+          active_key.kid + "-" + alg
+        },
+        claims,
+        alg,
+        typ~,
+      )
+    } else {
+      match signing_keys.get(alg) {
+        Some(key) => key.sign(claims, alg, typ~)
+        None => Err("No issuer signing key for " + alg)
+      }
+    }
   })
   host_session_lookup.val = sid => engine.session(sid)
   engine.set_response_signer(claims => {

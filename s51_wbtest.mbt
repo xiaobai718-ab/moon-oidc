@@ -21,7 +21,9 @@ test "discovery publishes upstream boolean and endpoint-auth members" {
   // member is published from the default enabledJWA list.
   assert_eq(
     fields["token_endpoint_auth_signing_alg_values_supported"],
-    Json::array([Json::string("HS256"), Json::string("RS256")]),
+    Json::array(
+      ["HS256", "RS256", "PS256", "ES256", "Ed25519", "EdDSA"].map(Json::string),
+    ),
   )
 }
 

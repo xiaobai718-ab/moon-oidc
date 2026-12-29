@@ -147,8 +147,12 @@ fn parse_jwks(
           Ok(None) => "RSA"
           Err(error) => return Err(error)
         }
-        guard kty == "RSA" else {
-          return Err(InvalidConfig(name + " only supports RSA keys"))
+        if kty != "RSA" {
+          match normalized_public_jwk(item) {
+            Ok(_) => ()
+            Err(error) => return Err(InvalidConfig(error))
+          }
+          continue
         }
         let kid = match require_string(entry, "kid") {
           Ok(value) => value
@@ -798,6 +802,14 @@ fn parse_clients(
           Ok(value) => value
           Err(error) => return Err(error)
         }
+        let public_keys = match entry.get("client_jwks") {
+          Some(Array(items)) => items
+          _ => []
+        }
+        let jose = match client_jose_from_fields(entry, public_keys) {
+          Ok(jose) => jose
+          Err(error) => return Err(InvalidConfig(error))
+        }
         let tls_client_subject = match
           optional_string(entry, "tls_client_auth_subject") {
           Ok(Some(value)) => Some(value)
@@ -927,6 +939,7 @@ fn parse_clients(
           secret_hash,
           jwt_secret,
           jwks,
+          jose,
           tls_client_subject,
           backchannel_logout_uri,
           backchannel_logout_session_required,

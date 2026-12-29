@@ -103,7 +103,7 @@ pub fn verify_dpop_proof(
   nonce~ : String? = None,
   on_replay~ : ((String, String) -> Unit)? = None,
   on_expire~ : ((String) -> Unit)? = None,
-  allowed_algs~ : Array[String] = ["ES256", "RS256", "PS256"],
+  allowed_algs~ : Array[String] = ["ES256", "Ed25519", "EdDSA"],
 ) -> String raise {
   guard proof.length() <= 8192 else {
     raise DpopInvalid("DPoP proof is too large")
@@ -199,66 +199,23 @@ fn verify_dpop_signature(
   input : BytesView,
   signature : BytesView,
 ) -> String raise DpopRejected {
-  let kty = match jwk.get("kty") {
-    Some(String(value)) => value
-    _ => raise DpopInvalid("DPoP JWK has no kty")
+  guard !alg.has_prefix("HS") else {
+    raise DpopInvalid("DPoP requires an asymmetric signing algorithm")
   }
-  match (kty, alg) {
-    ("EC", "ES256") => {
-      guard jwk.get("crv") == Some(Json::string("P-256")) else {
-        raise DpopInvalid("DPoP requires an EC P-256 key")
-      }
-      let x = match jwk.get("x") {
-        Some(String(value)) => value
-        _ => raise DpopInvalid("DPoP JWK has no x")
-      }
-      let y = match jwk.get("y") {
-        Some(String(value)) => value
-        _ => raise DpopInvalid("DPoP JWK has no y")
-      }
-      let public = @ecdsa.PublicKey::of_xy(
-        decode_dpop_part(x),
-        decode_dpop_part(y),
-        curve=@curve.P256,
-      ) catch {
-        _ => raise DpopInvalid("Invalid DPoP public key")
-      }
-      guard public.verify(input, signature) else {
-        raise DpopInvalid("Invalid DPoP signature")
-      }
-      "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"" +
-      x +
-      "\",\"y\":\"" +
-      y +
-      "\"}"
-    }
-    ("RSA", alg) if alg == "RS256" || alg == "PS256" => {
-      let n = match jwk.get("n") {
-        Some(String(value)) => value
-        _ => raise DpopInvalid("DPoP JWK has no n")
-      }
-      let e = match jwk.get("e") {
-        Some(String(value)) => value
-        _ => raise DpopInvalid("DPoP JWK has no e")
-      }
-      let scheme = if alg == "PS256" {
-        @rsa.Pss(salt=@rsa.Salt::Auto)
-      } else {
-        @rsa.Pkcs1
-      }
-      let public = @rsa.PublicKey::new(
-        decode_dpop_part(n),
-        decode_dpop_part(e),
-        digest=Sha256,
-        scheme~,
-      ) catch {
-        _ => raise DpopInvalid("Invalid DPoP public key")
-      }
-      guard public.verify(input, signature) else {
-        raise DpopInvalid("Invalid DPoP signature")
-      }
-      "{\"e\":\"" + e + "\",\"kty\":\"RSA\",\"n\":\"" + n + "\"}"
-    }
-    _ => raise DpopInvalid("Unsupported DPoP algorithm")
+  let json = match normalized_public_jwk(Json::object(jwk)) {
+    Ok(json) => json
+    Err(_) => raise DpopInvalid("DPoP requires a public JWK")
+  }
+  let key = JoseKey::new(json).unwrap()
+  let verifier = match key.verifier(alg) {
+    Ok(key) => key
+    Err(_) => raise DpopInvalid("Unsupported DPoP key or algorithm")
+  }
+  guard verifier.verify(input, signature) else {
+    raise DpopInvalid("Invalid DPoP signature")
+  }
+  match canonical_public_jwk(jwk) {
+    Some(canonical) => canonical
+    None => raise DpopInvalid("Invalid DPoP public JWK")
   }
 }

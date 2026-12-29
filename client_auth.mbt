@@ -45,55 +45,6 @@ fn audience_matches(value : Json?, audience : String) -> Bool {
 }
 
 ///|
-/// HS256 uses the raw UTF-8 bytes of the registered symmetric key.
-fn verify_hs256(
-  key : String,
-  signing_input : String,
-  signature : BytesView,
-) -> Bool {
-  let expected = hmac_sha256(@utf8.encode(key), @utf8.encode(signing_input))
-  constant_time_equal(expected, signature)
-}
-
-///|
-/// RS256 verification against one registered public JWK.
-fn verify_rs256(
-  jwk : Jwk,
-  signing_input : String,
-  signature : BytesView,
-) -> Bool {
-  let modulus = decode_b64url(jwk.n) catch { _ => return false }
-  let exponent = decode_b64url(jwk.e) catch { _ => return false }
-  let key = @rsa.PublicKey::new(modulus, exponent, digest=Sha256, scheme=Pkcs1) catch {
-    _ => return false
-  }
-  key.verify(@utf8.encode(signing_input), signature)
-}
-
-///|
-/// Pick the registered key by `kid`, or the only key when `kid` is absent.
-fn verify_rs256_assertion(
-  jwks : Array[Jwk],
-  header : Json,
-  signing_input : String,
-  signature : BytesView,
-) -> Bool {
-  let kid = match header {
-    { "kid": String(kid), .. } => Some(kid)
-    _ => None
-  }
-  if kid is Some(wanted) {
-    jwks.any(jwk => {
-      jwk.kid == wanted && verify_rs256(jwk, signing_input, signature)
-    })
-  } else if jwks.length() == 1 {
-    verify_rs256(jwks[0], signing_input, signature)
-  } else {
-    false
-  }
-}
-
-///|
 /// Verify a client assertion end to end: compact JWS shape, algorithm bound to
 /// the registered method, signature, and the RFC 7523 claims this server
 /// requires (`iss`/`sub` identify the client, `aud` is this endpoint, `exp` is
@@ -104,7 +55,7 @@ fn verify_client_assertion(
   audience : String,
   issuer : String,
   now : Int64,
-  allowed_algs~ : Array[String] = ["HS256", "RS256"],
+  allowed_algs~ : Array[String] = jwa_supported_client_auth_signing(),
   clock_tolerance~ : Int64 = 0,
 ) -> AssertionClaims? {
   guard assertion.length() <= 8192 else { return None }
@@ -123,21 +74,14 @@ fn verify_client_assertion(
     _ => return None
   }
   guard allowed_algs.contains(header_alg) else { return None }
-  let signature = decode_b64url(parts[2]) catch { _ => return None }
-  let signing_input = parts[0].to_owned() + "." + parts[1].to_owned()
+  if client.jose.auth_alg() is Some(expected) && header_alg != expected {
+    return None
+  }
   let signature_ok = match client.auth_method {
     "client_secret_jwt" =>
-      match (header, client.jwt_secret) {
-        ({ "alg": String("HS256"), .. }, Some(key)) =>
-          verify_hs256(key, signing_input, signature)
-        _ => false
-      }
+      header_alg.has_prefix("HS") && client.verify_jose(assertion, header_alg)
     "private_key_jwt" =>
-      match header {
-        { "alg": String("RS256"), .. } =>
-          verify_rs256_assertion(client.jwks, header, signing_input, signature)
-        _ => false
-      }
+      !header_alg.has_prefix("HS") && client.verify_jose(assertion, header_alg)
     _ => false
   }
   guard signature_ok else { return None }

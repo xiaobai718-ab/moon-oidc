@@ -71,7 +71,7 @@ fn verify_request_object(
   jwt : String,
   issuer : String,
   now : Int64,
-  allowed_algs~ : Array[String] = ["RS256", "HS256"],
+  allowed_algs~ : Array[String] = jwa_supported_request_object_signing(),
   clock_tolerance~ : Int64 = 0,
 ) -> Result[Json, OAuthError] {
   guard jwt.length() <= 16384 else { return Err(request_object_error()) }
@@ -84,9 +84,6 @@ fn verify_request_object(
   let payload = match jwt_part_json(parts[1]) {
     Some(payload) => payload
     None => return Err(request_object_error())
-  }
-  let signature = decode_b64url(parts[2]) catch {
-    _ => return Err(request_object_error())
   }
   let header_alg = match header {
     { "alg": String(alg), .. } => alg
@@ -102,17 +99,7 @@ fn verify_request_object(
       }
     None => ()
   }
-  let signing_input = parts[0].to_owned() + "." + parts[1].to_owned()
-  let signature_ok = match header {
-    { "alg": String("HS256"), .. } =>
-      match client.jwt_secret {
-        Some(key) => verify_hs256(key, signing_input, signature)
-        None => false
-      }
-    { "alg": String("RS256"), .. } =>
-      verify_rs256_assertion(client.jwks, header, signing_input, signature)
-    _ => false
-  }
+  let signature_ok = client.verify_jose(jwt, header_alg)
   guard signature_ok else { return Err(request_object_error()) }
   let claims = match payload {
     Object(fields) => fields
@@ -166,7 +153,7 @@ pub fn authorization_request_from_request_object(
   jwt : String,
   issuer : String,
   now : Int64,
-  allowed_algs~ : Array[String] = ["RS256", "HS256"],
+  allowed_algs~ : Array[String] = jwa_supported_request_object_signing(),
   extra_params~ : Array[String] = [],
   clock_tolerance~ : Int64 = 0,
 ) -> Result[AuthorizationRequest, OAuthError] {

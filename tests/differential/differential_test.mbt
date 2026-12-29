@@ -603,6 +603,7 @@ fn diff_confidential_client() -> @oidc.Client {
     default_acr_values: [],
     require_auth_time: false,
     extra_metadata: Map([]),
+    jose: @oidc.ClientJose::default(),
   }
 }
 

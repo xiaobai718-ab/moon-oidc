@@ -399,8 +399,7 @@ async fn handle_logout_branch(
   }
   let session = request_session(req, engine, name=session_cookie_name)
   let hint = match params.get("id_token_hint") {
-    Some(token) =>
-      Some(verify_id_token_hint(token, signing_key.public(), issuer, now()))
+    Some(token) => Some(verify_logout_hint(token, provider, now()))
     None => None
   }
   let hint_client = match hint {

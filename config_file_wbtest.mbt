@@ -205,7 +205,7 @@ test "a configured client can require a signed introspection answer" {
   let bad =
     #|{"issuer": "https://id.example.com",
     #| "clients": [{"client_id": "web", "redirect_uris": ["http://127.0.0.1:8080/callback"],
-    #|   "scopes": ["openid"], "introspection_signed_response_alg": "PS256"}],
+    #|   "scopes": ["openid"], "introspection_signed_response_alg": "bogus"}],
     #| "users": []}
   assert_true(load_config(bad, None) is Err(InvalidClient("web")))
 }

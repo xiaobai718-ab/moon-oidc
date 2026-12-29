@@ -837,7 +837,7 @@ test "migrated upstream: feature rpMetadataChoices validates response-shape meta
   ).unwrap()
   let loaded = p.client("key-jwt-app").unwrap()
   assert_eq(loaded.authorization_signed_response_alg, Some("RS256"))
-  let bad = { ..client, request_object_signing_alg: Some("ES256"), }
+  let bad = { ..client, request_object_signing_alg: Some("bogus"), }
   assert_true(
     Provider::new(
       "https://id.example.com",
@@ -962,6 +962,9 @@ test "migrated upstream: feature attestClientAuth verifies the attestation and P
     "https://id.example.com",
     [client],
     features~,
+    enabled_jwa=EnabledJwa::new(
+      attest_signing=Some(["RS256", "ES256", "Ed25519", "EdDSA"]),
+    ).unwrap(),
     formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   guard p.metadata() is Object(fields) else { fail("expected metadata") }
@@ -1262,21 +1265,27 @@ test "migrated upstream: config formats selects opaque access tokens" {
 
 ///|
 /// Upstream `test/configuration/client_keystore.test.js`: inline RSA JWKS.
-test "migrated upstream: config jwks parses inline RSA client keys and refuses other types" {
-  let json =
-    #|{"issuer": "https://id.example.com",
-    #| "clients": [{"client_id": "web", "redirect_uris": ["https://web.example/cb"], "scopes": ["openid"],
-    #|   "token_endpoint_auth_method": "private_key_jwt",
-    #|   "client_jwks": [{"kty": "RSA", "kid": "k1", "n": "abc", "e": "AQAB"}]}],
-    #| "users": []}
-  let p = load_config(json, None).unwrap().provider()
-  assert_eq(p.client("web").unwrap().jwks.length(), 1)
-  let bad =
-    #|{"issuer": "https://id.example.com",
-    #| "clients": [{"client_id": "web", "redirect_uris": ["https://web.example/cb"], "scopes": ["openid"],
-    #|   "token_endpoint_auth_method": "private_key_jwt",
-    #|   "client_jwks": [{"kty": "EC", "kid": "k1", "n": "abc", "e": "AQAB"}]}],
-    #| "users": []}
+test "migrated upstream: config jwks parses general public client keys and refuses malformed material" {
+  let ec_key = JoseKey::new(generate_signing_jwk("ES256", "ec-client").unwrap())
+    .unwrap()
+    .public_json()
+  guard ec_key is Object(_) else { fail("public JWK") }
+  let config : Json = {
+    "issuer": "https://id.example.com",
+    "users": [],
+    "clients": [
+      {
+        "client_id": "web",
+        "redirect_uris": ["https://web.example/cb"],
+        "scopes": ["openid"],
+        "token_endpoint_auth_method": "private_key_jwt",
+        "client_jwks": Json::array([ec_key]),
+      },
+    ],
+  }
+  let p = load_config(config.stringify(), None).unwrap().provider()
+  assert_eq(p.client("web").unwrap().jose_public_keys().length(), 1)
+  let bad = "{\"issuer\":\"https://id.example.com\",\"clients\":[{\"client_id\":\"web\",\"redirect_uris\":[\"https://web.example/cb\"],\"scopes\":[\"openid\"],\"token_endpoint_auth_method\":\"private_key_jwt\",\"client_jwks\":[{\"kty\":\"EC\",\"kid\":\"k1\",\"n\":\"abc\",\"e\":\"AQAB\"}]}],\"users\":[]}"
   assert_true(load_config(bad, None) is Err(_))
 }
 

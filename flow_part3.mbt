@@ -163,7 +163,11 @@ pub fn AuthorizationServer::userinfo_response(
   payload["aud"] = Json::string(client_id)
   payload["iat"] = Json::number(now.to_double())
   payload["exp"] = Json::number(expires.to_double())
-  let signed = (self.sign)(Json::object(payload))
+  let signed = match
+    self.sign_for_client(client_id, "userinfo", Json::object(payload)) {
+    Ok(signed) => signed
+    Err(error) => return Err(error)
+  }
   let token = match client.userinfo_encrypted_response_alg {
     Some(alg) =>
       match

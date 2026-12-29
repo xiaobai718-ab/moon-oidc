@@ -77,7 +77,11 @@ pub fn AuthorizationServer::introspect_response(
     "aud": Json::string(client_id),
     "iat": Json::number(now.to_double()),
   }
-  let signed = (self.sign_introspection)(Json::object(payload))
+  let signed = match
+    self.sign_for_client(client_id, "introspection", Json::object(payload)) {
+    Ok(signed) => signed
+    Err(error) => return Err(error)
+  }
   match enc_alg {
     Some(enc_alg_name) =>
       match

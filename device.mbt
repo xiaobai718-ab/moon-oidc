@@ -530,8 +530,7 @@ fn AuthorizationServer::issue_grant_tokens(
         None => ()
       }
     }
-    let id_token = match
-      self.seal_id_token(client_id, (self.sign)(Json::object(claims))) {
+    let id_token = match self.signed_id_token(client_id, Json::object(claims)) {
       Ok(token) => token
       Err(error) => return Err(error)
     }

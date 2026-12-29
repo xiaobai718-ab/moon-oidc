@@ -23,22 +23,22 @@ pub struct EnabledJwa {
 
 ///|
 fn jwa_supported_client_auth_signing() -> Array[String] {
-  ["HS256", "RS256"]
+  jose_signing_algorithms()
 }
 
 ///|
 fn jwa_supported_id_token_signing() -> Array[String] {
-  ["RS256"]
+  jose_signing_algorithms()
 }
 
 ///|
 fn jwa_supported_request_object_signing() -> Array[String] {
-  ["RS256", "HS256"]
+  jose_signing_algorithms()
 }
 
 ///|
 fn jwa_supported_signing_rs256() -> Array[String] {
-  ["RS256"]
+  jose_signing_algorithms()
 }
 
 ///|
@@ -60,12 +60,12 @@ fn jwa_supported_request_object_encryption_alg() -> Array[String] {
 
 ///|
 fn jwa_supported_dpop_signing() -> Array[String] {
-  ["ES256", "RS256", "PS256"]
+  jose_signing_algorithms().filter(alg => !alg.has_prefix("HS"))
 }
 
 ///|
 fn jwa_supported_attest_signing() -> Array[String] {
-  ["RS256"]
+  jose_signing_algorithms().filter(alg => !alg.has_prefix("HS"))
 }
 
 ///|
@@ -85,12 +85,16 @@ fn validate_jwa_list(
 ///|
 pub fn EnabledJwa::default() -> EnabledJwa {
   {
-    client_auth_signing: ["HS256", "RS256"],
-    id_token_signing: ["RS256"],
-    request_object_signing: ["RS256", "HS256"],
-    userinfo_signing: ["RS256"],
-    introspection_signing: ["RS256"],
-    authorization_signing: ["RS256"],
+    client_auth_signing: [
+      "HS256", "RS256", "PS256", "ES256", "Ed25519", "EdDSA",
+    ],
+    id_token_signing: ["RS256", "PS256", "ES256", "Ed25519", "EdDSA"],
+    request_object_signing: [
+      "HS256", "RS256", "PS256", "ES256", "Ed25519", "EdDSA",
+    ],
+    userinfo_signing: ["RS256", "PS256", "ES256", "Ed25519", "EdDSA"],
+    introspection_signing: ["RS256", "PS256", "ES256", "Ed25519", "EdDSA"],
+    authorization_signing: ["RS256", "PS256", "ES256", "Ed25519", "EdDSA"],
     id_token_encryption_alg: ["RSA-OAEP", "RSA-OAEP-256"],
     id_token_encryption_enc: [
       "A256GCM", "A128CBC-HS256", "A192CBC-HS384", "A256CBC-HS512",
@@ -105,8 +109,8 @@ pub fn EnabledJwa::default() -> EnabledJwa {
     ],
     request_object_encryption_alg: jwa_supported_request_object_encryption_alg(),
     request_object_encryption_enc: ["A256GCM"],
-    dpop_signing: ["ES256", "RS256", "PS256"],
-    attest_signing: ["RS256"],
+    dpop_signing: ["ES256", "Ed25519", "EdDSA"],
+    attest_signing: ["ES256", "Ed25519", "EdDSA"],
   }
 }
 

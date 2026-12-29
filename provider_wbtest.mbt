@@ -36,6 +36,7 @@ fn demo_client() -> Client {
     default_acr_values: [],
     require_auth_time: false,
     extra_metadata: Map([]),
+    jose: ClientJose::default(),
     id_token_encrypted_response_enc: None,
   }
 }
@@ -348,10 +349,10 @@ test "metadata reports configured issuer scopes and only supported grants" {
   assert_true(fields["authorization_response_iss_parameter_supported"] is True)
   assert_false(fields.contains("require_pushed_authorization_requests"))
   assert_eq(fields["request_object_signing_alg_values_supported"], [
-    "RS256", "HS256",
+    "HS256", "RS256", "PS256", "ES256", "Ed25519", "EdDSA",
   ])
   assert_eq(fields["dpop_signing_alg_values_supported"], [
-    "ES256", "RS256", "PS256",
+    "ES256", "Ed25519", "EdDSA",
   ])
   assert_eq(fields["code_challenge_methods_supported"], ["S256"])
   assert_eq(fields["response_types_supported"], [
@@ -361,7 +362,9 @@ test "metadata reports configured issuer scopes and only supported grants" {
     "form_post", "fragment", "query", "web_message", "jwt", "query.jwt", "fragment.jwt",
     "form_post.jwt", "web_message.jwt",
   ])
-  assert_eq(fields["authorization_signing_alg_values_supported"], ["RS256"])
+  assert_eq(fields["authorization_signing_alg_values_supported"], [
+    "RS256", "PS256", "ES256", "Ed25519", "EdDSA",
+  ])
   assert_eq(fields["scopes_supported"], [
     "email", "openid", "profile", "offline_access",
   ])

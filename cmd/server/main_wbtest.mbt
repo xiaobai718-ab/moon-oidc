@@ -145,6 +145,7 @@ test "request_uri parameters cannot be tampered with at authorize" {
     default_acr_values: [],
     require_auth_time: false,
     extra_metadata: Map([]),
+    jose: @oidc.ClientJose::default(),
     id_token_encrypted_response_enc: None,
   }
   let provider = @oidc.Provider::new(
@@ -286,6 +287,7 @@ test "DPoP proofs verify and reject replay and target mismatch" {
     None,
     replays,
     1000L,
+    allowed_algs=["ES256", "RS256", "PS256"],
   )
   assert_false(jkt.is_empty())
   let replayed = Ref(false)
@@ -296,6 +298,7 @@ test "DPoP proofs verify and reject replay and target mismatch" {
     None,
     replays,
     1000L,
+    allowed_algs=["ES256", "RS256", "PS256"],
   )
   |> ignore) catch {
     @oidc.DpopInvalid(_) => replayed.val = true
@@ -316,6 +319,7 @@ test "DPoP proofs verify and reject replay and target mismatch" {
     None,
     replays,
     1000L,
+    allowed_algs=["ES256", "RS256", "PS256"],
   )
   |> ignore) catch {
     @oidc.DpopInvalid(_) => htu_rejected.val = true
@@ -336,6 +340,7 @@ test "DPoP proofs verify and reject replay and target mismatch" {
     Some("expected-ath"),
     replays,
     1000L,
+    allowed_algs=["ES256", "RS256", "PS256"],
   )
   |> ignore) catch {
     @oidc.DpopInvalid(_) => ath_rejected.val = true
@@ -366,6 +371,7 @@ test "the DPoP replay cache drops proofs that can no longer be replayed" {
     None,
     replays,
     1000L,
+    allowed_algs=["ES256", "RS256", "PS256"],
   )
   assert_false(jkt.is_empty())
   assert_eq(replays.length(), 1)
@@ -441,6 +447,7 @@ test "DPoP nonces are required only when the deployment asks for them" {
       None,
       Map([]),
       1000L,
+      allowed_algs=["ES256", "RS256", "PS256"],
     ).is_empty(),
   )
   let missing = Ref(false)
@@ -452,6 +459,7 @@ test "DPoP nonces are required only when the deployment asks for them" {
     Map([]),
     1000L,
     nonce=Some("nonce-a"),
+    allowed_algs=["ES256", "RS256", "PS256"],
   )
   |> ignore) catch {
     @oidc.DpopNonceMissing(_) => missing.val = true
@@ -468,6 +476,7 @@ test "DPoP nonces are required only when the deployment asks for them" {
       Map([]),
       1000L,
       nonce=Some("nonce-a"),
+      allowed_algs=["ES256", "RS256", "PS256"],
     ).is_empty(),
   )
   let stale = Ref(false)
@@ -479,6 +488,7 @@ test "DPoP nonces are required only when the deployment asks for them" {
     Map([]),
     1000L,
     nonce=Some("nonce-b"),
+    allowed_algs=["ES256", "RS256", "PS256"],
   )
   |> ignore) catch {
     @oidc.DpopNonceMissing(_) => stale.val = true
@@ -597,6 +607,7 @@ test "DPoP proofs verify with an RSA key under RS256" {
     None,
     Map([]),
     1000L,
+    allowed_algs=["ES256", "RS256", "PS256"],
   )
   // RFC 7638 over an RSA key sorts `e`, `kty`, `n`.
   let canonical = "{\"e\":\"" + e + "\",\"kty\":\"RSA\",\"n\":\"" + n + "\"}"
@@ -718,6 +729,7 @@ fn logout_client() -> @oidc.Client {
     default_acr_values: [],
     require_auth_time: false,
     extra_metadata: Map([]),
+    jose: @oidc.ClientJose::default(),
     id_token_encrypted_response_enc: None,
   }
 }
@@ -1474,4 +1486,39 @@ test "the authorization error page renders HTML for untrusted requests" {
   assert_true(html.contains("https://id.example.com"))
   // It is HTML, never a JSON error document.
   assert_false(html.has_prefix("{\"error\""))
+}
+
+///|
+/// Verify an `id_token_hint` against the active signing key and return its
+/// claims. A hint is only an optimisation; a bad signature is a request error.
+fn verify_id_token_hint(
+  token : String,
+  key : @rsa.PublicKey,
+  issuer : String,
+  now : Int64,
+) -> Json raise BadInput {
+  let parts = token.split(".").collect()
+  guard parts.length() == 3 else { raise BadInput("Malformed id_token_hint") }
+  let header = hint_json(parts[0])
+  guard header is { "alg": String("RS256"), .. } else {
+    raise BadInput("Unsupported id_token_hint algorithm")
+  }
+  let signature = decode_hint_part(parts[2])
+  let input = parts[0].to_owned() + "." + parts[1].to_owned()
+  guard key.verify(@utf8.encode(input), signature) else {
+    raise BadInput("Invalid id_token_hint signature")
+  }
+  let payload = hint_json(parts[1])
+  guard payload is Object(fields) else {
+    raise BadInput("Malformed id_token_hint")
+  }
+  guard fields.get("iss") == Some(Json::string(issuer)) else {
+    raise BadInput("id_token_hint issuer mismatch")
+  }
+  let expires = match fields.get("exp") {
+    Some(Number(value, ..)) => value.to_int64()
+    _ => raise BadInput("id_token_hint has no expiry")
+  }
+  guard expires > now else { raise BadInput("Expired id_token_hint") }
+  payload
 }

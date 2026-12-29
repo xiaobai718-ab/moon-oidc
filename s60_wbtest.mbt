@@ -114,6 +114,10 @@ test "attestation client auth verifies the attestation and PoP JWT" {
     attest_client_auth=Some(true),
   ).unwrap()
   let provider = Provider::new(
+    enabled_jwa=EnabledJwa::new(
+      attest_signing=Some(["RS256", "ES256", "Ed25519", "EdDSA"]),
+      dpop_signing=Some(["RS256", "PS256", "ES256", "Ed25519", "EdDSA"]),
+    ).unwrap(),
     "https://id.example.com",
     [client],
     features~,
@@ -242,6 +246,10 @@ test "combined DPoP attestation mode binds the DPoP key and nonce" {
     attest_client_auth=Some(true),
   ).unwrap()
   let provider = Provider::new(
+    enabled_jwa=EnabledJwa::new(
+      attest_signing=Some(["RS256", "ES256", "Ed25519", "EdDSA"]),
+      dpop_signing=Some(["RS256", "PS256", "ES256", "Ed25519", "EdDSA"]),
+    ).unwrap(),
     "https://id.example.com",
     [client],
     features~,
@@ -324,6 +332,10 @@ test "additionalSecuritySignal validates attestation for regular client auth" {
     attest_additional_security_signal=Some("required"),
   ).unwrap()
   let required_provider = Provider::new(
+    enabled_jwa=EnabledJwa::new(
+      attest_signing=Some(["RS256", "ES256", "Ed25519", "EdDSA"]),
+      dpop_signing=Some(["RS256", "PS256", "ES256", "Ed25519", "EdDSA"]),
+    ).unwrap(),
     "https://id.example.com",
     [client],
     features=required,
@@ -361,6 +373,10 @@ test "additionalSecuritySignal validates attestation for regular client auth" {
     attest_additional_security_signal=Some("optional"),
   ).unwrap()
   let optional_provider = Provider::new(
+    enabled_jwa=EnabledJwa::new(
+      attest_signing=Some(["RS256", "ES256", "Ed25519", "EdDSA"]),
+      dpop_signing=Some(["RS256", "PS256", "ES256", "Ed25519", "EdDSA"]),
+    ).unwrap(),
     "https://id.example.com",
     [client],
     features=optional,
@@ -388,6 +404,10 @@ test "additionalSecuritySignal validates attestation for regular client auth" {
     attest_client_auth=Some(true),
   ).unwrap()
   let plain_provider = Provider::new(
+    enabled_jwa=EnabledJwa::new(
+      attest_signing=Some(["RS256", "ES256", "Ed25519", "EdDSA"]),
+      dpop_signing=Some(["RS256", "PS256", "ES256", "Ed25519", "EdDSA"]),
+    ).unwrap(),
     "https://id.example.com",
     [client],
     features=plain_features,
@@ -413,6 +433,10 @@ test "attestation and metadata document discovery members follow features" {
     client_id_metadata_document=Some(true),
   ).unwrap()
   let provider = Provider::new(
+    enabled_jwa=EnabledJwa::new(
+      attest_signing=Some(["RS256", "ES256", "Ed25519", "EdDSA"]),
+      dpop_signing=Some(["RS256", "PS256", "ES256", "Ed25519", "EdDSA"]),
+    ).unwrap(),
     "https://id.example.com",
     [],
     features~,
@@ -422,9 +446,11 @@ test "attestation and metadata document discovery members follow features" {
     fail("expected metadata object")
   }
   assert_eq(fields["challenge_endpoint"], "https://id.example.com/challenge")
-  assert_eq(fields["client_attestation_signing_alg_values_supported"], ["RS256"])
+  assert_eq(fields["client_attestation_signing_alg_values_supported"], [
+    "RS256", "ES256", "Ed25519", "EdDSA",
+  ])
   assert_eq(fields["client_attestation_pop_signing_alg_values_supported"], [
-    "RS256",
+    "RS256", "ES256", "Ed25519", "EdDSA",
   ])
   assert_eq(fields["client_attestation_pop_methods_supported"], [
     "attestation_pop_jwt", "dpop_combined", "none",
@@ -457,6 +483,10 @@ test "attestation and metadata document discovery members follow features" {
   )
   assert_true(
     Provider::new(
+      enabled_jwa=EnabledJwa::new(
+        attest_signing=Some(["RS256", "ES256", "Ed25519", "EdDSA"]),
+        dpop_signing=Some(["RS256", "PS256", "ES256", "Ed25519", "EdDSA"]),
+      ).unwrap(),
       "https://id.example.com",
       [attest_client],
       features=Features::all_enabled(),
@@ -470,6 +500,10 @@ test "attestation and metadata document discovery members follow features" {
   ).unwrap()
   assert_true(
     Provider::new(
+      enabled_jwa=EnabledJwa::new(
+        attest_signing=Some(["RS256", "ES256", "Ed25519", "EdDSA"]),
+        dpop_signing=Some(["RS256", "PS256", "ES256", "Ed25519", "EdDSA"]),
+      ).unwrap(),
       "https://id.example.com",
       [attest_client],
       features=enabled,

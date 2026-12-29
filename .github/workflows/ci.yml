@@ -80,6 +80,11 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Set up Node for independent JOSE interoperability
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.15.0'
+
       - name: Install a third-party OIDC client for interop checks
         run: python -m pip install --quiet authlib requests cryptography
 
@@ -100,6 +105,15 @@ jobs:
 
       - name: Build Native server
         run: moon build --target native --deny-warn
+
+      - name: Verify native JOSE algorithms against Node crypto
+        run: node scripts/jose_check.mjs
+
+      - name: Verify issuer JOSE algorithms over HTTP
+        shell: bash
+        run: |
+          set -o pipefail
+          python scripts/signing_http_check.py 2>&1 | tee signing-http.log
 
       - name: Verify login, PKCE, RS256 and UserInfo over HTTP
         shell: bash
@@ -138,7 +152,7 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          for log in client-demo.log restart-check.log cookie-check.log rp-flow.log interop.log; do
+          for log in client-demo.log restart-check.log cookie-check.log signing-http.log rp-flow.log interop.log; do
             [ -f "$log" ] || continue
             python -c "import sys;t=open(sys.argv[1],errors='replace').read()[-3800:];print('::error title='+sys.argv[1]+'::'+t.replace('%','%25').replace(chr(13),'').replace(chr(10),'%0A'))" "$log"
           done

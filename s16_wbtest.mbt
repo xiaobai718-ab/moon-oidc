@@ -41,6 +41,7 @@ fn encrypted_client(jwk : Jwk) -> Client {
     default_acr_values: [],
     require_auth_time: false,
     extra_metadata: Map([]),
+    jose: ClientJose::default(),
     id_token_encrypted_response_enc: Some("A256GCM"),
   }
 }

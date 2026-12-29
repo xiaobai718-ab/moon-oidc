@@ -8,6 +8,10 @@ fn s67_policy_engine(policy : Array[InteractionPrompt]) -> AuthorizationServer {
   let count = Ref(0)
   AuthorizationServer::new(
     Provider::new(
+      enabled_jwa=EnabledJwa::new(
+        attest_signing=Some(["RS256", "ES256", "Ed25519", "EdDSA"]),
+        dpop_signing=Some(["RS256", "PS256", "ES256", "Ed25519", "EdDSA"]),
+      ).unwrap(),
       "https://id.example.com",
       [demo_client()],
       features=Features::all_enabled(),

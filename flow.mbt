@@ -14,6 +14,7 @@ pub struct AuthorizationServer {
   /// Signs a JWT access token with its own JOSE type (`at+jwt`, upstream
   /// lib/models/formats/jwt.js). The ID Token uses `sign` and carries no `typ`.
   priv mut sign_access_token : JwtSigner
+  priv mut jose_signer : JoseSigner?
   /// Opens an encrypted request object (a JWE compact value) into the signed JWT
   /// it wraps. Absent when the deployment publishes no encryption key.
   priv request_decrypt : ((String) -> Result[String, String])?
@@ -367,6 +368,7 @@ pub fn AuthorizationServer::new(
     sign_response: sign,
     sign_introspection: sign,
     sign_access_token: sign,
+    jose_signer: None,
     request_decrypt,
     observe,
     mdoc_sign,
@@ -566,15 +568,16 @@ fn AuthorizationServer::reported(
   error : OAuthError,
 ) -> AuthorizationFailure {
   let plain = trusted.error_response(error.error)
-  Reported(
+  match
     self.seal_response(
       plain.redirect_uri,
       trusted.client.client_id,
       plain.mode,
       plain.parameters,
-    ),
-    error,
-  )
+    ) {
+    Ok(response) => Reported(response, error)
+    Err(error) => Untrusted(error)
+  }
 }
 
 ///|
@@ -794,11 +797,15 @@ pub fn AuthorizationServer::interaction_finished_with_session(
         "client_id": Json::string(interaction.request.client_id),
       })
       return Ok({
-        response: self.authorization_error(
-          interaction.request,
-          error,
-          description=merged.error_description,
-        ),
+        response: match
+          self.authorization_error(
+            interaction.request,
+            error,
+            description=merged.error_description,
+          ) {
+          Ok(response) => response
+          Err(error) => return Err(error)
+        },
         session: None,
       })
     }
@@ -894,7 +901,7 @@ pub fn AuthorizationServer::abort_interaction(
   self.tell("interaction.ended", data={
     "client_id": Json::string(interaction.request.client_id),
   })
-  Ok(self.authorization_error(interaction.request, "access_denied"))
+  self.authorization_error(interaction.request, "access_denied")
 }
 
 ///|
@@ -947,7 +954,10 @@ fn AuthorizationServer::decide(
       } else {
         policy.error
       }
-      return Ok(Denied(self.authorization_error(request, error)))
+      return match self.authorization_error(request, error) {
+        Ok(response) => Ok(Denied(response))
+        Err(error) => Err(error)
+      }
     }
     guard !reasons_need_consent(reasons) else {
       let error = if policy.error.is_empty() {
@@ -955,7 +965,10 @@ fn AuthorizationServer::decide(
       } else {
         policy.error
       }
-      return Ok(Denied(self.authorization_error(request, error)))
+      return match self.authorization_error(request, error) {
+        Ok(response) => Ok(Denied(response))
+        Err(error) => Err(error)
+      }
     }
     return match
       self.authorization_response(
@@ -1337,13 +1350,11 @@ fn AuthorizationServer::authorization_response(
   self.tell("authorization.success", data={
     "client_id": Json::string(request.client_id),
   })
-  Ok(
-    self.seal_response(
-      request.redirect_uri,
-      request.client_id,
-      request.response_mode,
-      parameters,
-    ),
+  self.seal_response(
+    request.redirect_uri,
+    request.client_id,
+    request.response_mode,
+    parameters,
   )
 }
 
@@ -1357,7 +1368,7 @@ fn AuthorizationServer::seal_response(
   client_id : String,
   mode : String,
   parameters : Array[(String, String)],
-) -> AuthorizationResponse {
+) -> Result[AuthorizationResponse, OAuthError] {
   let mut error_code : String? = None
   for item in parameters {
     if item.0 == "error" {
@@ -1377,7 +1388,7 @@ fn AuthorizationServer::seal_response(
     if !has_id_token && !has_iss {
       parameters.push(("iss", self.provider.issuer))
     }
-    return { redirect_uri, parameters, mode, status, }
+    return Ok({ redirect_uri, parameters, mode, status, })
   }
   let now = (self.clock)()
   let claims : Map[String, Json] = {
@@ -1389,7 +1400,11 @@ fn AuthorizationServer::seal_response(
   for (name, value) in parameters {
     claims[name] = Json::string(value)
   }
-  let signed = (self.sign_response)(Json::object(claims))
+  let signed = match
+    self.sign_for_client(client_id, "authorization", Json::object(claims)) {
+    Ok(signed) => signed
+    Err(error) => return Err(error)
+  }
   let response_token = match self.provider.client(client_id) {
     Some(client) =>
       match client.authorization_encrypted_response_alg {
@@ -1403,18 +1418,18 @@ fn AuthorizationServer::seal_response(
               client_id,
             ) {
             Ok(encrypted) => encrypted
-            Err(_) => signed
+            Err(error) => return Err(error)
           }
         None => signed
       }
     None => signed
   }
-  {
+  Ok({
     redirect_uri,
     parameters: [("response", response_token)],
     mode: delivery_mode(mode),
     status,
-  }
+  })
 }
 
 ///|
@@ -1425,7 +1440,7 @@ fn AuthorizationServer::authorization_error(
   request : ValidatedAuthorization,
   error : String,
   description~ : String? = None,
-) -> AuthorizationResponse {
+) -> Result[AuthorizationResponse, OAuthError] {
   let parameters : Array[(String, String)] = [("error", error)]
   if description is Some(description) {
     parameters.push(("error_description", description))
@@ -1471,10 +1486,12 @@ fn AuthorizationServer::id_token_for(
     claims["nonce"] = Json::string(nonce)
   }
   if code is Some(code) {
-    claims["c_hash"] = Json::string(hash_half(code))
+    claims["c_hash"] = Json::string(self.id_token_hash(request.client_id, code))
   }
   if access_token is Some(token) {
-    claims["at_hash"] = Json::string(hash_half(token))
+    claims["at_hash"] = Json::string(
+      self.id_token_hash(request.client_id, token),
+    )
   }
   // OIDC Core 5.4 / configuration.conformIdTokenClaims: scope-requested claims are
   // served by UserInfo unless the response is a front-channel `id_token`, the token
@@ -1562,7 +1579,7 @@ fn AuthorizationServer::id_token_for(
       }
     }
   }
-  self.seal_id_token(request.client_id, (self.sign)(Json::object(claims)))
+  self.signed_id_token(request.client_id, Json::object(claims))
 }
 
 ///|
@@ -1670,13 +1687,6 @@ fn AuthorizationServer::random_bytes(
 }
 
 ///|
-/// OIDC hash claim: SHA-256, left half, base64url without padding.
-fn hash_half(value : String) -> String {
-  let digest = @sha2.hash(@utf8.encode(value), kind=Sha256)
-  @base64.encode(digest[:digest.length() / 2], padding=false, url_safe=true)
-}
-
-///|
 /// Whether a stored consent already covers every scope this request asks for.
 fn AuthorizationServer::consent_allows(
   self : AuthorizationServer,
@@ -1759,7 +1769,7 @@ pub fn AuthorizationServer::login(
   })
   let request = interaction.request
   guard consent else {
-    return Ok(self.authorization_error(request, "access_denied"))
+    return self.authorization_error(request, "access_denied")
   }
   let (effective_acr, effective_amr) = match session_id {
     Some(sid) =>

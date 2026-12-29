@@ -15,6 +15,9 @@
 
 - 下一片：interaction/resume 双 Cookie 按各自路径签发/清除；resume 强制 host-only/HttpOnly；Cookie maxAge 毫秒与 SameSite 布尔值、自定义 CookieKeygrip；真实 POST→303 /auth/:uid→授权响应；Interaction 通过 Store 持久化、保留完整响应模式/state/结果并恢复。19 项针对性测试与 6 项真实 HTTP 检查通过；client_demo 28 项流程通过。全量回归正在运行。
 
+- `03ab575`：Interaction 的实际 Store 保存/删除均发出对应生命周期事件；上次全量 517 项中 2 个事件失败已定位并修复，针对上游迁移事件 4/4 通过（不要将其写成完整全量已通过）。
+- JOSE 片（当前在验证）：JoseKey/ClientJose 连接 mooncred JWK 与 mooncrypt RSA/HMAC/ECDSA/Ed25519；14 算法双向 Node 原生互操作，并通过完整客户端 assertion（含防重放）/JAR；ID Token、UserInfo、JWT 内省、JARM 按客户端指定算法签名，hash claims 随算法变化，JARM 失败不再降级。CLI 持久化 EC/OKP 私钥与对应 JWKS；RSA 各算法使用正确 kid/alg。真实 HTTP 11 算法 × 4 响应（44签名）经 Python cryptography 独立验签通过。原主流程28项及重启4项通过。新全量回归运行中；部分旧测试须显式开启 RSA DPoP/attestation，默认值改为上游 ES256/Ed25519/EdDSA。上游可选 ML-DSA 尚未实现，JWE、general attester resolver、完整客户端对称 secret/shared用途仍需继续。
+
 ## 当前仍在推进（不能声明整体完成）
 
 1. 交互模型：嵌套 login/consent 结果，顶层替换合并、remember/transient、认证 ts、consent.grantId；完整公开模型及 Adapter 生命周期。
@@ -33,3 +36,9 @@
 - 核心 tests 执行约 5–7 分钟。不要同时在同一 target-dir 重链正在运行的 .exe（Windows 会 LNK1104）。需要独立切片测试用 `--target-dir _build/<slice>`。正常 MSVC 环境需要工具的 require_escalated，沙箱会 D8050。
 - `scripts/cookie_check.py` / client_demo / restart / rp_flow / Authlib 都启动临时 loopback；Authlib 依赖已有 `_build/interop-venv/Scripts/python.exe`。CLI默认仍是 demo；完整主流程最终必须重跑。
 - 每个已完成切片只做针对性测试；最终代码稳定后再做一次完整 fmt/check/test/build、全部 HTTP 与双边差分。尚未跑的最终门槛不要写成通过。
+
+### JOSE 回归修订记录
+
+- 中途全量 519 项中 505 通过、14 失败：主要为新能力/上游算法默认值与旧负向样例冲突；已改为真实不支持的算法、给 RSA DPoP/attestation 样例显式允许列表，未删除拒绝、防重放、绑定等断言。其间发现 Discovery 的 client auth 算法被硬编码为 HS256/RS256，已改为按真实 enabledJWA 和可用认证方法生成。
+- 持续验证结果：相关配置/内省/UserInfo/attester 39 项中 38 通过，唯一 Discovery 失败随后修复，并重跑2/2；宿主 DPoP 6/6；多用途签名/注册持久化3/3；多算法登出提示1/1。登出提示接受过期凭据但校验注册算法、签名、aud、iss、sub、nbf，按上游行为。
+- HTTP 脚本已补每种算法的 RP logout 提示验证，并通过 11 种算法。此处数字只指已执行切片；最终全量与双边差分仍待完成。

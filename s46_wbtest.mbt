@@ -51,7 +51,9 @@ test "jwtUserinfo signs the UserInfo response and advertises its algorithms" {
     formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
   guard provider.metadata() is Object(fields) else { fail("expected metadata") }
-  assert_eq(fields["userinfo_signing_alg_values_supported"], ["RS256"])
+  assert_eq(fields["userinfo_signing_alg_values_supported"], [
+    "RS256", "PS256", "ES256", "Ed25519", "EdDSA",
+  ])
   assert_true(fields.contains("userinfo_encryption_alg_values_supported"))
   assert_true(fields.contains("userinfo_encryption_enc_values_supported"))
   let engine = s46_engine(provider)
@@ -123,7 +125,7 @@ test "jwtUserinfo encryption seals the signed response to the client key" {
 
 ///|
 test "UserInfo JWT configuration is validated, registered and echoed" {
-  for alg in ["HS256", "none", "PS256"] {
+  for alg in ["HS256", "none", "bogus"] {
     let client = { ..demo_client(), userinfo_signed_response_alg: Some(alg), }
     assert_true(
       Provider::new(

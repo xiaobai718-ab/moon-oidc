@@ -64,26 +64,9 @@ fn jws_payload_fields(payload : Json) -> Map[String, Json]? {
 ///|
 /// RFC 7638 JWK thumbprint for a public RSA or EC JWK.
 fn jwk_thumbprint(jwk : Map[String, Json]) -> String? {
-  let canonical = match jwk.get("kty") {
-    Some(String("RSA")) =>
-      match (jwk.get("e"), jwk.get("n")) {
-        (Some(String(e)), Some(String(n))) =>
-          "{\"e\":\"" + e + "\",\"kty\":\"RSA\",\"n\":\"" + n + "\"}"
-        _ => return None
-      }
-    Some(String("EC")) =>
-      match (jwk.get("crv"), jwk.get("x"), jwk.get("y")) {
-        (Some(String(crv)), Some(String(x)), Some(String(y))) =>
-          "{\"crv\":\"" +
-          crv +
-          "\",\"kty\":\"EC\",\"x\":\"" +
-          x +
-          "\",\"y\":\"" +
-          y +
-          "\"}"
-        _ => return None
-      }
-    _ => return None
+  let canonical = match canonical_public_jwk(jwk) {
+    Some(value) => value
+    None => return None
   }
   let digest = @sha2.hash(@utf8.encode(canonical), kind=Sha256)
   Some(@base64.encode(digest, padding=false, url_safe=true))
@@ -134,23 +117,23 @@ fn verify_attestation_jwt(
     Some(value) => value
     None => return Err("invalid OAuth-Client-Attestation algorithm")
   }
-  guard alg == "RS256" && allowed_algs.contains(alg) else {
+  guard !alg.has_prefix("HS") && allowed_algs.contains(alg) else {
     return Err("unsupported OAuth-Client-Attestation algorithm")
   }
-  let keys = match resolver {
+  let signature_ok = match resolver {
     Some(resolve) =>
       match resolve(jws.header, jws.payload, client) {
-        Ok(keys) => keys
+        Ok(keys) =>
+          keys.any(jwk => {
+            match JoseKey::new(jwk_entry(jwk)) {
+              Ok(key) => key.verify(attestation, [alg]) is Ok(_)
+              _ => false
+            }
+          })
         Err(reason) => return Err(reason)
       }
-    None => client.jwks
+    None => client.verify_jose(attestation, alg)
   }
-  let signature_ok = verify_rs256_assertion(
-    keys,
-    jws.header,
-    jws.signing_input,
-    jws.signature,
-  )
   guard signature_ok else {
     return Err("invalid OAuth-Client-Attestation signature")
   }

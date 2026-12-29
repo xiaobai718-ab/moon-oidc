@@ -114,7 +114,7 @@ fn valid_client_auth(client : Client) -> Bool {
     "private_key_jwt" =>
       client.secret_hash is None &&
       client.jwt_secret is None &&
-      !client.jwks.is_empty() &&
+      !client.jose_public_keys().is_empty() &&
       client.jwks.all(valid_jwk) &&
       client.tls_client_subject is None
     "tls_client_auth" =>

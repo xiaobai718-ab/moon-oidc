@@ -69,6 +69,7 @@ test "a PS256 proof verifies against a PSS-keyed RSA key" {
     None,
     Map([]),
     1000L,
+    allowed_algs=["ES256", "RS256", "PS256"],
   )
   assert_eq(jkt, dpop_rsa_thumbprint(key))
   // The algorithm names the padding, not the key: the same signature under an
@@ -87,6 +88,7 @@ test "a PS256 proof verifies against a PSS-keyed RSA key" {
     None,
     Map([]),
     1000L,
+    allowed_algs=["ES256", "RS256", "PS256"],
   )
   |> ignore) catch {
     DpopInvalid(_) => mismatched.val = true
@@ -110,6 +112,7 @@ test "a PS256 proof verifies against a PSS-keyed RSA key" {
     None,
     Map([]),
     1000L,
+    allowed_algs=["ES256", "RS256", "PS256"],
   )
   |> ignore) catch {
     DpopInvalid(_) => wrong_key.val = true
@@ -144,6 +147,7 @@ test "a verified DPoP proof reports its replay entry once" {
     None,
     replays,
     1000L,
+    allowed_algs=["ES256", "RS256", "PS256"],
     on_replay=Some((jkt, jti) => recorded.push((jkt, jti))),
   )
   assert_eq(recorded.length(), 1)
@@ -158,6 +162,7 @@ test "a verified DPoP proof reports its replay entry once" {
     None,
     replays,
     1000L,
+    allowed_algs=["ES256", "RS256", "PS256"],
     on_replay=Some((_, _) => recorded.push(("", ""))),
   )
   |> ignore) catch {

@@ -45,6 +45,7 @@ fn confidential_client() -> Client {
     default_acr_values: [],
     require_auth_time: false,
     extra_metadata: Map([]),
+    jose: ClientJose::default(),
     id_token_encrypted_response_enc: None,
   }
 }
@@ -324,6 +325,7 @@ fn client_secret_jwt_client() -> Client {
     default_acr_values: [],
     require_auth_time: false,
     extra_metadata: Map([]),
+    jose: ClientJose::default(),
     id_token_encrypted_response_enc: None,
   }
 }
@@ -366,6 +368,7 @@ fn private_key_jwt_client(jwk : Jwk) -> Client {
     default_acr_values: [],
     require_auth_time: false,
     extra_metadata: Map([]),
+    jose: ClientJose::default(),
     id_token_encrypted_response_enc: None,
   }
 }
@@ -408,6 +411,7 @@ fn tls_client_auth_client() -> Client {
     default_acr_values: [],
     require_auth_time: false,
     extra_metadata: Map([]),
+    jose: ClientJose::default(),
     id_token_encrypted_response_enc: None,
   }
 }

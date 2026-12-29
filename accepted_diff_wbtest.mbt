@@ -143,6 +143,9 @@ test "attester key resolver and verified assertion policy are independent of cli
     "https://id.example.com",
     [client],
     features~,
+    enabled_jwa=EnabledJwa::new(
+      attest_signing=Some(["RS256", "ES256", "Ed25519", "EdDSA"]),
+    ).unwrap(),
     attestation_key_resolver=Some((header, payload, client) => {
       if jws_header_string(header, "typ") !=
         Some("oauth-client-attestation+jwt") ||

@@ -95,7 +95,7 @@ test "an algorithm this build cannot sign is refused, not quietly ignored" {
   // Only the algorithms in `introspection_signing_alg_values()` may be named. Anything else
   // is refused when the client is configured, so the answer shape never silently falls back
   // to plain JSON for a client that asked for a signature.
-  for alg in ["HS256", "none", "PS256"] {
+  for alg in ["HS256", "none", "bogus"] {
     let client = {
       ..demo_client(),
       introspection_signed_response_alg: Some(alg),
@@ -117,7 +117,9 @@ test "the signed answer is advertised and a registered client may choose it" {
   let metadata = introspection_provider(None).metadata()
   guard metadata is Object(fields) else { fail("expected metadata object") }
   // OIDC Discovery 3: the algorithms a client may name here.
-  assert_eq(fields["introspection_signing_alg_values_supported"], ["RS256"])
+  assert_eq(fields["introspection_signing_alg_values_supported"], [
+    "RS256", "PS256", "ES256", "Ed25519", "EdDSA",
+  ])
   let json : Json = {
     "redirect_uris": ["http://127.0.0.1:8080/callback"],
     "grant_types": ["authorization_code"],
@@ -225,6 +227,7 @@ test "a client requiring encrypted introspection is refused without the JWT Acce
     default_acr_values: [],
     require_auth_time: false,
     extra_metadata: Map([]),
+    jose: ClientJose::default(),
   }
   let provider = Provider::new(
     "https://id.example.com",

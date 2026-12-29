@@ -66,6 +66,7 @@ pub(all) struct Client {
   secret_hash : String?
   jwt_secret : String?
   jwks : Array[Jwk]
+  jose : ClientJose
   tls_client_subject : String?
   backchannel_logout_uri : String?
   /// Upstream `backchannel_logout_session_required` (default false). A `sid`
@@ -684,7 +685,7 @@ pub fn Provider::new(
     }
     // Registered public keys are key material (encryption, request objects),
     // not a credential, so they are checked here for every method.
-    guard client.jwks.all(valid_jwk) else {
+    guard client.jwks.all(valid_jwk) && valid_client_jose(client, enabled_jwa) else {
       return Err(InvalidClient(client.client_id))
     }
     // OIDC Core 5.2: an encrypted ID Token needs a key to encrypt to and an
@@ -772,6 +773,7 @@ pub fn Provider::new(
       secret_hash: client.secret_hash,
       jwt_secret: client.jwt_secret,
       jwks: client.jwks.copy(),
+      jose: client.jose,
       tls_client_subject: client.tls_client_subject,
       backchannel_logout_uri: client.backchannel_logout_uri,
       backchannel_logout_session_required: client.backchannel_logout_session_required,
@@ -1294,13 +1296,11 @@ pub fn Provider::metadata(self : Provider) -> Json {
   // methods actually in use, and drops the member when none are.
   let client_auth_signing_algs : Array[String] = []
   let allowed_client_auth_algs = self.enabled_jwa.client_auth_signing_alg_values()
-  if methods.contains(client_auth_secret_jwt) &&
-    allowed_client_auth_algs.contains("HS256") {
-    client_auth_signing_algs.push("HS256")
-  }
-  if methods.contains(client_auth_private_key_jwt) &&
-    allowed_client_auth_algs.contains("RS256") {
-    client_auth_signing_algs.push("RS256")
+  for alg in allowed_client_auth_algs {
+    if (alg.has_prefix("HS") && methods.contains(client_auth_secret_jwt)) ||
+      (!alg.has_prefix("HS") && methods.contains(client_auth_private_key_jwt)) {
+      client_auth_signing_algs.push(alg)
+    }
   }
   if !client_auth_signing_algs.is_empty() {
     fields["token_endpoint_auth_signing_alg_values_supported"] = Json::array(

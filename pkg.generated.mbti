@@ -100,6 +100,8 @@ pub fn generate_agreement_key(String, Int64) -> AgreementKey raise
 
 pub fn generate_key(String, Int64, bits? : Int32) -> KeyRecord raise
 
+pub fn generate_signing_jwk(String, String) -> Result[@json.Json, String]
+
 pub let grant_type_ciba : String
 
 pub let grant_type_client_credentials : String
@@ -115,6 +117,8 @@ pub fn hash_password(String, Bytes, iterations? : Int32) -> String
 pub fn introspection_signing_alg_values() -> Array[String]
 
 pub fn is_valid_client_id_url(String) -> Bool
+
+pub fn jose_signing_algorithms() -> Array[String]
 
 pub fn journal_store() -> (Store, Journal)
 
@@ -205,6 +209,8 @@ pub fn select_claims(Map[String, @json.Json], Array[RequestedClaim]) -> Result[M
 pub let session_lifetime : Int64
 
 pub fn session_state(String, String, String, String) -> String
+
+pub fn sign_rsa_jwt(@rsa.PrivateKey, String, @json.Json, String, typ? : String?) -> Result[String, String]
 
 pub fn store_key(String, String) -> String
 
@@ -467,6 +473,7 @@ pub fn AuthorizationServer::set_access_token_signer(Self, (@json.Json) -> String
 pub fn AuthorizationServer::set_interaction_checks(Self, Array[InteractionCheck]) -> Unit
 pub fn AuthorizationServer::set_interaction_policy(Self, Array[InteractionPrompt]) -> Unit
 pub fn AuthorizationServer::set_introspection_signer(Self, (@json.Json) -> String) -> Unit
+pub fn AuthorizationServer::set_jose_signer(Self, (@json.Json, String, String?) -> Result[String, String]) -> Unit
 pub fn AuthorizationServer::set_response_signer(Self, (@json.Json) -> String) -> Unit
 pub fn AuthorizationServer::snapshot(Self) -> @json.Json
 pub fn AuthorizationServer::token_exchange(Self, String, String, String, requested_token_type? : String?, scope? : String?, audience? : String?, actor_token? : String?, actor_token_type? : String?, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, attestation? : String?, attestation_pop? : String?, dpop_proof? : String?, dpop_jkt? : String?, mtls_cert? : String?) -> Result[@json.Json, OAuthError]
@@ -513,6 +520,7 @@ pub(all) struct Client {
   secret_hash : String?
   jwt_secret : String?
   jwks : Array[Jwk]
+  jose : ClientJose
   tls_client_subject : String?
   backchannel_logout_uri : String?
   backchannel_logout_session_required : Bool
@@ -536,6 +544,7 @@ pub(all) struct Client {
 }
 pub fn Client::find(Provider, String) -> Self?
 pub fn Client::include_sid(Self) -> Bool
+pub fn Client::jose_public_keys(Self) -> Array[@json.Json]
 
 pub(all) struct ClientDefaults {
   token_endpoint_auth_method : String
@@ -543,6 +552,15 @@ pub(all) struct ClientDefaults {
   grant_types : Array[String]
 }
 pub fn ClientDefaults::default() -> Self
+
+#derive(Eq, @debug.Debug)
+pub struct ClientJose {
+  // private fields
+}
+pub fn ClientJose::auth_alg(Self) -> String?
+pub fn ClientJose::default() -> Self
+pub fn ClientJose::id_token_alg(Self) -> String
+pub fn ClientJose::new(keys? : Array[@json.Json], id_token_alg? : String, auth_alg? : String?) -> Result[Self, String]
 
 pub(all) enum ClientMetadataSource {
   Configured
@@ -899,6 +917,15 @@ pub(all) struct IssueRefreshTokenFacts {
   has_resource_audience : Bool
 }
 
+pub struct JoseKey {
+  // private fields
+}
+pub fn JoseKey::kid(Self) -> String?
+pub fn JoseKey::new(@json.Json) -> Result[Self, String]
+pub fn JoseKey::public_json(Self) -> @json.Json
+pub fn JoseKey::sign(Self, @json.Json, String, typ? : String?) -> Result[String, String]
+pub fn JoseKey::verify(Self, String, Array[String], check_kid? : Bool) -> Result[@json.Json, String]
+
 pub struct Journal {
   // private fields
 }
@@ -1225,6 +1252,8 @@ pub type ExtraParamValidator = (AuthorizationRequest, @json.Json?, Client) -> Re
 pub type ExtraTokenClaims = (AccessTokenContext) -> Result[Map[String, @json.Json], OAuthError]
 
 pub type FetchAdapter = async (FetchRequest) -> Result[FetchResponse, String]
+
+pub type JoseSigner = (@json.Json, String, String?) -> Result[String, String]
 
 pub type JwtSigner = (@json.Json) -> String
 
