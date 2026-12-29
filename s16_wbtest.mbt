@@ -43,6 +43,7 @@ fn encrypted_client(jwk : Jwk) -> Client {
     extra_metadata: Map([]),
     jose: ClientJose::default(),
     tls_subject_selector: None,
+    ciba: CibaClient::default(),
     id_token_encrypted_response_enc: Some("A256GCM"),
   }
 }

@@ -504,6 +504,15 @@ pub fn Cbor::encode(Self) -> Bytes
 pub fn Cbor::field(Self, String) -> Self?
 pub fn Cbor::text_map(Array[(String, Self)]) -> Self
 
+#derive(Eq, @debug.Debug)
+pub(all) struct CibaClient {
+  delivery_mode : String?
+  user_code_parameter : Bool
+  request_signing_alg : String?
+}
+pub fn CibaClient::default() -> Self
+pub fn CibaClient::new(delivery_mode? : String?, user_code_parameter? : Bool, request_signing_alg? : String?) -> Result[Self, String]
+
 pub(all) struct CibaContext {
   client : Client
   parameters : Map[String, @json.Json]
@@ -520,7 +529,7 @@ pub(all) enum CibaDelivery {
 pub struct CibaHooks {
   // private fields
 }
-pub fn CibaHooks::new(resolve_hint? : (async (CibaContext, String, String) -> Result[String?, OAuthError])?, validate? : (async (CibaContext) -> Result[Unit, OAuthError])?, trigger? : (async (CibaContext, Account) -> Result[Unit, OAuthError])?, notify? : (async (String, String, @json.Json) -> Result[Unit, OAuthError])?) -> Self
+pub fn CibaHooks::new(resolve_hint? : (async (CibaContext, String, String) -> Result[String?, OAuthError])?, validate? : (async (CibaContext) -> Result[Unit, OAuthError])?, verify_user_code? : (async (CibaContext) -> Result[Unit, OAuthError])?, trigger? : (async (CibaContext, Account) -> Result[Unit, OAuthError])?, notify? : (async (String, String, @json.Json) -> Result[Unit, OAuthError])?) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Client {
@@ -541,6 +550,7 @@ pub(all) struct Client {
   jwt_secret : String?
   jwks : Array[Jwk]
   jose : ClientJose
+  ciba : CibaClient
   tls_client_subject : String?
   tls_subject_selector : (String, String)?
   backchannel_logout_uri : String?
@@ -1036,6 +1046,7 @@ pub fn Provider::authenticate_client(Self, String, secret? : String?, assertion?
 pub fn Provider::cache_metadata_document_client(Self, Client, cache_control? : String?, expires? : String?) -> Unit
 pub fn Provider::cert_bound_tokens(Self) -> Bool
 pub fn Provider::check_attest_challenge(Self, String, Int64) -> Bool
+pub fn Provider::ciba_request_object(Self, Client, String, Int64) -> Result[@json.Json, OAuthError]
 pub fn Provider::claims_for_scope(Self, String) -> Array[String]
 pub fn Provider::claims_supported(Self) -> Array[String]
 pub fn Provider::client(Self, String) -> Client?

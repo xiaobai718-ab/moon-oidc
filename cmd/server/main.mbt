@@ -814,28 +814,7 @@ async fn main {
                 now=now(),
               ) {
               Ok(client) =>
-                match
-                  engine.backchannel_authenticate_async(
-                    client.client_id,
-                    fields.get("scope"),
-                    login_hint=fields.get("login_hint"),
-                    login_hint_token=fields.get("login_hint_token"),
-                    id_token_hint=fields.get("id_token_hint"),
-                    request_context=fields.get("request_context"),
-                    user_code=fields.get("user_code"),
-                    binding_message=fields.get("binding_message"),
-                    requested_expiry=parse_seconds(
-                      fields.get("requested_expiry"),
-                    ),
-                    client_notification_token=fields.get(
-                      "client_notification_token",
-                    ),
-                    resources=fields.resources,
-                  ) {
-                  Ok(document) => {
-                    persist_state(engine, state_path)
-                    respond(conn, 200, document)
-                  }
+                match ciba_request_form(provider, client, fields, now()) {
                   Err(e) =>
                     respond_error_with_event(
                       provider,
@@ -845,6 +824,39 @@ async fn main {
                       cors_headers,
                       basic=req.headers.get("Authorization") is Some(_),
                     )
+                  Ok(fields) =>
+                    match
+                      engine.backchannel_authenticate_async(
+                        client.client_id,
+                        fields.get("scope"),
+                        login_hint=fields.get("login_hint"),
+                        login_hint_token=fields.get("login_hint_token"),
+                        id_token_hint=fields.get("id_token_hint"),
+                        request_context=fields.get("request_context"),
+                        user_code=fields.get("user_code"),
+                        binding_message=fields.get("binding_message"),
+                        requested_expiry=parse_seconds(
+                          fields.get("requested_expiry"),
+                        ),
+                        client_notification_token=fields.get(
+                          "client_notification_token",
+                        ),
+                        resources=fields.resources,
+                      ) {
+                      Ok(document) => {
+                        persist_state(engine, state_path)
+                        respond(conn, 200, document)
+                      }
+                      Err(e) =>
+                        respond_error_with_event(
+                          provider,
+                          path,
+                          conn,
+                          e,
+                          cors_headers,
+                          basic=req.headers.get("Authorization") is Some(_),
+                        )
+                    }
                 }
               Err(e) =>
                 respond_error_with_event(

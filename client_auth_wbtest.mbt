@@ -47,6 +47,7 @@ fn confidential_client() -> Client {
     extra_metadata: Map([]),
     jose: ClientJose::default(),
     tls_subject_selector: None,
+    ciba: CibaClient::new(delivery_mode=Some("poll")).unwrap(),
     id_token_encrypted_response_enc: None,
   }
 }
@@ -328,6 +329,7 @@ fn client_secret_jwt_client() -> Client {
     extra_metadata: Map([]),
     jose: ClientJose::default(),
     tls_subject_selector: None,
+    ciba: CibaClient::default(),
     id_token_encrypted_response_enc: None,
   }
 }
@@ -372,6 +374,7 @@ fn private_key_jwt_client(jwk : Jwk) -> Client {
     extra_metadata: Map([]),
     jose: ClientJose::default(),
     tls_subject_selector: None,
+    ciba: CibaClient::default(),
     id_token_encrypted_response_enc: None,
   }
 }
@@ -416,6 +419,7 @@ fn tls_client_auth_client() -> Client {
     extra_metadata: Map([]),
     jose: ClientJose::default(),
     tls_subject_selector: None,
+    ciba: CibaClient::default(),
     id_token_encrypted_response_enc: None,
   }
 }

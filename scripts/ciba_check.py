@@ -9,7 +9,10 @@ import tempfile
 import threading
 import time
 
-from client_demo import Client
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+from client_demo import Client, b64
 from restart_check import binary_path, free_port, stop, wait_healthy
 
 
@@ -50,8 +53,14 @@ def main():
     client_config = config['clients'][0]
     client_config.update(client_id='ciba-app',
         grant_types=['authorization_code', 'refresh_token', 'urn:openid:params:grant-type:ciba'],
-        client_notification_endpoint=f'http://127.0.0.1:{receiver.server_port}/ping')
-    config['clients'] = [client_config]
+        backchannel_token_delivery_mode='ping', client_notification_endpoint=f'http://127.0.0.1:{receiver.server_port}/ping')
+    signing_key = ec.generate_private_key(ec.SECP256R1())
+    numbers = signing_key.public_key().public_numbers()
+    public_key = dict(kty='EC', crv='P-256', kid='ciba-es256',
+        x=b64(numbers.x.to_bytes(32, 'big')), y=b64(numbers.y.to_bytes(32, 'big')))
+    signed_config = dict(client_config, client_id='ciba-signed', backchannel_token_delivery_mode='poll',
+        backchannel_authentication_request_signing_alg='ES256', jwks={'keys': [public_key]})
+    config['clients'] = [client_config, signed_config]
     config['ciba_delivery_modes'] = ['poll', 'ping']
     with tempfile.TemporaryDirectory(prefix='moon-ciba-') as directory:
         directory = Path(directory)
@@ -114,6 +123,40 @@ def main():
                 status, body, _ = client.request('/backchannel', dict(form, login_hint='unknown-account'))
                 assert status == 400 and json.loads(body)['error'] == 'unknown_user_id'
                 print('PASS invalid binding message, unknown account, Origin and browser binding are refused')
+                def signed_request(claims):
+                    protected = b64(json.dumps(dict(alg='ES256', kid='ciba-es256')).encode())
+                    payload = b64(json.dumps(claims).encode())
+                    message = protected + '.' + payload
+                    r, s = decode_dss_signature(signing_key.sign(message.encode(), ec.ECDSA(hashes.SHA256())))
+                    return message + '.' + b64(r.to_bytes(32, 'big') + s.to_bytes(32, 'big'))
+                timestamp = int(time.time())
+                claims = dict(iss='ciba-signed', aud=[base], exp=timestamp+120, iat=timestamp,
+                    nbf=timestamp-1, jti='signed-ciba-request', scope='openid profile', login_hint='alice')
+                signed_form = dict(client_id='ciba-signed', request=signed_request(claims),
+                    login_hint='unknown-outer-account', scope='unknown-outer-scope')
+                status, body, _ = client.request('/backchannel', signed_form)
+                assert status == 200 and set(json.loads(body)) == {'auth_req_id', 'expires_in'}, (status, body)
+                signed_id = json.loads(body)['auth_req_id']
+                _, page, _ = client.request('/backchannel/' + signed_id)
+                csrf = re.search(r"name='csrf' value='([^']+)'", page)[1]
+                assert client.request('/backchannel/' + signed_id, dict(approval, csrf=csrf), {'Origin': base})[0] == 200
+                status, body, _ = client.request('/token', dict(client_id='ciba-signed',
+                    grant_type='urn:openid:params:grant-type:ciba', auth_req_id=signed_id))
+                assert status == 200 and json.loads(body).get('id_token'), (status, body)
+                for missing in ['exp', 'iat', 'nbf', 'jti']:
+                    changed = dict(claims)
+                    del changed[missing]
+                    status, body, _ = client.request('/backchannel', dict(signed_form, request=signed_request(changed)))
+                    assert status == 400 and json.loads(body)['error'] == 'invalid_request', (missing, status, body)
+                for value in [None, 'a.b.c.d.e', signed_request(dict(claims, client_id='other-client'))]:
+                    changed = dict(signed_form)
+                    if value is None:
+                        del changed['request']
+                    else:
+                        changed['request'] = value
+                    status, body, _ = client.request('/backchannel', changed)
+                    assert status == 400 and json.loads(body)['error'] == 'invalid_request', (status, body)
+                print('PASS ES256 CIBA Request Object → approval → tokens; outer parameters ignored; missing claims, missing request, encryption and client mismatch refused')
             finally:
                 stop(proc)
                 receiver.shutdown()

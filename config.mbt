@@ -67,6 +67,7 @@ pub(all) struct Client {
   jwt_secret : String?
   jwks : Array[Jwk]
   jose : ClientJose
+  ciba : CibaClient
   tls_client_subject : String?
   tls_subject_selector : (String, String)?
   backchannel_logout_uri : String?
@@ -590,10 +591,8 @@ pub fn Provider::new(
     )
   }
   guard !ciba_delivery_modes.is_empty() &&
-    ciba_delivery_modes.all(mode => {
-      mode == "poll" || mode == "ping" || mode == "push"
-    }) else {
-    return Err(InvalidConfig("ciba_delivery_modes accepts poll, ping and push"))
+    ciba_delivery_modes.all(mode => mode == "poll" || mode == "ping") else {
+    return Err(InvalidConfig("ciba_delivery_modes accepts poll and ping"))
   }
   // OID4VCI: every credential needs a unique id, a type name and the scope that
   // grants it.
@@ -699,6 +698,9 @@ pub fn Provider::new(
     guard client.jwks.all(valid_jwk) && valid_client_jose(client, enabled_jwa) else {
       return Err(InvalidClient(client.client_id))
     }
+    guard valid_ciba_client(client, ciba_delivery_modes, enabled_jwa) else {
+      return Err(InvalidClient(client.client_id))
+    }
     // OIDC Core 5.2: an encrypted ID Token needs a key to encrypt to and an
     // algorithm this build implements.
     guard valid_id_token_encryption(client, enabled=enabled_jwa) else {
@@ -788,6 +790,7 @@ pub fn Provider::new(
       jwt_secret: client.jwt_secret,
       jwks: client.jwks.copy(),
       jose: client.jose,
+      ciba: client.ciba,
       tls_client_subject: client.tls_client_subject,
       tls_subject_selector: client.tls_subject_selector,
       backchannel_logout_uri: client.backchannel_logout_uri,

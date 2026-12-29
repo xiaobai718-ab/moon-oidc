@@ -605,6 +605,7 @@ fn diff_confidential_client() -> @oidc.Client {
     extra_metadata: Map([]),
     jose: @oidc.ClientJose::default(),
     tls_subject_selector: None,
+    ciba: @oidc.CibaClient::default(),
   }
 }
 

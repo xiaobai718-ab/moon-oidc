@@ -28,6 +28,7 @@ pub type CibaNotifier = async (String, String, Json) -> Result[Unit, OAuthError]
 pub struct CibaHooks {
   priv resolve_hint : CibaHintResolver?
   priv validate : CibaValidator?
+  priv verify_user_code : CibaValidator?
   priv trigger : CibaTrigger?
   priv notify : CibaNotifier?
 }
@@ -36,10 +37,11 @@ pub struct CibaHooks {
 pub fn CibaHooks::new(
   resolve_hint~ : CibaHintResolver? = None,
   validate~ : CibaValidator? = None,
+  verify_user_code~ : CibaValidator? = None,
   trigger~ : CibaTrigger? = None,
   notify~ : CibaNotifier? = None,
 ) -> CibaHooks {
-  { resolve_hint, validate, trigger, notify, }
+  { resolve_hint, validate, verify_user_code, trigger, notify, }
 }
 
 ///|
@@ -97,6 +99,10 @@ pub async fn AuthorizationServer::backchannel_authenticate_async(
       oauth_error("invalid_request", "CIBA is not allowed for this client"),
     )
   }
+  guard scope is Some(scope) && !scope.is_empty() else {
+    return Err(oauth_error("invalid_request", "scope is required"))
+  }
+  let scope = Some(scope)
   let hints : Array[(String, String)] = []
   for
     (name, value) in [
@@ -104,7 +110,7 @@ pub async fn AuthorizationServer::backchannel_authenticate_async(
       ("login_hint_token", login_hint_token),
       ("id_token_hint", id_token_hint),
     ] {
-    if value is Some(value) {
+    if value is Some(value) && !value.is_empty() {
       hints.push((name, value))
     }
   }
@@ -148,7 +154,7 @@ pub async fn AuthorizationServer::backchannel_authenticate_async(
         ),
       )
     }
-    if request_context is Some(_) || user_code is Some(_) {
+    if request_context is Some(_) {
       return Err(
         oauth_error(
           "invalid_request", "Request context and user code need a configured policy validator",
@@ -179,6 +185,27 @@ pub async fn AuthorizationServer::backchannel_authenticate_async(
       ),
     )
   }
+  match hooks.verify_user_code {
+    Some(verify) =>
+      match verify({ ..context, account_id: Some(account.subject), }) {
+        Ok(_) => ()
+        Err(error) => return Err(error)
+      }
+    None if client.ciba.user_code_parameter || user_code is Some(_) =>
+      return Err(
+        oauth_error("invalid_request", "Configure a CIBA user-code verifier"),
+      )
+    None => ()
+  }
+  let trigger = match hooks.trigger {
+    Some(trigger) => trigger
+    None =>
+      return Err(
+        oauth_error(
+          "server_error", "Configure a CIBA authentication-device trigger",
+        ),
+      )
+  }
   let document = match
     self.backchannel_authenticate(
       client_id,
@@ -201,20 +228,24 @@ pub async fn AuthorizationServer::backchannel_authenticate_async(
     record["account_id"] = Json::string(account.subject)
     (self.store.put)(ciba_key(id), Json::object(record))
   }
-  if hooks.trigger is Some(trigger) {
-    match
-      trigger(
-        { ..context, account_id: Some(account.subject), auth_req_id: Some(id), },
-        account,
-      ) {
-      Ok(_) => ()
-      Err(error) => {
-        (self.store.delete)(ciba_key(id))
-        return Err(error)
-      }
+  match
+    trigger(
+      { ..context, account_id: Some(account.subject), auth_req_id: Some(id), },
+      account,
+    ) {
+    Ok(_) => ()
+    Err(error) => {
+      (self.store.delete)(ciba_key(id))
+      return Err(error)
     }
   }
-  Ok(document)
+
+  guard document is { "expires_in": expires_in, .. } else {
+    return Err(
+      oauth_error("server_error", "Missing backchannel request expiry"),
+    )
+  }
+  Ok({ "auth_req_id": Json::string(id), "expires_in": expires_in })
 }
 
 ///|

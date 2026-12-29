@@ -147,6 +147,7 @@ test "request_uri parameters cannot be tampered with at authorize" {
     extra_metadata: Map([]),
     jose: @oidc.ClientJose::default(),
     tls_subject_selector: None,
+    ciba: @oidc.CibaClient::default(),
     id_token_encrypted_response_enc: None,
   }
   let provider = @oidc.Provider::new(
@@ -732,6 +733,7 @@ fn logout_client() -> @oidc.Client {
     extra_metadata: Map([]),
     jose: @oidc.ClientJose::default(),
     tls_subject_selector: None,
+    ciba: @oidc.CibaClient::default(),
     id_token_encrypted_response_enc: None,
   }
 }

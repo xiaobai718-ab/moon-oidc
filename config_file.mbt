@@ -802,9 +802,17 @@ fn parse_clients(
           Ok(value) => value
           Err(error) => return Err(error)
         }
-        let public_keys = match entry.get("client_jwks") {
-          Some(Array(items)) => items
-          _ => []
+        let public_keys = match entry.get("jwks") {
+          Some({ "keys": Array(items), .. }) => items
+          Some(_) =>
+            return Err(
+              InvalidConfig("jwks must be an object containing a keys array"),
+            )
+          None =>
+            match entry.get("client_jwks") {
+              Some(Array(items)) => items
+              _ => []
+            }
         }
         let jose = match client_jose_from_fields(entry, public_keys) {
           Ok(jose) => jose
@@ -850,7 +858,14 @@ fn parse_clients(
           Err(error) => return Err(error)
         }
         let client_notification_endpoint = match
-          optional_string(entry, "client_notification_endpoint") {
+          optional_string(
+            entry,
+            if entry.contains("backchannel_client_notification_endpoint") {
+              "backchannel_client_notification_endpoint"
+            } else {
+              "client_notification_endpoint"
+            },
+          ) {
           Ok(value) => value
           Err(error) => return Err(error)
         }
@@ -940,6 +955,10 @@ fn parse_clients(
           jwt_secret,
           jwks,
           jose,
+          ciba: match ciba_client_from_fields(entry) {
+            Ok(value) => value
+            Err(reason) => return Err(InvalidConfig(reason))
+          },
           tls_client_subject,
           tls_subject_selector: match client_tls_selector(entry) {
             Ok(value) => value

@@ -78,3 +78,11 @@
 - 4项异步回归通过，包含上下文、回调失败清理、重启重试与并发防重复。scripts/ciba_check.py真实HTTP通过审批/通知/领令牌/UserInfo、通知503后重启自动重试、非法binding、未知账户、Origin/跨浏览器拒绝，已接CI。
 - 发现并修复宿主多个请求/后台任务同时写state.json.tmp的竞争：persist_state由Mutex串行化，snapshot在取得锁后读取。
 - 剩余：客户端注册的CIBA delivery-mode/user-code/request-signing元数据、CIBA请求对象、Grant对象式结果/完整事件仍须对齐；当前既有低层API保留旧profile作为兼容入口。不要把此子项表述为整个CIBA已完成。
+
+### CIBA 客户端元数据与签名请求
+
+- 按固定上游新增 CibaClient，静态配置、动态注册/更新和存储恢复接入 delivery-mode、user-code、request-signing 元数据，识别标准 backchannel_client_notification_endpoint。CIBA 客户端必须注册 poll/ping；ping 必须有通知端点。原先额外的 push 新配置现拒绝，旧公共 delivery 枚举仅为读取旧状态保留。
+- 请求使用注册模式；poll 忽略通知令牌，ping 按上游 Bearer 字符集和1024字符上限检查。异步响应仅 auth_req_id/expires_in；用户码异步验证回调在账户识别后、设备触发前运行。
+- CIBA Request Object 用独立注册签名算法与客户端公钥验签，要求 exp/iat/nbf/jti，校验 issuer/audience、有效期、nbf、client_id，拒绝嵌套和加密请求对象。上游 CIBA 不接受加密 JAR。HTTP 认证仍使用外层，协议字段只取已验证对象；支持 aud 数组。静态配置补读标准 jwks.keys，保留旧 client_jwks。
+- 17项 CIBA 定向回归通过；真实 HTTP 原流程与 ES256签名请求→审批→令牌通过，包括缺失声明、缺失必需请求对象、加密对象、客户端不匹配拒绝。aud数组的最后修改需随最终HTTP再复验。fmt/info/check通过。完整回归尚待最终统一执行。
+- 仍待：CIBA nonce/claims/RAR 等完整请求上下文、Grant 对象式结果、全量事件与上游完整测试迁移。此片不宣称 CIBA 全部行为已等价。

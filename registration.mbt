@@ -78,6 +78,15 @@ fn client_entry(client : Client) -> Json {
   if client.jwt_secret is Some(jwt_secret) {
     fields["jwt_secret"] = Json::string(jwt_secret)
   }
+  if client.ciba.delivery_mode is Some(mode) {
+    fields["backchannel_token_delivery_mode"] = Json::string(mode)
+  }
+  fields["backchannel_user_code_parameter"] = Json::boolean(
+    client.ciba.user_code_parameter,
+  )
+  if client.ciba.request_signing_alg is Some(alg) {
+    fields["backchannel_authentication_request_signing_alg"] = Json::string(alg)
+  }
   if client.tls_subject_selector is Some((property, value)) {
     fields[property] = Json::string(value)
   }
@@ -294,6 +303,10 @@ fn client_restore(json : Json) -> Client? {
     jwt_secret: optional_string_field(json, "jwt_secret"),
     jwks,
     jose,
+    ciba: match ciba_client_from_fields(jose_fields) {
+      Ok(value) => value
+      Err(_) => return None
+    },
     tls_client_subject: optional_string_field(json, "tls_client_subject"),
     tls_subject_selector: match client_tls_selector(jose_fields) {
       Ok(value) => value
@@ -412,6 +425,7 @@ fn valid_dynamic_client(
     Some(uri) => valid_redirect_uri(uri)
     None => true
   }) &&
+  valid_ciba_client(client, ["poll", "ping"], enabled) &&
   valid_client_auth(client) &&
   valid_client_jose(client, enabled) &&
   valid_id_token_encryption(client, enabled~) &&
@@ -444,6 +458,9 @@ pub fn Provider::register_dynamic_client(
   guard !self.clients.contains(client.client_id) &&
     !self.dynamic_clients.has(store_key("client", client.client_id)) else {
     return Err(DuplicateClient(client.client_id))
+  }
+  guard valid_ciba_client(client, self.ciba_delivery_modes, self.enabled_jwa) else {
+    return Err(InvalidClient(client.client_id))
   }
   guard client.response_types.all(item => self.response_types.contains(item)) else {
     return Err(InvalidClient(client.client_id))
@@ -498,7 +515,12 @@ pub fn Provider::update_dynamic_client(
     Some(record) => record
     None => return Err(InvalidClient(client_id))
   }
-  guard registration.client.client_id == client_id &&
+  guard valid_ciba_client(
+      registration.client,
+      self.ciba_delivery_modes,
+      self.enabled_jwa,
+    ) &&
+    registration.client.client_id == client_id &&
     self.client_auth_methods().contains(registration.client.auth_method) &&
     valid_dynamic_client(
       registration.client,
@@ -954,7 +976,14 @@ pub fn parse_client_registration(
     Err(error) => return Err(error)
   }
   let client_notification_endpoint = match
-    registration_optional_string(fields, "client_notification_endpoint") {
+    registration_optional_string(
+      fields,
+      if fields.contains("backchannel_client_notification_endpoint") {
+        "backchannel_client_notification_endpoint"
+      } else {
+        "client_notification_endpoint"
+      },
+    ) {
     Ok(value) => value
     Err(error) => return Err(error)
   }
@@ -1189,6 +1218,10 @@ pub fn parse_client_registration(
     jwt_secret,
     jwks: jwks.copy(),
     jose,
+    ciba: match ciba_client_from_fields(fields) {
+      Ok(value) => value
+      Err(reason) => return Err(reason)
+    },
     tls_client_subject,
     tls_subject_selector: match client_tls_selector(fields) {
       Ok(value) => value
@@ -1262,6 +1295,17 @@ pub fn parse_client_registration(
   if !public_keys.is_empty() {
     metadata["jwks"] = { "keys": Json::array(public_keys) }
   }
+  if client.ciba.delivery_mode is Some(mode) {
+    metadata["backchannel_token_delivery_mode"] = Json::string(mode)
+    metadata["backchannel_user_code_parameter"] = Json::boolean(
+      client.ciba.user_code_parameter,
+    )
+  }
+  if client.ciba.request_signing_alg is Some(alg) {
+    metadata["backchannel_authentication_request_signing_alg"] = Json::string(
+      alg,
+    )
+  }
   if client.tls_subject_selector is Some((property, value)) {
     metadata[property] = Json::string(value)
   }
@@ -1272,7 +1316,7 @@ pub fn parse_client_registration(
     metadata["backchannel_logout_uri"] = Json::string(uri)
   }
   if client_notification_endpoint is Some(uri) {
-    metadata["client_notification_endpoint"] = Json::string(uri)
+    metadata["backchannel_client_notification_endpoint"] = Json::string(uri)
   }
   if !post_logout_redirect_uris.is_empty() {
     metadata["post_logout_redirect_uris"] = Json::array(

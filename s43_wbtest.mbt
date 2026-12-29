@@ -229,6 +229,7 @@ test "a client requiring encrypted introspection is refused without the JWT Acce
     extra_metadata: Map([]),
     jose: ClientJose::default(),
     tls_subject_selector: None,
+    ciba: CibaClient::default(),
   }
   let provider = Provider::new(
     "https://id.example.com",

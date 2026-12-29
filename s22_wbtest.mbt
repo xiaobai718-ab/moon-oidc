@@ -173,8 +173,7 @@ test "a backchannel request needs a hint and a registered scope" {
 }
 
 ///|
-/// An engine whose client registered a notification endpoint, so ping and push
-/// delivery have somewhere to go.
+/// An engine whose client registered its delivery mode and notification endpoint.
 fn notification_engine(
   now : Ref[Int64],
   modes : Array[String],
@@ -183,6 +182,9 @@ fn notification_engine(
   let client = {
     ..ciba_client(),
     client_notification_endpoint: Some("https://rp.example/ciba"),
+    ciba: CibaClient::new(
+      delivery_mode=Some(if modes.contains("ping") { "ping" } else { "poll" }),
+    ).unwrap(),
   }
   let provider = Provider::new(
     "https://id.example.com",
@@ -237,75 +239,39 @@ test "ping delivery tells the client and leaves polling intact" {
 }
 
 ///|
-test "push delivery carries the tokens and spends the request" {
-  let engine = notification_engine(Ref(1000L), ["poll", "push"])
-  let id = notification_request(engine)
-  match engine.ciba_approve(id, "demo-user", 1000L, consent=true).unwrap() {
-    Push(endpoint, notification, document) => {
-      assert_eq(endpoint, "https://rp.example/ciba")
-      assert_true(notification.length() > 0)
-      let pushed_access = match document {
-        { "access_token": String(value), .. } => value
-        _ => ""
-      }
-      assert_true(pushed_access.length() > 0)
-      assert_true(
-        engine.userinfo(pushed_access) is Ok({ "sub": String("demo-user"), .. }),
-      )
-    }
-    _ => fail("expected push delivery")
-  }
-  // The request was spent by the push: polling it again is invalid_grant,
-  // matching upstream's consumed-source answer (D-047).
+test "CIBA delivery configuration matches the fixed upstream poll and ping inventory" {
   assert_true(
-    engine.ciba_token(id, "demo-web") is Err({ error: "invalid_grant", .. }),
+    Provider::new("https://id.example.com", [ciba_client()], ciba_delivery_modes=[
+      "poll", "push",
+    ])
+    is Err(InvalidConfig(_)),
   )
-  // A denial is pushed as the error document instead of tokens.
-  let denied = notification_request(engine)
-  match
-    engine.ciba_approve(denied, "demo-user", 1000L, consent=false).unwrap() {
-    Push(_, _, document) =>
-      assert_true(document is { "error": String("access_denied"), .. })
-    _ => fail("expected push delivery of the denial")
-  }
 }
 
 ///|
-test "a notification token needs support and an endpoint" {
-  // A poll-only deployment refuses the notification token outright.
+test "poll ignores unused notification credentials and ping requires a registered endpoint" {
   let poll_only = ciba_engine(Ref(1000L))
-  assert_true(
-    poll_only.backchannel_authenticate(
+  let started = poll_only
+    .backchannel_authenticate(
       "demo-web",
       Some("openid"),
       login_hint=Some("demo-user"),
-      client_notification_token=Some("client-notification-token"),
+      client_notification_token=Some("unused token is ignored"),
     )
-    is Err({ error: "invalid_request", .. }),
-  )
-  // ping support without a registered endpoint cannot deliver either.
-  let no_endpoint = Provider::new(
-    "https://id.example.com",
-    [ciba_client()],
-    ciba_delivery_modes=["poll", "ping"],
-    features=Features::all_enabled(),
-    formats=Formats::new(access_token=Some("jwt")).unwrap(),
-  ).unwrap()
-  let engine = AuthorizationServer::new(
-    no_endpoint,
-    accounts=test_accounts(),
-    clock=() => 1000L,
-    random=() => "s22n-x",
-    sign=claims => claims.stringify(),
-  )
+    .unwrap()
+  guard started is { "auth_req_id": String(id), .. } else { fail("request") }
   assert_true(
-    engine.backchannel_authenticate(
-      "demo-web",
-      Some("openid"),
-      login_hint=Some("demo-user"),
-      client_notification_token=Some("client-notification-token"),
-    )
-    is Err({ error: "invalid_request", .. }),
+    poll_only.ciba_approve(id, "demo-user", 1000L, consent=true) is Ok(PollOnly),
+  )
+  let missing_endpoint = {
+    ..ciba_client(),
+    ciba: CibaClient::new(delivery_mode=Some("ping")).unwrap(),
+  }
+  assert_true(
+    Provider::new("https://id.example.com", [missing_endpoint], ciba_delivery_modes=[
+      "poll", "ping",
+    ])
+    is Err(InvalidClient(_)),
   )
 }
 

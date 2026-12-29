@@ -38,6 +38,7 @@ fn demo_client() -> Client {
     extra_metadata: Map([]),
     jose: ClientJose::default(),
     tls_subject_selector: None,
+    ciba: CibaClient::default(),
     id_token_encrypted_response_enc: None,
   }
 }
@@ -51,6 +52,7 @@ fn ciba_client() -> Client {
   {
     ..demo_client(),
     grant_types: ["authorization_code", "refresh_token", grant_type_ciba],
+    ciba: CibaClient::new(delivery_mode=Some("poll")).unwrap(),
   }
 }
 

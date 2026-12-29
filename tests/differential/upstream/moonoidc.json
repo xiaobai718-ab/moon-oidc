@@ -62,7 +62,8 @@
       ],
       "grant_types": [
         "urn:openid:params:grant-type:ciba"
-      ]
+      ],
+      "backchannel_token_delivery_mode": "poll"
     }
   ],
   "users": [

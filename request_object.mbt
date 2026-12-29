@@ -73,6 +73,7 @@ fn verify_request_object(
   now : Int64,
   allowed_algs~ : Array[String] = jwa_supported_request_object_signing(),
   clock_tolerance~ : Int64 = 0,
+  check_issued~ : Bool = true,
 ) -> Result[Json, OAuthError] {
   guard jwt.length() <= 16384 else { return Err(request_object_error()) }
   let parts = jwt.split(".").collect()
@@ -118,7 +119,7 @@ fn verify_request_object(
   }
   match json_time_field(claims, "iat") {
     Some(issued) =>
-      if issued > now + clock_tolerance {
+      if check_issued && issued > now + clock_tolerance {
         return Err(request_object_error())
       }
     None => ()

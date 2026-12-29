@@ -273,37 +273,35 @@ pub fn AuthorizationServer::backchannel_authenticate(
       oauth_error("invalid_request", "requested_expiry exceeds this deployment"),
     )
   }
-  // CIBA §7.1/§10: a notification token asks for ping or push delivery, which the
-  // deployment has to support and the client has to have an endpoint for.
-  let delivery = match client_notification_token {
-    None => "poll"
-    Some(token) => {
-      guard !token.is_empty() else {
-        return Err(
-          oauth_error("invalid_request", "client_notification_token is empty"),
-        )
-      }
-      guard client.client_notification_endpoint is Some(_) else {
-        return Err(
-          oauth_error(
-            "invalid_request", "This client registered no client_notification_endpoint",
-          ),
-        )
-      }
-      guard self.provider.ciba_delivery_modes.contains("push") ||
-        self.provider.ciba_delivery_modes.contains("ping") else {
+  let delivery = match client.ciba.delivery_mode {
+    Some(mode) if self.provider.ciba_delivery_modes.contains(mode) => mode
+    _ =>
+      return Err(
+        oauth_error(
+          "invalid_request", "Client has no supported backchannel delivery mode",
+        ),
+      )
+  }
+  let notification_token = if delivery == "poll" {
+    None
+  } else {
+    let token = match client_notification_token {
+      Some(token) if valid_notification_bearer(token) => token
+      _ =>
         return Err(
           oauth_error(
-            "invalid_request", "This deployment only supports poll delivery",
+            "invalid_request", "client_notification_token must be a valid Bearer token of at most 1024 characters",
           ),
         )
-      }
-      if self.provider.ciba_delivery_modes.contains("push") {
-        "push"
-      } else {
-        "ping"
-      }
     }
+    guard client.client_notification_endpoint is Some(_) else {
+      return Err(
+        oauth_error(
+          "invalid_request", "Client registered no backchannel_client_notification_endpoint",
+        ),
+      )
+    }
+    Some(token)
   }
   let resources = match
     normalize_resources(self.provider, resources, client_id=Some(client_id)) {
@@ -331,7 +329,7 @@ pub fn AuthorizationServer::backchannel_authenticate(
     subject: None,
     auth_time: None,
     delivery,
-    notification_token: client_notification_token,
+    notification_token,
     resources,
     acr: None,
     amr: [],

@@ -1,6 +1,6 @@
 ///|
 async test "CIBA async hooks resolve hints validate policy and trigger the identified account" {
-  let engine = notification_engine(Ref(1000L), ["poll", "ping"])
+  let engine = notification_engine(Ref(1000L), ["poll"])
   let seen : Array[CibaContext] = []
   engine.set_ciba_hooks(
     CibaHooks::new(
@@ -60,7 +60,7 @@ async test "CIBA async hooks resolve hints validate policy and trigger the ident
 
 ///|
 async test "CIBA default binding rules and trigger failures reject without orphaning a request" {
-  let engine = notification_engine(Ref(1000L), ["poll", "ping"])
+  let engine = notification_engine(Ref(1000L), ["poll"])
   assert_true(
     engine.backchannel_authenticate_async(
       "demo-web",
@@ -88,6 +88,49 @@ async test "CIBA default binding rules and trigger failures reject without orpha
     is Err({ error: "temporarily_unavailable", .. }),
   )
   assert_eq(engine.store.count("ciba"), 0)
+}
+
+///|
+async test "CIBA user-code verifier sees the identified account before device delivery" {
+  let engine = notification_engine(Ref(1000L), ["poll"])
+  let calls : Array[String] = []
+  engine.set_ciba_hooks(
+    CibaHooks::new(
+      verify_user_code=Some(context => {
+        assert_eq(context.account_id, Some("demo-user"))
+        calls.push("verify")
+        if context.parameters.get("user_code") == Some(Json::string("CODE-42")) {
+          Ok(())
+        } else {
+          Err(oauth_error("invalid_user_code", "Incorrect user code"))
+        }
+      }),
+      trigger=Some((_, _) => {
+        calls.push("trigger")
+        Ok(())
+      }),
+    ),
+  )
+  assert_true(
+    engine.backchannel_authenticate_async(
+      "demo-web",
+      Some("openid"),
+      login_hint=Some("alice"),
+      user_code=Some("wrong"),
+    )
+    is Err({ error: "invalid_user_code", .. }),
+  )
+  assert_eq(engine.store.count("ciba"), 0)
+  assert_true(
+    engine.backchannel_authenticate_async(
+      "demo-web",
+      Some("openid"),
+      login_hint=Some("alice"),
+      user_code=Some("CODE-42"),
+    )
+    is Ok(_),
+  )
+  assert_eq(calls, ["verify", "verify", "trigger"])
 }
 
 ///|
