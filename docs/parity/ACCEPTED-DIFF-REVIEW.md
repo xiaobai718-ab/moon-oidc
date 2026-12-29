@@ -74,3 +74,5 @@
 - 新增 `resource_server_resolver~` / `ResourceServerInfo::new`，可按客户端解析资源 audience、scope、TTL、opaque/JWT 格式及宿主格式化回调；新增 `extra_token_claims~`，不能覆盖协议声明，额外声明持久化并由内省返回。所有签发路径改为传播策略错误并按实际记录返回 expires_in；授权码 ID Token 改读 IdToken TTL。资源回调及既有资源/令牌回归 30/30 通过。多资源选择、defaultResource/useGrantedResource 及完整资源签名加密配置仍继续实施，保持 partial。
 
 - 资源选择新增 `default_resource~` / `use_granted_resource~`。授权码与刷新按上游默认选择 UserInfo，显式资源只能选已批准子集；单访问令牌不再签给多个资源。刷新记录保留原授权资源集合，Device/CIBA 的 token 入口接收 resource 并复用选择规则。新增/调整的 16 项资源场景通过，旧多 audience 测试改为单资源授权与选择断言。完整同配置差分和边界仍需最终回归。
+
+- 新增异步 `FetchAdapter` / `FetchRequest` / `FetchResponse`，通过 `Provider::new(fetch_adapter~)` 注入；metadata document 和 registration helper fetch 已接入。宿主对默认/自定义 fetch 均实施 2500ms 超时，并校验状态码、UTF-8、字节大小和响应缓存头。2 项异步回归通过。上游实际连接 IP 的 SSRF 检查及完整请求上下文还需核对，不能把可注入接口等同为整个 fetch 能力完成。

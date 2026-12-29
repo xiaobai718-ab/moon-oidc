@@ -154,9 +154,11 @@ fn registration_initial_access_ok(req : @http.RequestHeader) -> Bool {
 /// and at most 64 KiB. The engine never reaches the network on its own.
 async fn fetch_registration_document(
   url : String,
+  provider~ : @oidc.Provider? = None,
+  purpose~ : String = "",
   max_bytes~ : Int32 = 65536,
 ) -> Result[String, String] noraise {
-  match fetch_registration_response(url, max_bytes~) {
+  match fetch_registration_response(url, provider~, purpose~, max_bytes~) {
     Ok((text, _)) => Ok(text)
     Err(reason) => Err(reason)
   }
@@ -165,23 +167,71 @@ async fn fetch_registration_document(
 ///|
 async fn fetch_registration_response(
   url : String,
+  provider~ : @oidc.Provider? = None,
+  purpose~ : String = "",
   max_bytes~ : Int32 = 65536,
 ) -> Result[(String, Map[@http.CaseInsensitiveString, String]), String] noraise {
   guard url.has_prefix("https://") && !url.contains("#") else {
     return Err("is not an https URL")
   }
-  let (header, body) = @http.get(url, headers={ "Accept": "application/json" }) catch {
-    _ => return Err("could not be reached")
+  match provider {
+    Some(provider) =>
+      match provider.fetch_adapter() {
+        Some(fetch) => {
+          let request : @oidc.FetchRequest = {
+            url,
+            http_method: "GET",
+            headers: { "accept": "application/json", "user-agent": "" },
+            body: b"",
+            purpose,
+            client_id: None,
+            redirect: "manual",
+            timeout_ms: 2500,
+            max_response_bytes: max_bytes,
+          }
+          let fetched = @async.with_timeout(2500, () => fetch(request)) catch {
+            _ => return Err("fetch failed or timed out")
+          }
+          let response = match fetched {
+            Ok(response) => response
+            Err(reason) => return Err(reason)
+          }
+          guard response.status == 200 else {
+            return Err("answered " + response.status.to_string())
+          }
+          guard max_bytes <= 0 || response.body.length() <= max_bytes else {
+            return Err("is larger than the allowed limit")
+          }
+          let text = @utf8.decode(response.body) catch {
+            _ => return Err("is not UTF-8")
+          }
+          guard !text.is_empty() else { return Err("was empty") }
+          let headers : Map[@http.CaseInsensitiveString, String] = Map([])
+          for name, value in response.headers {
+            headers[@http.CaseInsensitiveString(name)] = value
+          }
+          return Ok((text, headers))
+        }
+        None => ()
+      }
+    None => ()
   }
-  if header.code != 200 {
-    return Err("answered " + header.code.to_string())
+  @async.with_timeout(2500, () => {
+    let (header, body) = @http.get(url, headers={ "Accept": "application/json" }) catch {
+      _ => return Err("could not be reached")
+    }
+    if header.code != 200 {
+      return Err("answered " + header.code.to_string())
+    }
+    let text = body.text() catch { _ => return Err("could not be read") }
+    guard max_bytes <= 0 || @utf8.encode(text).length() <= max_bytes else {
+      return Err("is larger than the allowed limit")
+    }
+    guard !text.is_empty() else { return Err("was empty") }
+    Ok((text, header.headers))
+  }) catch {
+    _ => Err("fetch failed or timed out")
   }
-  let text = body.text() catch { _ => return Err("could not be read") }
-  guard max_bytes <= 0 || @utf8.encode(text).length() <= max_bytes else {
-    return Err("is larger than the allowed limit")
-  }
-  guard !text.is_empty() else { return Err("was empty") }
-  Ok((text, header.headers))
 }
 
 ///|
@@ -237,6 +287,8 @@ async fn ensure_client_id_metadata_client(
   let (text, headers) = match
     fetch_registration_response(
       client_id,
+      provider=Some(provider),
+      purpose="client_id metadata document",
       max_bytes=provider.fetch_response_body_limit(
         "client_id metadata document",
       ),
@@ -313,7 +365,13 @@ async fn handle_register(
     } else {
       provider.fetch_response_body_limit(purpose)
     }
-    match fetch_registration_document(url, max_bytes=limit) {
+    match
+      fetch_registration_document(
+        url,
+        provider=Some(provider),
+        purpose~,
+        max_bytes=limit,
+      ) {
       Ok(document) => documents[url] = document
       Err(reason) => {
         registration_bad_metadata(

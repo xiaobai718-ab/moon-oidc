@@ -725,6 +725,24 @@ pub fn Features::token_exchange(Self) -> Bool
 pub fn Features::userinfo(Self) -> Bool
 pub fn Features::web_message_response_mode(Self) -> Bool
 
+pub(all) struct FetchRequest {
+  url : String
+  http_method : String
+  headers : Map[String, String]
+  body : Bytes
+  purpose : String
+  client_id : String?
+  redirect : String
+  timeout_ms : Int32
+  max_response_bytes : Int32
+}
+
+pub(all) struct FetchResponse {
+  status : Int32
+  headers : Map[String, String]
+  body : Bytes
+}
+
 pub struct Formats {
   // private fields
 }
@@ -922,6 +940,7 @@ pub fn Provider::extra_client_metadata(Self) -> ExtraClientMetadata
 pub fn Provider::extra_params(Self) -> Array[String]
 pub fn Provider::fapi(Self) -> Bool
 pub fn Provider::features(Self) -> Features
+pub fn Provider::fetch_adapter(Self) -> (async (FetchRequest) -> Result[FetchResponse, String])?
 pub fn Provider::fetch_response_body_limit(Self, String) -> Int32
 pub fn Provider::find_client(Self, String) -> Client?
 pub fn Provider::formats(Self) -> Formats
@@ -930,7 +949,7 @@ pub fn Provider::issue_refresh_token(Self, IssueRefreshTokenFacts) -> Bool
 pub fn Provider::issuer(Self) -> String
 pub fn Provider::metadata(Self) -> @json.Json
 pub fn Provider::metadata_document_fetch_allowed(Self, String) -> Bool
-pub fn Provider::new(String, Array[Client], allow_loopback_http? : Bool, trust_proxy_client_cert? : Bool, certificate_bound_access_tokens? : Bool, require_dpop_nonce? : Bool, session_bound_tokens? : Bool, fapi? : Bool, request_object_encryption? : Bool, ciba_delivery_modes? : Array[String], credentials? : Array[CredentialConfiguration], resources? : Array[String], resource_server_resolver? : ((String, Client) -> Result[ResourceServerInfo, OAuthError])?, extra_token_claims? : ((AccessTokenContext) -> Result[Map[String, @json.Json], OAuthError])?, default_resource? : ((Client, Array[String]?) -> Result[String?, OAuthError])?, use_granted_resource? : ((Client, Array[String], Array[String]) -> Bool)?, registration_rules? : Array[RegistrationRule], pkce_required? : ((Client) -> Bool)?, ttl? : Ttl, ttl_callback? : ((String, Ttl) -> Int64?)?, rotate_refresh_token? : ((RefreshTokenFacts) -> Bool)?, issue_refresh_token? : ((IssueRefreshTokenFacts) -> Bool)?, routes? : Routes, features? : Features, acr_values? : Array[String], response_types? : Array[String], subject_types? : Array[String], pairwise_identifier? : ((String, Client) -> String)?, discovery? : Map[String, @json.Json], allow_omitting_single_registered_redirect_uri? : Bool, accept_query_param_access_tokens? : Bool, conform_id_token_claims? : Bool, cookies? : Cookies, enable_http_post_methods? : Bool, extra_client_metadata? : ExtraClientMetadata, formats? : Formats, enabled_jwa? : EnabledJwa, extra_params? : Array[String], extra_param_validators? : Map[String, (AuthorizationRequest, @json.Json?, Client) -> Result[Unit, OAuthError]], attestation_key_resolver? : ((@json.Json, @json.Json, Client) -> Result[Array[Jwk], String])?, attestation_validator? : ((Client, @json.Json, @json.Json) -> Result[Unit, OAuthError])?, challenge_secret? : Bytes?, metadata_document_policy? : MetadataDocumentPolicy, clock_tolerance? : Int64, client_based_cors? : ((String, Client) -> Bool)?, client_auth_methods? : Array[String]?, scopes? : Array[String]?, claims? : Map[String, Array[String]]?, global_claims? : Array[String]?, client_defaults? : ClientDefaults, fetch_response_body_limits? : Map[String, Int32]?, rar_types? : Array[String], rar_validator? : ((String, @json.Json) -> Bool)?) -> Result[Self, ConfigError]
+pub fn Provider::new(String, Array[Client], allow_loopback_http? : Bool, trust_proxy_client_cert? : Bool, certificate_bound_access_tokens? : Bool, require_dpop_nonce? : Bool, session_bound_tokens? : Bool, fapi? : Bool, request_object_encryption? : Bool, ciba_delivery_modes? : Array[String], credentials? : Array[CredentialConfiguration], resources? : Array[String], resource_server_resolver? : ((String, Client) -> Result[ResourceServerInfo, OAuthError])?, extra_token_claims? : ((AccessTokenContext) -> Result[Map[String, @json.Json], OAuthError])?, default_resource? : ((Client, Array[String]?) -> Result[String?, OAuthError])?, use_granted_resource? : ((Client, Array[String], Array[String]) -> Bool)?, registration_rules? : Array[RegistrationRule], pkce_required? : ((Client) -> Bool)?, ttl? : Ttl, ttl_callback? : ((String, Ttl) -> Int64?)?, rotate_refresh_token? : ((RefreshTokenFacts) -> Bool)?, issue_refresh_token? : ((IssueRefreshTokenFacts) -> Bool)?, routes? : Routes, features? : Features, acr_values? : Array[String], response_types? : Array[String], subject_types? : Array[String], pairwise_identifier? : ((String, Client) -> String)?, discovery? : Map[String, @json.Json], allow_omitting_single_registered_redirect_uri? : Bool, accept_query_param_access_tokens? : Bool, conform_id_token_claims? : Bool, cookies? : Cookies, enable_http_post_methods? : Bool, extra_client_metadata? : ExtraClientMetadata, formats? : Formats, enabled_jwa? : EnabledJwa, extra_params? : Array[String], extra_param_validators? : Map[String, (AuthorizationRequest, @json.Json?, Client) -> Result[Unit, OAuthError]], attestation_key_resolver? : ((@json.Json, @json.Json, Client) -> Result[Array[Jwk], String])?, attestation_validator? : ((Client, @json.Json, @json.Json) -> Result[Unit, OAuthError])?, challenge_secret? : Bytes?, metadata_document_policy? : MetadataDocumentPolicy, clock_tolerance? : Int64, client_based_cors? : ((String, Client) -> Bool)?, client_auth_methods? : Array[String]?, scopes? : Array[String]?, claims? : Map[String, Array[String]]?, global_claims? : Array[String]?, client_defaults? : ClientDefaults, fetch_response_body_limits? : Map[String, Int32]?, fetch_adapter? : (async (FetchRequest) -> Result[FetchResponse, String])?, rar_types? : Array[String], rar_validator? : ((String, @json.Json) -> Bool)?) -> Result[Self, ConfigError]
 pub fn Provider::off(Self, String) -> Unit
 pub fn Provider::on(Self, String, (@json.Json) -> Unit) -> Self
 pub fn Provider::pairwise_identifier(Self) -> ((String, Client) -> String)?
@@ -1141,6 +1160,8 @@ pub type EventListener = (@json.Json) -> Unit
 pub type ExtraParamValidator = (AuthorizationRequest, @json.Json?, Client) -> Result[Unit, OAuthError]
 
 pub type ExtraTokenClaims = (AccessTokenContext) -> Result[Map[String, @json.Json], OAuthError]
+
+pub type FetchAdapter = async (FetchRequest) -> Result[FetchResponse, String]
 
 pub type JwtSigner = (@json.Json) -> String
 

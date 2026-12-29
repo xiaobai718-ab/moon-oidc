@@ -236,6 +236,7 @@ pub struct Provider {
   /// Per-purpose external fetch response body limits (upstream
   /// `fetchResponseBodyLimits`). `-1` means unlimited.
   priv fetch_response_body_limits : Map[String, Int32]
+  priv fetch_adapter : FetchAdapter?
   /// Additional authorization_details type names (upstream
   /// `features.richAuthorizationRequests.types`).
   priv rar_types : Array[String]
@@ -358,6 +359,7 @@ pub fn Provider::new(
   global_claims~ : Array[String]? = None,
   client_defaults~ : ClientDefaults = ClientDefaults::default(),
   fetch_response_body_limits~ : Map[String, Int32]? = None,
+  fetch_adapter~ : FetchAdapter? = None,
   rar_types~ : Array[String] = [],
   rar_validator~ : ((String, Json) -> Bool)? = None,
 ) -> Result[Provider, ConfigError] {
@@ -871,6 +873,7 @@ pub fn Provider::new(
     },
     client_defaults,
     fetch_response_body_limits: normalized_fetch_limits,
+    fetch_adapter,
     rar_types: normalized_rar_types,
     rar_validator,
   })
