@@ -1618,7 +1618,36 @@ fn parse_cookie_options(
             InvalidConfig("cookies." + key + ".sameSite must be a string"),
           )
       }
-      Ok({ http_only, same_site, })
+      let domain = match optional_string(options, "domain") {
+        Ok(x) => x
+        Err(e) => return Err(e)
+      }
+      let path = match optional_string(options, "path") {
+        Ok(x) => x
+        Err(e) => return Err(e)
+      }
+      let secure = match options.get("secure") {
+        None => None
+        Some(True) => Some(true)
+        Some(False) => Some(false)
+        _ => return Err(InvalidConfig("cookies.secure must be a boolean"))
+      }
+      let signed = match require_bool(options, "signed", default=true) {
+        Ok(x) => x
+        Err(e) => return Err(e)
+      }
+      match
+        CookieOptions::new(
+          http_only~,
+          same_site~,
+          domain~,
+          path~,
+          secure~,
+          signed~,
+        ) {
+        Ok(value) => Ok(value)
+        Err(reason) => Err(InvalidConfig(reason))
+      }
     }
     Some(_) => Err(InvalidConfig("cookies." + key + " must be an object"))
   }
@@ -1905,17 +1934,19 @@ fn parse_cookie_config(
         Some(_) =>
           return Err(InvalidConfig("cookies.names.resume must be a string"))
       }
-      match table.get("keys") {
-        Some(Array(items)) =>
-          if !items.is_empty() {
-            return Err(
-              InvalidConfig(
-                "cookies.keys is not supported: session state is kept server-side",
-              ),
-            )
+      let keys = match table.get("keys") {
+        None => []
+        Some(Array(items)) => {
+          let keys : Array[String] = []
+          for item in items {
+            guard item is String(key) else {
+              return Err(InvalidConfig("cookies.keys must contain strings"))
+            }
+            keys.push(key)
           }
-        Some(_) => return Err(InvalidConfig("cookies.keys must be an array"))
-        None => ()
+          keys
+        }
+        _ => return Err(InvalidConfig("cookies.keys must be an array"))
       }
       let long = match parse_cookie_options(table, "long") {
         Ok(value) => value
@@ -1925,7 +1956,14 @@ fn parse_cookie_config(
         Ok(value) => value
         Err(error) => return Err(error)
       }
-      Ok({ session, interaction, resume_name: resume_cookie, long, short, })
+      Ok({
+        session,
+        interaction,
+        resume_name: resume_cookie,
+        long,
+        short,
+        keys,
+      })
     }
     Some(_) => Err(InvalidConfig("cookies must be an object"))
   }

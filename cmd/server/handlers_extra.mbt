@@ -176,7 +176,7 @@ async fn handle_authorization_branch(
       // needed the authorization endpoint answers 303 and redirects to the
       // interaction URL, storing the uid behind the short-lived interaction cookie.
       // The page itself is served by /interaction/:uid.
-      conn.send_response(303, "See Other", extra_headers={
+      send_host_response(conn, 303, "See Other", extra_headers={
         "Location": "/interaction/" + id,
         "Cache-Control": "no-store",
         "Connection": "close",
@@ -279,7 +279,7 @@ async fn handle_interaction_branch(
       Err(e) => respond(conn, 400, @json.ToJson::to_json(e))
       Ok(details) =>
         if req.meth == Get {
-          conn.send_response(200, "OK", extra_headers={
+          send_host_response(conn, 200, "OK", extra_headers={
             "Content-Type": "text/html; charset=utf-8",
             "Cache-Control": "no-store",
             "Connection": "close",
@@ -638,7 +638,7 @@ async fn handle_login_branch(
     Some(value) => headers["Set-Cookie"] = value
     None => ()
   }
-  conn.send_response(303, "See Other", extra_headers=headers)
+  send_host_response(conn, 303, "See Other", extra_headers=headers)
   conn.end_response()
 }
 
@@ -1240,9 +1240,9 @@ async fn handle_registration_branch(
       req.headers.get("Access-Control-Request-Headers"),
     )
     if req.headers.get("Access-Control-Request-Method") is Some(_) {
-      conn.send_response(204, "No Content", extra_headers=headers)
+      send_host_response(conn, 204, "No Content", extra_headers=headers)
     } else {
-      conn.send_response(404, "Not Found", extra_headers=headers)
+      send_host_response(conn, 404, "Not Found", extra_headers=headers)
     }
     conn.end_response()
   } else {
@@ -1511,7 +1511,7 @@ async fn send_authorization_error_page(
     "Cache-Control": "no-store",
     "Connection": "close",
   }
-  conn.send_response(400, "Bad Request", extra_headers=headers)
+  send_host_response(conn, 400, "Bad Request", extra_headers=headers)
   conn.write(@utf8.encode(authorization_error_page(error, issuer)))
   conn.end_response()
 }

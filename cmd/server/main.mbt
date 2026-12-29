@@ -58,6 +58,8 @@ async fn main {
   }
   let provider = config.provider()
   let accounts = config.accounts()
+  host_cookie_config.val = provider.cookies()
+  host_cookie_secure.val = provider.issuer().has_prefix("https://")
   let issuer = provider.issuer()
   guard accounts.length() > 0 else { abort("Configuration has no users") }
   // Durable state lives in a data directory that is never committed. Losing it
@@ -251,7 +253,8 @@ async fn main {
     .cookie_name("resume")
     .unwrap_or("_interaction_resume")
   let session_cookie_options = provider.cookies().long()
-  let session_cookie_flags = "; Path=/; Max-Age=28800" +
+  let session_cookie_flags = "; Path=/; Max-Age=" +
+    provider.ttl().session().to_string() +
     (if session_cookie_options.http_only() { "; HttpOnly" } else { "" }) +
     "; SameSite=" +
     same_site_label(session_cookie_options.same_site())
@@ -262,6 +265,8 @@ async fn main {
     same_site_label(session_cookie_options.same_site())
   server.run_forever(
     (req, conn) => {
+      prepare_cookie_context(conn, req.headers.get("Cookie").unwrap_or(""))
+      defer cookie_renewals.remove(conn.remote_addr().to_string())
       let path = req.path.split("?").next().unwrap_or("")
       let origin_header = req.headers.get("Origin").unwrap_or("")
       let cors_profile = match route_cors_profile(provider, path) {
@@ -320,9 +325,9 @@ async fn main {
             req.headers.get("Access-Control-Request-Headers"),
           )
           if req.headers.get("Access-Control-Request-Method") is Some(_) {
-            conn.send_response(204, "No Content", extra_headers=headers)
+            send_host_response(conn, 204, "No Content", extra_headers=headers)
           } else {
-            conn.send_response(404, "Not Found", extra_headers=headers)
+            send_host_response(conn, 404, "Not Found", extra_headers=headers)
           }
           conn.end_response()
         } else if req.meth == Get && path == "/health" {
@@ -1029,7 +1034,7 @@ async fn main {
               // RFC 7009: an unknown token is not an error.
               cors_headers["Cache-Control"] = "no-store"
               cors_headers["Connection"] = "close"
-              conn.send_response(200, "OK", extra_headers=cors_headers)
+              send_host_response(conn, 200, "OK", extra_headers=cors_headers)
               conn.end_response()
             }
             Err(e) =>

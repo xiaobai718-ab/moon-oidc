@@ -556,8 +556,14 @@ pub fn ConfigError::message(Self) -> String
 pub struct CookieOptions {
   // private fields
 }
+pub fn CookieOptions::default() -> Self
+pub fn CookieOptions::domain(Self) -> String?
 pub fn CookieOptions::http_only(Self) -> Bool
+pub fn CookieOptions::new(http_only? : Bool, same_site? : String, domain? : String?, path? : String?, secure? : Bool?, signed? : Bool) -> Result[Self, String]
+pub fn CookieOptions::path(Self) -> String?
 pub fn CookieOptions::same_site(Self) -> String
+pub fn CookieOptions::secure(Self) -> Bool?
+pub fn CookieOptions::signed(Self) -> Bool
 
 pub struct Cookies {
   // private fields
@@ -566,7 +572,12 @@ pub fn Cookies::default() -> Self
 pub fn Cookies::is_valid(Self) -> Bool
 pub fn Cookies::long(Self) -> CookieOptions
 pub fn Cookies::name(Self, String) -> String?
+pub fn Cookies::options(Self, String) -> CookieOptions?
 pub fn Cookies::short(Self) -> CookieOptions
+pub fn Cookies::signature(Self, String, String) -> String?
+pub fn Cookies::signs(Self, String) -> Bool
+pub fn Cookies::verify(Self, String, String, String) -> Int32?
+pub fn Cookies::with_keys(Self, Array[String]) -> Self
 
 pub(all) struct CredentialConfiguration {
   id : String

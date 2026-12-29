@@ -108,21 +108,36 @@ async fn send_authorization_response(
             @oidc.Redirect(uri) => {
               headers["Location"] = uri
               // Upstream response_modes/query.js and fragment.js answer 303.
-              conn.send_response(303, "See Other", extra_headers=headers)
+              send_host_response(conn, 303, "See Other", extra_headers=headers)
             }
             @oidc.Html(body) => {
               headers["Content-Type"] = "text/html; charset=utf-8"
-              conn.send_response(response.status, "OK", extra_headers=headers)
+              send_host_response(
+                conn,
+                response.status,
+                "OK",
+                extra_headers=headers,
+              )
               conn.write(@utf8.encode(body))
             }
             @oidc.Text(content_type, body) => {
               headers["Content-Type"] = content_type
-              conn.send_response(response.status, "OK", extra_headers=headers)
+              send_host_response(
+                conn,
+                response.status,
+                "OK",
+                extra_headers=headers,
+              )
               conn.write(@utf8.encode(body))
             }
             @oidc.Json(value) => {
               headers["Content-Type"] = "application/json; charset=utf-8"
-              conn.send_response(response.status, "OK", extra_headers=headers)
+              send_host_response(
+                conn,
+                response.status,
+                "OK",
+                extra_headers=headers,
+              )
               conn.write(@utf8.encode(value.stringify()))
             }
           }
@@ -136,7 +151,7 @@ async fn send_authorization_response(
   if response.mode == @oidc.response_mode_form_post {
     headers["Content-Type"] = "text/html; charset=utf-8"
     headers["Content-Security-Policy"] = "default-src 'none'; script-src 'unsafe-inline'; form-action http: https:"
-    conn.send_response(200, "OK", extra_headers=headers)
+    send_host_response(conn, 200, "OK", extra_headers=headers)
     conn.write(@utf8.encode(form_post_page(response)))
   } else if response.mode == @oidc.response_mode_web_message {
     headers["Content-Type"] = "text/html; charset=utf-8"
@@ -149,12 +164,12 @@ async fn send_authorization_response(
     } else {
       (200, "OK")
     }
-    conn.send_response(code, reason, extra_headers=headers)
+    send_host_response(conn, code, reason, extra_headers=headers)
     conn.write(@utf8.encode(web_message_page(response)))
   } else {
     headers["Location"] = authorization_location(response)
     // Upstream response_modes/query.js and fragment.js answer 303, not 302.
-    conn.send_response(303, "See Other", extra_headers=headers)
+    send_host_response(conn, 303, "See Other", extra_headers=headers)
   }
   conn.end_response()
 }
@@ -195,7 +210,7 @@ async fn send_html_page(
   if cookie is Some(value) {
     headers["Set-Cookie"] = value
   }
-  conn.send_response(200, "OK", extra_headers=headers)
+  send_host_response(conn, 200, "OK", extra_headers=headers)
   conn.write(@utf8.encode(html))
   conn.end_response()
 }
@@ -632,7 +647,7 @@ async fn respond_error(
     if basic {
       headers["WWW-Authenticate"] = "Basic realm=\"token\""
     }
-    conn.send_response(401, "Unauthorized", extra_headers=headers)
+    send_host_response(conn, 401, "Unauthorized", extra_headers=headers)
     conn.write(@utf8.encode(@json.ToJson::to_json(error).stringify()))
     conn.end_response()
   } else {
@@ -785,7 +800,7 @@ fn required(fields : Form, name : String) -> String raise BadInput {
 }
 
 ///|
-fn parse_cookies(raw : String) -> Map[String, String] raise BadInput {
+fn parse_cookies_raw(raw : String) -> Map[String, String] raise BadInput {
   let fields : Map[String, String] = Map([])
   for part in raw.split(";") {
     let pair = part.trim().split("=").collect()
@@ -893,7 +908,7 @@ async fn respond_jwt(
   headers["Cache-Control"] = "no-store"
   headers["Connection"] = "close"
   headers["X-Content-Type-Options"] = "nosniff"
-  conn.send_response(200, "OK", extra_headers=headers)
+  send_host_response(conn, 200, "OK", extra_headers=headers)
   conn.write(@utf8.encode(body))
   conn.end_response()
 }
@@ -918,7 +933,8 @@ async fn send_jwt_with_headers(
   headers["Cache-Control"] = "no-store"
   headers["Connection"] = "close"
   headers["X-Content-Type-Options"] = "nosniff"
-  conn.send_response(
+  send_host_response(
+    conn,
     code,
     if code == 200 {
       "OK"
@@ -935,7 +951,7 @@ async fn send_jwt_with_headers(
 /// A text answer, for the metrics scrape: the content type and the body are both
 /// plainly not JSON.
 async fn respond_text(conn : @http.ServerConnection, body : String) -> Unit {
-  conn.send_response(200, "OK", extra_headers={
+  send_host_response(conn, 200, "OK", extra_headers={
     "Content-Type": "text/plain; version=0.0.4; charset=utf-8",
     "Cache-Control": "no-store",
     "Connection": "close",
@@ -967,7 +983,8 @@ async fn send_json_with_headers(
   headers["Cache-Control"] = "no-store"
   headers["Connection"] = "close"
   headers["X-Content-Type-Options"] = "nosniff"
-  conn.send_response(
+  send_host_response(
+    conn,
     code,
     if code == 200 {
       "OK"
@@ -1142,7 +1159,7 @@ async fn respond_userinfo_json_error(
   headers["Connection"] = "close"
   headers["X-Content-Type-Options"] = "nosniff"
   headers["WWW-Authenticate"] = challenge
-  conn.send_response(status, status_text, extra_headers=headers)
+  send_host_response(conn, status, status_text, extra_headers=headers)
   conn.write(
     @utf8.encode(
       Json::object({
@@ -1246,9 +1263,9 @@ async fn respond_dpop_nonce(
   headers["DPoP-Nonce"] = nonce
   if status == 401 {
     headers["WWW-Authenticate"] = @oidc.dpop_nonce_challenge(status)
-    conn.send_response(status, "Unauthorized", extra_headers=headers)
+    send_host_response(conn, status, "Unauthorized", extra_headers=headers)
   } else {
-    conn.send_response(status, "Bad Request", extra_headers=headers)
+    send_host_response(conn, status, "Bad Request", extra_headers=headers)
   }
   conn.write(
     @utf8.encode(

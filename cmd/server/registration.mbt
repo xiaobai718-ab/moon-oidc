@@ -43,7 +43,7 @@ async fn registration_unauthorized(
   conn : @http.ServerConnection,
   message : String,
 ) -> Unit {
-  conn.send_response(401, "Unauthorized", extra_headers={
+  send_host_response(conn, 401, "Unauthorized", extra_headers={
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
     "Connection": "close",
@@ -520,7 +520,7 @@ async fn handle_registration_delete(
   client_id : String,
 ) -> Unit {
   if provider.delete_dynamic_client(client_id) {
-    conn.send_response(204, "No Content", extra_headers={
+    send_host_response(conn, 204, "No Content", extra_headers={
       "Cache-Control": "no-store",
       "Connection": "close",
     })

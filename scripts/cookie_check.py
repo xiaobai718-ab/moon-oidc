@@ -1,0 +1,116 @@
+"""Real HTTP signed-cookie interoperability, tampering, and rotation checks."""
+import base64
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from client_demo import Client
+
+
+def signature(key, value):
+    return base64.urlsafe_b64encode(
+        hmac.new(key.encode(), ('_session=' + value).encode(), hashlib.sha1).digest()
+    ).decode().rstrip('=')
+
+
+def main():
+    root = Path(__file__).resolve().parents[1]
+    executable = root / '_build/native/debug/build/cmd/server/server.exe'
+    assert executable.exists(), 'moon build --target native first'
+    with socket.socket() as probe:
+        probe.bind(('127.0.0.1', 0))
+        port = probe.getsockname()[1]
+    base = f'http://127.0.0.1:{port}'
+    with tempfile.TemporaryDirectory(prefix='moon-oidc-cookies-') as tmp:
+        directory = Path(tmp)
+        config_path = directory / 'config.json'
+        config = json.loads((root / 'config/demo.json').read_text(encoding='utf-8'))
+        proc = None
+        log = None
+
+        def stop():
+            nonlocal proc, log
+            if proc is not None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+                proc = None
+            if log is not None:
+                log.close()
+                log = None
+
+        def start(keys):
+            nonlocal proc, log
+            config['cookies'] = {'keys': keys}
+            config_path.write_text(json.dumps(config), encoding='utf-8')
+            log = open(directory / ('server-' + keys[0] + '.log'), 'wb')
+            proc = subprocess.Popen([str(executable)], cwd=root,
+                env=dict(os.environ, MOON_OIDC_CONFIG=str(config_path),
+                    MOON_OIDC_DATA=str(directory / 'data'), MOON_OIDC_PORT=str(port),
+                    MOON_OIDC_ISSUER=base), stdout=log, stderr=subprocess.STDOUT,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+            deadline = time.monotonic() + 90
+            while True:
+                if proc.poll() is not None:
+                    raise RuntimeError('server exited; see ' + str(directory))
+                try:
+                    if Client(base).request('/health')[0] == 200:
+                        return
+                except (OSError, urllib.error.URLError):
+                    pass
+                if time.monotonic() > deadline:
+                    raise TimeoutError('server readiness')
+                time.sleep(.2)
+
+        try:
+            start(['old-key'])
+            client = Client(base)
+            params, _, interaction = client.start()
+            status, _, headers = client.login(interaction)
+            assert status == 303 and 'code=' in headers['Location']
+            jar = next(h.cookiejar for h in client.opener.handlers
+                       if isinstance(h, urllib.request.HTTPCookieProcessor))
+            cookies = {c.name: c.value for c in jar}
+            sid = cookies['_session']
+            old_sig = cookies['_session.sig']
+            assert old_sig == signature('old-key', sid)
+            print('PASS signed session cookie matches independent HMAC-SHA1 verifier')
+            # Stored session must be flushed before stopping the process.
+            stop()
+            start(['new-key', 'old-key'])
+            params['prompt'] = 'none'
+            query = '/auth?' + urllib.parse.urlencode(params)
+            status, _, headers = client.request(query)
+            assert status == 303 and 'code=' in headers['Location'], headers
+            cookies = {c.name: c.value for c in jar}
+            assert cookies['_session'] == sid
+            assert cookies['_session.sig'] == signature('new-key', sid)
+            print('PASS old signature is accepted and re-signed with the new key after restart')
+            missing = Client(base).request(query, headers={'Cookie': '_session=' + sid})
+            assert missing[0] == 303 and 'error=login_required' in missing[2]['Location']
+            print('PASS unsigned session cannot reuse the authenticated session')
+            tampered = Client(base).request(query, headers={
+                'Cookie': '_session=tampered; _session.sig=' + cookies['_session.sig']})
+            assert tampered[0] == 303 and 'error=login_required' in tampered[2]['Location']
+            assert any('_session.sig=' in c and 'Max-Age=0' in c
+                       for c in tampered[2].get_all('Set-Cookie', []))
+            print('PASS tampered cookie is refused and its signature is cleared')
+            print('PASS: signed cookie HTTP checks (4 checks)')
+        finally:
+            stop()
+
+
+if __name__ == '__main__':
+    main()

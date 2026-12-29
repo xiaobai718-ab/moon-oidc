@@ -113,6 +113,12 @@ jobs:
           set -o pipefail
           python scripts/restart_check.py 2>&1 | tee restart-check.log
 
+      - name: Verify signed cookies and key rotation over HTTP
+        shell: bash
+        run: |
+          set -o pipefail
+          python scripts/cookie_check.py 2>&1 | tee cookie-check.log
+
       - name: Verify two demo relying parties end to end
         shell: bash
         run: |
@@ -132,7 +138,7 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          for log in client-demo.log restart-check.log rp-flow.log interop.log; do
+          for log in client-demo.log restart-check.log cookie-check.log rp-flow.log interop.log; do
             [ -f "$log" ] || continue
             python -c "import sys;t=open(sys.argv[1],errors='replace').read()[-3800:];print('::error title='+sys.argv[1]+'::'+t.replace('%','%25').replace(chr(13),'').replace(chr(10),'%0A'))" "$log"
           done

@@ -45,10 +45,9 @@ test "invalid cookie configuration is refused" {
     load_config(s48_config("{\"long\":{\"sameSite\":\"weird\"}}"), None)
     is Err(InvalidConfig(_)),
   )
-  // Signed-cookie keys are not modelled.
+  // Signing keys must be strings.
   assert_true(
-    load_config(s48_config("{\"keys\":[\"not-supported\"]}"), None)
-    is Err(InvalidConfig(_)),
+    load_config(s48_config("{\"keys\":[42]}"), None) is Err(InvalidConfig(_)),
   )
   assert_true(load_config(s48_config("[]"), None) is Err(InvalidConfig(_)))
 }

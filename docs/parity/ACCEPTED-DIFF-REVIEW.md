@@ -62,3 +62,9 @@
 - 7 项不同：授权 POST 错误呈现（D-048）、CIBA 请求/轮询资格两项（D-047）、发现文档、ID Token kid、JWKS 数量与类型。CIBA 与 POST 错误已列 open；部署具体密钥值可不同，加密配置与算法库存仍须按 D-044 补齐。
 - 记录摘要：`docs/parity/local-bilateral-summary.json`；原始报告和日志位于 `_build/accepted-bilateral/`。这些通过项不能替代尚未执行的完整一致性计划。
 - 当前能力清单为 **92 verified / 30 partial**；这不是完成百分比，partial 的剩余范围继续按本文件和 P0–P6 实施。
+
+
+## 合并后实施记录
+
+- `d782da6` 合并本地 `4ee795c` 与远端 `b4af8c5`，保留 D-047/D-048 修复、差分驱动改进及本地默认值/回调/缓存。合并基线 Native 全量测试 495/495。
+- Cookie 子项新增 Keygrip 默认 HMAC-SHA1 签名验证、`.sig` Cookie、旧密钥重签、同属性清除及 domain/path/secure/signed 配置。新增 4 项单元/宿主测试和 4 项真实 HTTP 检查均通过。maxAge 等其余 Cookie 选项和自定义 Keygrip 接口仍需继续核对，不能据此宣称整个 Cookie 能力完整。
