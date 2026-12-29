@@ -10,6 +10,8 @@
 /// The content-encryption algorithms this build seals with (RFC 7518 §5.2, §5.3).
 fn jwe_enc_of(name : String) -> @jwe.Enc {
   match name {
+    "A128GCM" => @jwe.A128Gcm
+    "A192GCM" => @jwe.A192Gcm
     "A128CBC-HS256" => @jwe.A128CbcHs256
     "A192CBC-HS384" => @jwe.A192CbcHs384
     "A256CBC-HS512" => @jwe.A256CbcHs512
@@ -22,6 +24,8 @@ fn jwe_enc_of(name : String) -> @jwe.Enc {
 /// A192CBC-HS384 and 64 for A256CBC-HS512.
 fn jwe_cek_len(name : String) -> Int32 {
   match name {
+    "A128GCM" => 16
+    "A192GCM" => 24
     "A192CBC-HS384" => 48
     "A256CBC-HS512" => 64
     _ => 32
@@ -36,41 +40,4 @@ fn jwe_iv_len(name : String) -> Int32 {
     "A128CBC-HS256" | "A192CBC-HS384" | "A256CBC-HS512" => 16
     _ => 12
   }
-}
-
-///|
-/// Seal `plaintext` to one RSA public key using RSA-OAEP(-256) with the
-/// negotiated content-encryption algorithm. `kid` travels in the recipient header
-/// so the client can pick its key.
-fn seal_jwe(
-  plaintext : BytesView,
-  key : @rsa.PublicKey,
-  kid : String,
-  alg : String,
-  enc : String,
-  iv : Bytes,
-  cek : Bytes,
-  seed : Bytes,
-  extra_headers~ : Map[String, Json] = Map([]),
-) -> String raise {
-  let algorithm = @jwe.Alg::of(alg)
-  let header : Map[String, Json] = { "kid": Json::string(kid) }
-  // RFC 7516 protected header fields such as `cty`, `iss` and `aud` travel next
-  // to `kid`; upstream duplicates `iss`/`aud` there for encrypted ID Tokens,
-  // UserInfo and introspection responses.
-  for name, value in extra_headers {
-    header[name] = value
-  }
-  let recipient : @jwe.Recipient = {
-    alg: algorithm,
-    key: @jwe.Key::Rsa(key),
-    cek: Some(cek),
-    seed: Some(seed),
-    header,
-    count: None,
-    ephemeral: None,
-    iv: None,
-    salt: None,
-  }
-  @jwe.seal_compact(plaintext, enc=jwe_enc_of(enc), recipient~, iv~)
 }

@@ -602,14 +602,16 @@ fn read_resources(json : Json) -> Array[String] {
 /// names four of them; a client that already speaks CBC-HMAC should not be turned
 /// away for want of a second AEAD.
 fn id_token_encryption_enc_values() -> Array[String] {
-  ["A256GCM", "A128CBC-HS256", "A192CBC-HS384", "A256CBC-HS512"]
+  [
+    "A128GCM", "A192GCM", "A256GCM", "A128CBC-HS256", "A192CBC-HS384", "A256CBC-HS512",
+  ]
 }
 
 ///|
 /// The key-management algorithms this build can seal a token with. `RSA1_5` is
 /// refused on purpose: its padding oracle is the reason `RSA-OAEP` exists.
 fn token_encryption_alg_values() -> Array[String] {
-  ["RSA-OAEP", "RSA-OAEP-256"]
+  supported_jwe_key_algorithms()
 }
 
 ///|
@@ -620,6 +622,7 @@ fn valid_encrypted_response(
   alg : String?,
   enc : String?,
   jwks : Array[Jwk],
+  client~ : Client? = None,
   alg_values~ : Array[String] = token_encryption_alg_values(),
   enc_values~ : Array[String] = id_token_encryption_enc_values(),
 ) -> Bool {
@@ -630,7 +633,13 @@ fn valid_encrypted_response(
         None => true
         Some(enc) => enc_values.contains(enc)
       }
-      alg_values.contains(alg) && enc_ok && !jwks.is_empty()
+      alg_values.contains(alg) &&
+      enc_ok &&
+      (match client {
+        Some(client) =>
+          client.encryption_key(alg, enc.unwrap_or("A128CBC-HS256")) is Ok(_)
+        None => !jwks.is_empty()
+      })
     }
   }
 }
@@ -656,6 +665,7 @@ fn valid_introspection_signing(
         client.introspection_encrypted_response_alg,
         client.introspection_encrypted_response_enc,
         client.jwks,
+        client=Some(client),
         alg_values=enabled.introspection_encryption_alg_values(),
         enc_values=enabled.introspection_encryption_enc_values(),
       )
@@ -673,6 +683,7 @@ fn valid_id_token_encryption(
     client.id_token_encrypted_response_alg,
     client.id_token_encrypted_response_enc,
     client.jwks,
+    client=Some(client),
     alg_values=enabled.id_token_encryption_alg_values(),
     enc_values=enabled.id_token_encryption_enc_values(),
   )
@@ -698,6 +709,7 @@ fn valid_userinfo_response(
         client.userinfo_encrypted_response_alg,
         client.userinfo_encrypted_response_enc,
         client.jwks,
+        client=Some(client),
         alg_values=enabled.userinfo_encryption_alg_values(),
         enc_values=enabled.userinfo_encryption_enc_values(),
       )

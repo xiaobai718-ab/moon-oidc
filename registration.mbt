@@ -422,6 +422,7 @@ fn valid_dynamic_client(
     client.authorization_encrypted_response_alg,
     client.authorization_encrypted_response_enc,
     client.jwks,
+    client=Some(client),
   ) &&
   (client.auth_method != client_auth_tls || trust_proxy_client_cert)
 }
@@ -1215,6 +1216,7 @@ pub fn parse_client_registration(
     client.authorization_encrypted_response_alg,
     client.authorization_encrypted_response_enc,
     client.jwks,
+    client=Some(client),
   ) else {
     return Err("unsupported authorization encrypted response configuration")
   }

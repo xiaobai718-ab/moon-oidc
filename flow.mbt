@@ -1621,48 +1621,17 @@ fn AuthorizationServer::encrypt_jwt_for_client(
   enc_name : String?,
   aud : String,
 ) -> Result[String, OAuthError] {
-  let jwk = match client.jwks {
-    [jwk, ..] => jwk
-    [] =>
-      return Err(
-        oauth_error("server_error", "No registered key to encrypt the token"),
-      )
-  }
-  let modulus = decode_b64url(jwk.n) catch {
-    _ => return Err(oauth_error("server_error", "Invalid token encryption key"))
-  }
-  let exponent = decode_b64url(jwk.e) catch {
-    _ => return Err(oauth_error("server_error", "Invalid token encryption key"))
-  }
-  let key = @rsa.PublicKey::new(modulus, exponent) catch {
-    _ => return Err(oauth_error("server_error", "Invalid token encryption key"))
-  }
-  let enc = match enc_name {
-    Some(enc) => enc
-    None => "A256GCM"
-  }
-  let cek = self.random_bytes(jwe_cek_len(enc))
-  let iv = self.random_bytes(jwe_iv_len(enc))
-  let seed = self.random_bytes(32)
-  let headers : Map[String, Json] = {
-    "cty": Json::string("JWT"),
-    "iss": Json::string(self.provider.issuer),
-    "aud": Json::string(aud),
-  }
-  let sealed_token = seal_jwe(
-    @utf8.encode(token),
-    key,
-    jwk.kid,
+  self.encrypt_for_client(
+    client,
+    token,
     alg,
-    enc,
-    iv,
-    cek,
-    seed,
-    extra_headers=headers,
-  ) catch {
-    _ => return Err(oauth_error("server_error", "Cannot encrypt the token"))
-  }
-  Ok(sealed_token)
+    enc_name.unwrap_or("A128CBC-HS256"),
+    {
+      "cty": Json::string("JWT"),
+      "iss": Json::string(self.provider.issuer),
+      "aud": Json::string(aud),
+    },
+  )
 }
 
 ///|

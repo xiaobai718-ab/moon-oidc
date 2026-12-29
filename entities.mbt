@@ -343,6 +343,7 @@ pub fn Provider::validate_client(
       client.authorization_encrypted_response_alg,
       client.authorization_encrypted_response_enc,
       client.jwks,
+      client=Some(client),
     ) {
     return Err("invalid authorization encrypted response configuration")
   }

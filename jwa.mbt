@@ -43,12 +43,14 @@ fn jwa_supported_signing_rs256() -> Array[String] {
 
 ///|
 fn jwa_supported_rsa_encryption_alg() -> Array[String] {
-  ["RSA-OAEP", "RSA-OAEP-256"]
+  supported_jwe_key_algorithms()
 }
 
 ///|
 fn jwa_supported_encryption_enc() -> Array[String] {
-  ["A256GCM", "A128CBC-HS256", "A192CBC-HS384", "A256CBC-HS512"]
+  [
+    "A128GCM", "A192GCM", "A256GCM", "A128CBC-HS256", "A192CBC-HS384", "A256CBC-HS512",
+  ]
 }
 
 ///|
@@ -95,17 +97,23 @@ pub fn EnabledJwa::default() -> EnabledJwa {
     userinfo_signing: ["RS256", "PS256", "ES256", "Ed25519", "EdDSA"],
     introspection_signing: ["RS256", "PS256", "ES256", "Ed25519", "EdDSA"],
     authorization_signing: ["RS256", "PS256", "ES256", "Ed25519", "EdDSA"],
-    id_token_encryption_alg: ["RSA-OAEP", "RSA-OAEP-256"],
+    id_token_encryption_alg: [
+      "A128KW", "A256KW", "ECDH-ES", "RSA-OAEP", "RSA-OAEP-256", "dir",
+    ],
     id_token_encryption_enc: [
-      "A256GCM", "A128CBC-HS256", "A192CBC-HS384", "A256CBC-HS512",
+      "A128CBC-HS256", "A128GCM", "A256CBC-HS512", "A256GCM",
     ],
-    userinfo_encryption_alg: ["RSA-OAEP", "RSA-OAEP-256"],
+    userinfo_encryption_alg: [
+      "A128KW", "A256KW", "ECDH-ES", "RSA-OAEP", "RSA-OAEP-256", "dir",
+    ],
     userinfo_encryption_enc: [
-      "A256GCM", "A128CBC-HS256", "A192CBC-HS384", "A256CBC-HS512",
+      "A128CBC-HS256", "A128GCM", "A256CBC-HS512", "A256GCM",
     ],
-    introspection_encryption_alg: ["RSA-OAEP", "RSA-OAEP-256"],
+    introspection_encryption_alg: [
+      "A128KW", "A256KW", "ECDH-ES", "RSA-OAEP", "RSA-OAEP-256", "dir",
+    ],
     introspection_encryption_enc: [
-      "A256GCM", "A128CBC-HS256", "A192CBC-HS384", "A256CBC-HS512",
+      "A128CBC-HS256", "A128GCM", "A256CBC-HS512", "A256GCM",
     ],
     request_object_encryption_alg: jwa_supported_request_object_encryption_alg(),
     request_object_encryption_enc: ["A256GCM"],

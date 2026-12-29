@@ -721,6 +721,7 @@ pub fn Provider::new(
       client.authorization_encrypted_response_alg,
       client.authorization_encrypted_response_enc,
       client.jwks,
+      client=Some(client),
     ) else {
       return Err(InvalidClient(client.client_id))
     }

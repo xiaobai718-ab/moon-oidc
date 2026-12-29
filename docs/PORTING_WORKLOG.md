@@ -42,3 +42,13 @@
 - 中途全量 519 项中 505 通过、14 失败：主要为新能力/上游算法默认值与旧负向样例冲突；已改为真实不支持的算法、给 RSA DPoP/attestation 样例显式允许列表，未删除拒绝、防重放、绑定等断言。其间发现 Discovery 的 client auth 算法被硬编码为 HS256/RS256，已改为按真实 enabledJWA 和可用认证方法生成。
 - 持续验证结果：相关配置/内省/UserInfo/attester 39 项中 38 通过，唯一 Discovery 失败随后修复，并重跑2/2；宿主 DPoP 6/6；多用途签名/注册持久化3/3；多算法登出提示1/1。登出提示接受过期凭据但校验注册算法、签名、aud、iss、sub、nbf，按上游行为。
 - HTTP 脚本已补每种算法的 RP logout 提示验证，并通过 11 种算法。此处数字只指已执行切片；最终全量与双边差分仍待完成。
+
+### 当前工作树：加密响应扩展（尚未提交）
+
+- 新增 encryption_key.mbt，客户端 enc JWK 选择覆盖 RSA/EC P-256/P-384/P-521；对称 dir/AES-KW/GCM-KW 由客户端 secret 按上游 SHA-256/384/512 截断派生；ECDH-ES 系列每次生成新的临时密钥。内容加密加入 A128GCM/A192GCM，ID Token 默认 enc 改为上游 A128CBC-HS256。旧仅 RSA seal_jwe 删除，实际签发走新实现。
+- 2 项组合回归通过，覆盖 7 对称算法 × 6 enc、4 ECDH 算法 × 6 enc，ECDH 验证每次输出不同且可解密。仍待独立 Node/Python 互操作、配置默认值/Discovery/禁用 encryption/解密 Request Object/所有旧回归对齐；此片不能直接标记为完成。
+- 当前无运行中的测试会话。上一轮全量 519/505/14 的红项已做有据修订，随后 39 项相关测试剩一个 Discovery 硬编码问题并修复重跑2/2；宿主DPoP6/6、过期多算法logout hint1/1、upstream rpMetadataChoices1/1、upstream attestation2/2。最终全量还未重新确认。
+
+- 独立验证已完成：scripts/encryption_http_check.py 使用 Authlib 解开真实 HTTP ID Token/UserInfo 的 13 种 key-management × 6 种 enc，78 组合、156 个响应全部通过，内部 RS256 由 cryptography 再验签。发现并修复 RSA-OAEP SHA-1 的种子长度应为20字节（RSA-OAEP-256为32）。已接入CI。旧加密相关回归正在单独运行。
+
+- 加密原有 s16/s43/s46/s63 共27项回归通过。响应默认算法列表进一步改为固定上游的 A128KW/A256KW/ECDH-ES/RSA-OAEP/RSA-OAEP-256/dir，默认内容算法为 A128CBC-HS256/A128GCM/A256CBC-HS512/A256GCM。可配置额外 A192/AES-GCM-KW/ECDH-KW 等已实测算法。请求对象加密默认及入口开关尚待单独继续处理，不能把响应能力等同于请求解密覆盖。

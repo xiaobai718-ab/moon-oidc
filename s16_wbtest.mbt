@@ -167,7 +167,7 @@ test "encrypted ID Tokens need a key and a supported algorithm" {
       },
       {
         ..encrypted_client(jwk),
-        id_token_encrypted_response_enc: Some("A128GCM"),
+        id_token_encrypted_response_enc: Some("unsupported"),
       },
       { ..encrypted_client(jwk), jwks: [], },
       { ..encrypted_client(jwk), id_token_encrypted_response_alg: None, },
@@ -195,14 +195,18 @@ test "encrypted ID Tokens need a key and a supported algorithm" {
     metadata
     is {
       "id_token_encryption_alg_values_supported": [
+        String("A128KW"),
+        String("A256KW"),
+        String("ECDH-ES"),
         String("RSA-OAEP"),
         String("RSA-OAEP-256"),
+        String("dir"),
       ],
       "id_token_encryption_enc_values_supported": [
-        String("A256GCM"),
         String("A128CBC-HS256"),
-        String("A192CBC-HS384"),
+        String("A128GCM"),
         String("A256CBC-HS512"),
+        String("A256GCM"),
       ],
       ..
     },
@@ -219,6 +223,9 @@ fn encrypted_engine_with(
   let count = Ref(0)
   let provider = match
     Provider::new(
+      enabled_jwa=EnabledJwa::new(
+        id_token_encryption_enc=Some(jwa_supported_encryption_enc()),
+      ).unwrap(),
       "https://id.example.com",
       [client],
       features=Features::all_enabled(),
