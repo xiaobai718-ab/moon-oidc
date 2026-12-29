@@ -177,9 +177,11 @@ pub fn AuthorizationServer::push_authorization(
   self : AuthorizationServer,
   request : AuthorizationRequest,
   client_id : String,
+  request_object~ : Bool = false,
 ) -> Result[Json, OAuthError] {
   let request = { ..request, client_id, }
-  match self.provider.validate_authorization(request) {
+  match
+    self.provider.validate_authorization(request, pushed=true, request_object~) {
     Ok(_) => ()
     Err(error) => return Err(error)
   }

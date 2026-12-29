@@ -59,21 +59,37 @@ pub fn AuthorizationServer::open_request_object(
             )
         }
       }
-      let decrypt = match self.request_decrypt {
-        Some(decrypt) => decrypt
-        None =>
-          return Err(
-            oauth_error(
-              "invalid_request", "Encrypted request objects are not enabled on this deployment",
-            ),
-          )
-      }
-      match decrypt(value) {
-        Ok(jwt) => Ok(jwt)
-        Err(_) =>
-          return Err(
-            oauth_error("invalid_request", "Cannot decrypt the request object"),
-          )
+      match self.provider.issuer_jwks() {
+        Some(jwks) =>
+          match jwks.decrypt_request_object(value) {
+            Ok(jwt) => Ok(jwt)
+            Err(_) =>
+              Err(
+                oauth_error(
+                  "invalid_request", "Cannot decrypt the request object",
+                ),
+              )
+          }
+        None => {
+          let decrypt = match self.request_decrypt {
+            Some(decrypt) => decrypt
+            None =>
+              return Err(
+                oauth_error(
+                  "invalid_request", "Encrypted request objects are not enabled on this deployment",
+                ),
+              )
+          }
+          match decrypt(value) {
+            Ok(jwt) => Ok(jwt)
+            Err(_) =>
+              return Err(
+                oauth_error(
+                  "invalid_request", "Cannot decrypt the request object",
+                ),
+              )
+          }
+        }
       }
     }
     _ => Err(request_object_error())

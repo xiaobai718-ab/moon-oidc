@@ -138,6 +138,24 @@ fn client_entry(client : Client) -> Json {
   if client.request_object_signing_alg is Some(alg) {
     fields["request_object_signing_alg"] = Json::string(alg)
   }
+  if client.require_signed_request_object {
+    fields["require_signed_request_object"] = Json::boolean(true)
+  }
+  if client.require_pushed_authorization_requests {
+    fields["require_pushed_authorization_requests"] = Json::boolean(true)
+  }
+  if client.request_object_encryption_alg is Some(alg) {
+    fields["request_object_encryption_alg"] = Json::string(alg)
+  }
+  if client.request_object_encryption_enc is Some(enc) {
+    fields["request_object_encryption_enc"] = Json::string(enc)
+  }
+  if client.dpop_bound_access_tokens {
+    fields["dpop_bound_access_tokens"] = Json::boolean(true)
+  }
+  if client.tls_client_certificate_bound_access_tokens {
+    fields["tls_client_certificate_bound_access_tokens"] = Json::boolean(true)
+  }
   if !client.default_acr_values.is_empty() {
     fields["default_acr_values"] = Json::array(
       client.default_acr_values.map(Json::string),
@@ -358,6 +376,24 @@ fn client_restore(json : Json) -> Client? {
     request_object_signing_alg: optional_string_field(
       json, "request_object_signing_alg",
     ),
+    require_signed_request_object: optional_bool_field(
+      json, "require_signed_request_object",
+    ),
+    require_pushed_authorization_requests: optional_bool_field(
+      json, "require_pushed_authorization_requests",
+    ),
+    request_object_encryption_alg: optional_string_field(
+      json, "request_object_encryption_alg",
+    ),
+    request_object_encryption_enc: optional_string_field(
+      json, "request_object_encryption_enc",
+    ),
+    dpop_bound_access_tokens: optional_bool_field(
+      json, "dpop_bound_access_tokens",
+    ),
+    tls_client_certificate_bound_access_tokens: optional_bool_field(
+      json, "tls_client_certificate_bound_access_tokens",
+    ),
     default_acr_values: optional_string_array_field(json, "default_acr_values"),
     require_auth_time: optional_bool_field(json, "require_auth_time"),
     extra_metadata: optional_object_field(json, "extra_metadata"),
@@ -435,6 +471,23 @@ fn valid_dynamic_client(
     Some(alg) => enabled.request_object_signing_alg_values().contains(alg)
     None => true
   }) &&
+  (match client.request_object_encryption_alg {
+    Some(alg) =>
+      enabled.request_object_encryption_alg_values().contains(alg) &&
+      (match client.request_object_encryption_enc {
+        Some(enc) =>
+          enabled.request_object_encryption_enc_values().contains(enc)
+        None => true
+      })
+    None => client.request_object_encryption_enc is None
+  }) &&
+  !(client.dpop_bound_access_tokens &&
+  client.tls_client_certificate_bound_access_tokens) &&
+  !((
+    client.dpop_bound_access_tokens ||
+    client.tls_client_certificate_bound_access_tokens
+  ) &&
+  client.response_types.any(rt => response_type_requests(rt, "token"))) &&
   (match client.authorization_signed_response_alg {
     Some(alg) => enabled.authorization_signing_alg_values().contains(alg)
     None => true
@@ -460,6 +513,20 @@ pub fn Provider::register_dynamic_client(
     return Err(DuplicateClient(client.client_id))
   }
   guard valid_ciba_client(client, self.ciba_delivery_modes, self.enabled_jwa) else {
+    return Err(InvalidClient(client.client_id))
+  }
+  guard (
+      !client.require_signed_request_object || self.features().request_objects()
+    ) &&
+    (
+      !client.require_pushed_authorization_requests ||
+      self.features().pushed_authorization_requests()
+    ) &&
+    (!client.dpop_bound_access_tokens || self.features().dpop()) &&
+    (
+      !client.tls_client_certificate_bound_access_tokens ||
+      self.cert_bound_tokens()
+    ) else {
     return Err(InvalidClient(client.client_id))
   }
   guard client.response_types.all(item => self.response_types.contains(item)) else {
@@ -526,6 +593,19 @@ pub fn Provider::update_dynamic_client(
       registration.client,
       self.trust_proxy_client_cert || self.mtls is Some(_),
       enabled=self.enabled_jwa,
+    ) &&
+    (
+      !registration.client.require_signed_request_object ||
+      self.features().request_objects()
+    ) &&
+    (
+      !registration.client.require_pushed_authorization_requests ||
+      self.features().pushed_authorization_requests()
+    ) &&
+    (!registration.client.dpop_bound_access_tokens || self.features().dpop()) &&
+    (
+      !registration.client.tls_client_certificate_bound_access_tokens ||
+      self.cert_bound_tokens()
     ) &&
     self.subject_types.contains(registration.client.subject_type) &&
     (
@@ -843,9 +923,13 @@ pub fn parse_client_registration(
   source~ : ClientMetadataSource = ClientMetadataSource::Registration,
   subject_types~ : Array[String] = ["public"],
   enabled_jwa~ : EnabledJwa = EnabledJwa::default(),
-  default_auth_method~ : String = client_auth_none,
-  default_response_types~ : Array[String] = [],
+  default_auth_method~ : String = client_auth_basic,
+  default_response_types~ : Array[String] = ["code"],
   default_grant_types~ : Array[String] = ["authorization_code"],
+  features~ : Features = Features::default(),
+  mtls_enabled~ : Bool = false,
+  certificate_bound_access_tokens~ : Bool = false,
+  client_defaults~ : ClientDefaults = ClientDefaults::default(),
 ) -> Result[ClientRegistration, String] {
   let raw_fields = match json {
     Object(fields) => fields
@@ -855,7 +939,14 @@ pub fn parse_client_registration(
   // properties are kept, the validator runs once per listed property, and the
   // metadata it leaves behind is what the parser and the response read.
   let (fields, extra_metadata) = match
-    resolve_extra_client_metadata(extra_client_metadata, source, raw_fields) {
+    resolve_extra_client_metadata(
+      extra_client_metadata,
+      source,
+      raw_fields,
+      features~,
+      mtls_enabled~,
+      certificate_bound_access_tokens~,
+    ) {
     Ok(resolved) => resolved
     Err(reason) => return Err(reason)
   }
@@ -1078,7 +1169,6 @@ pub fn parse_client_registration(
   guard userinfo_signed_ok else {
     return Err("unsupported userinfo_signed_response_alg")
   }
-  let has_code_grant = grant_types.contains("authorization_code")
   let declared_response_types = match fields.get("response_types") {
     Some(Array(items)) =>
       match string_array(items) {
@@ -1086,14 +1176,7 @@ pub fn parse_client_registration(
         None => return Err("response_types must contain only strings")
       }
     Some(_) => return Err("response_types must be an array")
-    None =>
-      if !default_response_types.is_empty() {
-        default_response_types.copy()
-      } else if has_code_grant {
-        ["code"]
-      } else {
-        []
-      }
+    None => default_response_types.copy()
   }
   // RFC 7591 §2 + upstream client_schema.js: response_types are stored in
   // canonical form and must be response types this deployment supports.
@@ -1101,11 +1184,17 @@ pub fn parse_client_registration(
     Ok(values) => values
     Err(reason) => return Err(reason)
   }
+  guard response_types.all(item => supported_response_types.contains(item)) else {
+    return Err("response_types are inconsistent with grant_types")
+  }
+  // Upstream client_schema.js: grant_types follows the response types.
+  let grant_types = reconcile_grant_types(response_types, grant_types)
+  let has_code_grant = grant_types.contains("authorization_code")
   let supported_grants = [
     "authorization_code", "refresh_token", "client_credentials", grant_type_device_code,
+    "implicit",
   ]
-  guard !grant_types.is_empty() &&
-    grant_types.all(item => supported_grants.contains(item)) else {
+  guard grant_types.all(item => supported_grants.contains(item)) else {
     return Err("unsupported grant_types")
   }
   guard !grant_types.contains("refresh_token") ||
@@ -1113,14 +1202,8 @@ pub fn parse_client_registration(
     grant_types.contains(grant_type_device_code) else {
     return Err("refresh_token requires authorization_code or device_code")
   }
-  let response_shape_ok = if has_code_grant {
-    !response_types.is_empty() && !redirect_uris.is_empty()
-  } else {
-    response_types.is_empty()
-  }
-  guard response_types.all(item => supported_response_types.contains(item)) &&
-    response_shape_ok else {
-    return Err("response_types are inconsistent with grant_types")
+  guard response_types.is_empty() || !redirect_uris.is_empty() else {
+    return Err("redirect_uris must contain members")
   }
   // RFC 7591 §2 + upstream client_schema.js/sector_validate.js: validate the
   // sector identifier document, then the pairwise-client requirements (sector
@@ -1202,6 +1285,113 @@ pub fn parse_client_registration(
     }) else {
     return Err("invalid client_notification_endpoint")
   }
+  // Upstream client_schema.js: feature-gated metadata is only present when its
+  // feature is enabled (resolve_extra_client_metadata already stripped it
+  // otherwise), the omitted value comes from clientDefaults, and the feature
+  // policy can require these for every client.
+  let require_signed_request_object = if features.request_objects() {
+    let declared = match fields.get("require_signed_request_object") {
+      None => client_defaults.require_signed_request_object
+      Some(True) => true
+      Some(False) => false
+      Some(_) => return Err("require_signed_request_object must be a boolean")
+    }
+    declared || features.require_signed_request_object()
+  } else {
+    false
+  }
+  let require_pushed_authorization_requests = if features.pushed_authorization_requests() {
+    let declared = match fields.get("require_pushed_authorization_requests") {
+      None => client_defaults.require_pushed_authorization_requests
+      Some(True) => true
+      Some(False) => false
+      Some(_) =>
+        return Err("require_pushed_authorization_requests must be a boolean")
+    }
+    declared || features.require_pushed_authorization_requests()
+  } else {
+    false
+  }
+  let dpop_bound_access_tokens = if features.dpop() {
+    match fields.get("dpop_bound_access_tokens") {
+      None => client_defaults.dpop_bound_access_tokens
+      Some(True) => true
+      Some(False) => false
+      Some(_) => return Err("dpop_bound_access_tokens must be a boolean")
+    }
+  } else {
+    false
+  }
+  let tls_client_certificate_bound_access_tokens = if mtls_enabled &&
+    certificate_bound_access_tokens {
+    match fields.get("tls_client_certificate_bound_access_tokens") {
+      None => client_defaults.tls_client_certificate_bound_access_tokens
+      Some(True) => true
+      Some(False) => false
+      Some(_) =>
+        return Err(
+          "tls_client_certificate_bound_access_tokens must be a boolean",
+        )
+    }
+  } else {
+    false
+  }
+  guard !(dpop_bound_access_tokens && tls_client_certificate_bound_access_tokens) else {
+    return Err(
+      "only one proof of possession mechanism can be made required at a time",
+    )
+  }
+  if (dpop_bound_access_tokens || tls_client_certificate_bound_access_tokens) &&
+    response_types.any(rt => response_type_requests(rt, "token")) {
+    return Err(
+      "response_types must not include \"token\" when a proof of possession mechanism is used",
+    )
+  }
+  let request_object_encryption_enabled = features.request_objects() &&
+    features.encryption()
+  let request_object_encryption_alg = if request_object_encryption_enabled {
+    match fields.get("request_object_encryption_alg") {
+      None => client_defaults.request_object_encryption_alg
+      Some(String(value)) => Some(value)
+      Some(Null) => None
+      Some(_) => return Err("request_object_encryption_alg must be a string")
+    }
+  } else {
+    None
+  }
+  let request_object_encryption_enc_declared = if request_object_encryption_enabled {
+    match fields.get("request_object_encryption_enc") {
+      None => client_defaults.request_object_encryption_enc
+      Some(String(value)) => Some(value)
+      Some(Null) => None
+      Some(_) => return Err("request_object_encryption_enc must be a string")
+    }
+  } else {
+    None
+  }
+  let request_object_encryption_enc = match request_object_encryption_alg {
+    None =>
+      if request_object_encryption_enc_declared is Some(_) {
+        return Err(
+          "request_object_encryption_alg is mandatory property when request_object_encryption_enc is provided",
+        )
+      } else {
+        None
+      }
+    Some(alg) => {
+      guard enabled_jwa.request_object_encryption_alg_values().contains(alg) else {
+        return Err("unsupported request_object_encryption_alg")
+      }
+      let enc = match request_object_encryption_enc_declared {
+        Some(enc) => enc
+        None => "A128CBC-HS256"
+      }
+      guard enabled_jwa.request_object_encryption_enc_values().contains(enc) else {
+        return Err("unsupported request_object_encryption_enc")
+      }
+      Some(enc)
+    }
+  }
   let client = {
     client_id,
     application_type,
@@ -1244,6 +1434,12 @@ pub fn parse_client_registration(
     authorization_encrypted_response_alg,
     authorization_encrypted_response_enc,
     request_object_signing_alg,
+    require_signed_request_object,
+    require_pushed_authorization_requests,
+    request_object_encryption_alg,
+    request_object_encryption_enc,
+    dpop_bound_access_tokens,
+    tls_client_certificate_bound_access_tokens,
     default_acr_values: default_acr_values.copy(),
     require_auth_time,
     backchannel_logout_session_required,
@@ -1278,6 +1474,24 @@ pub fn parse_client_registration(
     "token_endpoint_auth_method": Json::string(auth_method),
     "scope": Json::string(scopes.join(" ")),
     "subject_type": Json::string(subject_type),
+  }
+  if require_signed_request_object {
+    metadata["require_signed_request_object"] = Json::boolean(true)
+  }
+  if require_pushed_authorization_requests {
+    metadata["require_pushed_authorization_requests"] = Json::boolean(true)
+  }
+  if dpop_bound_access_tokens {
+    metadata["dpop_bound_access_tokens"] = Json::boolean(true)
+  }
+  if tls_client_certificate_bound_access_tokens {
+    metadata["tls_client_certificate_bound_access_tokens"] = Json::boolean(true)
+  }
+  if request_object_encryption_alg is Some(alg) {
+    metadata["request_object_encryption_alg"] = Json::string(alg)
+  }
+  if request_object_encryption_enc is Some(enc) {
+    metadata["request_object_encryption_enc"] = Json::string(enc)
   }
   if !response_modes.is_empty() {
     metadata["response_modes"] = Json::array(response_modes.map(Json::string))

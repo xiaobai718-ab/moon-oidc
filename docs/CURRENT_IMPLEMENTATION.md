@@ -28,8 +28,8 @@ P-521跨库坐标编码兼容采用[本地JWE兼容包](../vendor/jwe/README.md)
 
 ## 必须继续完成的范围
 
-1. **标准客户端schema与默认值**：`ClientDefaults`仍默认none/空response_types，而上游为client_secret_basic/`["code"]`；请求签名/加密约束、强制PAR、DPoP/mTLS客户端绑定标志等元数据和所有交叉校验未完全建模。需真正改变运行行为，并给演示/测试显式配置，不用隐式兼容分支掩盖差异。
-2. **部署JWKS和JOSE剩余能力**：完整私有JWKS配置与用途/轮换/选择、完整外部签名机制、通用attester钥匙解析；上游可用的X25519、可选ML-DSA等尚未全部实现。不要只扩发现文档。
+1. **标准客户端schema与默认值（工作包A已落地，仍可继续对齐细节）**：已改为上游默认`client_secret_basic`/`["code"]`，区分省略与显式`[]`的`response_types`，实现`require_signed_request_object`/`require_pushed_authorization_requests`/`request_object_encryption_alg,enc`/`dpop_bound_access_tokens`/`tls_client_certificate_bound_access_tokens`及其feature开关、clientDefaults、交叉校验、注册/更新/回显/恢复、授权/PAR/token端点强制执行和Discovery；演示/测试已显式配置。仍待逐项核对剩余客户端schema细节（如`use_mtls_endpoint_aliases`、全部redirect URI/application_type分支），不表示为完整schema替代。
+2. **部署JWKS和JOSE剩余能力（工作包B基础已落地）**：配置/程序化注入私有JWKS（RSA/EC/OKP严格校验、公钥剥离、按alg/kid/use/曲线选键、签名与请求解密共享库存）、外部签名回调边界及失败传播、发行方密钥能力并入有效算法列表和Discovery已实现；X25519、可选ML-DSA等算法支持、完整异步/外部密钥生命周期、相同显式JWKS下的双边库存对比仍待完成；CLI在配置JWKS时仍保留原持久密钥文件fallback，需继续整合。
 3. **FAPI与全部功能开关**：FAPI目前是简化布尔策略，不代表完整1.0 Final/2.0 profile；features.fapi与Provider.fapi仍需统一。encryption等功能关闭后所有客户端元数据、路径及关联成员需逐项核对。
 4. **模型、Adapter、会话**：完整公开模型/异步Adapter生命周期、InitialAccessToken真实模型、findByUid/userCode/consume/revoke/TTL等；会话稳定UID与浏览器标识轮换、touch、客户端授权关联未完全对齐。现Store/JSON snapshot不能替代完整Adapter等价接口。
 5. **CIBA完整结果与上下文**：nonce/claims/RAR/认证绑定、Grant式结果、事件参数/顺序和全部错误路径。已有实际通知流程不代表整个CIBA完成。

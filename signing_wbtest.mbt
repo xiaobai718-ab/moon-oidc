@@ -17,6 +17,7 @@ test "registered signing algorithms control ID Token UserInfo introspection and 
     }
     let client = {
       ..demo_client(),
+      response_types: ["code", "code id_token"],
       jwt_secret: Some(secret),
       auth_method: client_auth_secret_jwt,
       jose: ClientJose::new(id_token_alg=alg).unwrap(),

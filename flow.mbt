@@ -519,13 +519,20 @@ pub fn AuthorizationServer::authorize(
   browser : String,
   session : String?,
   claims~ : String? = None,
+  pushed~ : Bool = false,
+  request_object~ : Bool = false,
 ) -> Result[AuthorizationOutcome, AuthorizationFailure] {
   let trusted = match self.provider.validate_client_and_redirect(request) {
     Ok(trusted) => trusted
     Err(error) => return Err(Untrusted(error))
   }
   let validated = match
-    self.provider.validate_authorization_params(trusted, request) {
+    self.provider.validate_authorization_params(
+      trusted,
+      request,
+      pushed~,
+      request_object~,
+    ) {
     Ok(validated) => validated
     Err(error) => return Err(self.reported(trusted, error))
   }
@@ -1215,7 +1222,16 @@ fn AuthorizationServer::issue_access_token(
           Ok(jwt) => jwt
           Err(error) => return Err(error)
         }
-      None => (self.sign_access_token)(Json::object(claims))
+      None =>
+        match self.provider.issuer_jwks() {
+          Some(jwks) =>
+            match
+              jwks.sign_jwt(Json::object(claims), "RS256", typ=Some("at+jwt")) {
+              Ok(jwt) => jwt
+              Err(error) => return Err(oauth_error("server_error", error))
+            }
+          None => (self.sign_access_token)(Json::object(claims))
+        }
     }
   }
   let grant = {
@@ -1826,9 +1842,27 @@ pub fn AuthorizationServer::open_session(
 /// DPoP key thumbprint or the bound certificate it has already verified.
 fn AuthorizationServer::require_sender_constraint(
   self : AuthorizationServer,
+  client_id : String,
   jkt : String?,
   cert : String?,
 ) -> Result[Unit, OAuthError] {
+  // Upstream helpers/sender_constraints.js: a client may require its access
+  // tokens to be bound to a DPoP key or a certificate even outside FAPI.
+  match self.provider.client(client_id) {
+    Some(client) => {
+      if client.tls_client_certificate_bound_access_tokens && cert is None {
+        return Err(
+          oauth_error(
+            "invalid_grant", "mutual TLS client certificate not provided",
+          ),
+        )
+      }
+      if client.dpop_bound_access_tokens && jkt is None {
+        return Err(oauth_error("invalid_grant", "DPoP proof JWT not provided"))
+      }
+    }
+    None => ()
+  }
   guard self.provider.fapi else { return Ok(()) }
   guard jkt is Some(_) || cert is Some(_) else {
     return Err(

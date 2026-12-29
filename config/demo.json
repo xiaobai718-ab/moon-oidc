@@ -3,6 +3,10 @@
   "clients": [
     {
       "client_id": "demo-web",
+      "token_endpoint_auth_method": "none",
+      "response_types": [
+        "code"
+      ],
       "redirect_uris": [
         "http://127.0.0.1:8080/callback"
       ],
@@ -22,6 +26,10 @@
     },
     {
       "client_id": "demo-app",
+      "token_endpoint_auth_method": "none",
+      "response_types": [
+        "code"
+      ],
       "redirect_uris": [
         "http://127.0.0.1:8081/callback"
       ],
@@ -35,6 +43,9 @@
     },
     {
       "client_id": "demo-confidential",
+      "response_types": [
+        "code"
+      ],
       "redirect_uris": [
         "http://127.0.0.1:8082/callback"
       ],

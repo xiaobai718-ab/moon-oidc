@@ -130,6 +130,7 @@ test "registration normalizes response_types against the supported set" {
     "redirect_uris": ["http://127.0.0.1:8090/callback"],
     "grant_types": ["authorization_code"],
     "response_types": ["id_token code"],
+    "token_endpoint_auth_method": "none",
     "scope": "openid",
   }
   let parsed = parse_client_registration(json, "dyn-response", None, None, supported_response_types=[
@@ -140,6 +141,7 @@ test "registration normalizes response_types against the supported set" {
     "redirect_uris": ["http://127.0.0.1:8090/callback"],
     "grant_types": ["authorization_code"],
     "response_types": ["code token"],
+    "token_endpoint_auth_method": "none",
     "scope": "openid",
   }
   assert_true(
@@ -173,7 +175,7 @@ test "the configuration file reads response_types and per-client subsets" {
     #|  "issuer": "https://id.example.com",
     #|  "response_types": ["code", "code token"],
     #|  "clients": [
-    #|    {"client_id": "web", "redirect_uris": ["https://rp.example.com/callback"], "scopes": ["openid"], "response_types": ["code"]}
+    #|    {"client_id": "web", "token_endpoint_auth_method": "none", "redirect_uris": ["https://rp.example.com/callback"], "scopes": ["openid"], "response_types": ["code"]}
     #|  ],
     #|  "users": []
     #|}

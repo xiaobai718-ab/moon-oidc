@@ -7,6 +7,9 @@ pub struct Features {
   priv device_flow : Bool
   priv ciba : Bool
   priv pushed_authorization_requests : Bool
+  /// Upstream `features.pushedAuthorizationRequests.requirePushedAuthorizationRequests`:
+  /// every client must use PAR for authorization requests.
+  priv require_pushed_authorization_requests : Bool
   priv registration : Bool
   priv registration_management : Bool
   priv registration_rotate_access_token : Bool
@@ -26,6 +29,9 @@ pub struct Features {
   priv fapi : Bool
   priv jwt_response_modes : Bool
   priv request_objects : Bool
+  /// Upstream `features.requestObjects.requireSignedRequestObject`: every
+  /// authorization request must be a signed request object.
+  priv require_signed_request_object : Bool
   priv resource_indicators : Bool
   priv rich_authorization_requests : Bool
   priv rp_metadata_choices : Bool
@@ -43,6 +49,7 @@ pub fn Features::default() -> Features {
     device_flow: false,
     ciba: false,
     pushed_authorization_requests: true,
+    require_pushed_authorization_requests: false,
     registration: false,
     registration_management: false,
     registration_rotate_access_token: true,
@@ -62,6 +69,7 @@ pub fn Features::default() -> Features {
     fapi: false,
     jwt_response_modes: false,
     request_objects: false,
+    require_signed_request_object: false,
     resource_indicators: true,
     rich_authorization_requests: false,
     rp_metadata_choices: false,
@@ -128,6 +136,8 @@ pub fn Features::new(
   fapi~ : Bool? = None,
   jwt_response_modes~ : Bool? = None,
   request_objects~ : Bool? = None,
+  require_signed_request_object~ : Bool? = None,
+  require_pushed_authorization_requests~ : Bool? = None,
   resource_indicators~ : Bool? = None,
   rich_authorization_requests~ : Bool? = None,
   rp_metadata_choices~ : Bool? = None,
@@ -144,6 +154,9 @@ pub fn Features::new(
     ciba: ciba.unwrap_or(base.ciba),
     pushed_authorization_requests: pushed_authorization_requests.unwrap_or(
       base.pushed_authorization_requests,
+    ),
+    require_pushed_authorization_requests: require_pushed_authorization_requests.unwrap_or(
+      base.require_pushed_authorization_requests,
     ),
     registration: registration.unwrap_or(base.registration),
     registration_management: registration_management.unwrap_or(
@@ -176,6 +189,9 @@ pub fn Features::new(
     fapi: fapi.unwrap_or(base.fapi),
     jwt_response_modes: jwt_response_modes.unwrap_or(base.jwt_response_modes),
     request_objects: request_objects.unwrap_or(base.request_objects),
+    require_signed_request_object: require_signed_request_object.unwrap_or(
+      base.require_signed_request_object,
+    ),
     resource_indicators: resource_indicators.unwrap_or(base.resource_indicators),
     rich_authorization_requests: rich_authorization_requests.unwrap_or(
       base.rich_authorization_requests,
@@ -333,6 +349,16 @@ pub fn Features::jwt_response_modes(self : Features) -> Bool {
 ///|
 pub fn Features::request_objects(self : Features) -> Bool {
   self.request_objects
+}
+
+///|
+pub fn Features::require_signed_request_object(self : Features) -> Bool {
+  self.require_signed_request_object
+}
+
+///|
+pub fn Features::require_pushed_authorization_requests(self : Features) -> Bool {
+  self.require_pushed_authorization_requests
 }
 
 ///|

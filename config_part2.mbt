@@ -881,15 +881,13 @@ fn canonical_response_types(
 }
 
 ///|
-/// The response types one client may request: its own registered subset, or the
-/// deployment's configured set when the client does not name any.
+/// The response types one client may request: its own registered subset of the
+/// deployment's configured set. An explicit empty list stays empty: it does not
+/// mean "every configured response type" (upstream client_schema.js).
 fn restrict_client_response_types(
   client : Client,
   supported : Array[String],
 ) -> Result[Array[String], String] {
-  if client.response_types.is_empty() {
-    return Ok(supported.copy())
-  }
   let accepted : Array[String] = []
   for value in client.response_types {
     match canonical_response_type(value) {
@@ -905,6 +903,42 @@ fn restrict_client_response_types(
     }
   }
   Ok(accepted)
+}
+
+///|
+/// Upstream client_schema.js: grant_types follows the response types. A code
+/// response type requires the authorization_code grant, an id_token/token
+/// response type requires implicit, and grants without a matching response type
+/// are removed rather than left as an inconsistent pair.
+fn reconcile_grant_types(
+  response_types : Array[String],
+  grant_types : Array[String],
+) -> Array[String] {
+  let parts : Array[String] = []
+  for value in response_types {
+    for part in value.split(" ") {
+      let part = part.to_owned()
+      if !parts.contains(part) {
+        parts.push(part)
+      }
+    }
+  }
+  let has_code = parts.contains("code")
+  let has_implicit = parts.contains("id_token") || parts.contains("token")
+  let mut grants = grant_types.copy()
+  if has_code && !grants.contains("authorization_code") {
+    grants.push("authorization_code")
+  }
+  if has_implicit && !grants.contains("implicit") {
+    grants.push("implicit")
+  }
+  if !has_implicit && grants.contains("implicit") {
+    grants = grants.filter(item => item != "implicit")
+  }
+  if !has_code && grants.contains("authorization_code") {
+    grants = grants.filter(item => item != "authorization_code")
+  }
+  grants
 }
 
 ///|
@@ -997,6 +1031,12 @@ pub fn Provider::client_defaults(self : Provider) -> ClientDefaults {
     token_endpoint_auth_method: self.client_defaults.token_endpoint_auth_method,
     response_types: self.client_defaults.response_types.copy(),
     grant_types: self.client_defaults.grant_types.copy(),
+    require_signed_request_object: self.client_defaults.require_signed_request_object,
+    require_pushed_authorization_requests: self.client_defaults.require_pushed_authorization_requests,
+    request_object_encryption_alg: self.client_defaults.request_object_encryption_alg,
+    request_object_encryption_enc: self.client_defaults.request_object_encryption_enc,
+    dpop_bound_access_tokens: self.client_defaults.dpop_bound_access_tokens,
+    tls_client_certificate_bound_access_tokens: self.client_defaults.tls_client_certificate_bound_access_tokens,
   }
 }
 

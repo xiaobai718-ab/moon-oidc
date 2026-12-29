@@ -343,7 +343,7 @@ test "client metadata fields are parsed validated and enforced" {
   let json =
     #|{"issuer": "https://id.example.com",
     #| "clients": [
-    #|   {"client_id": "app", "redirect_uris": ["http://127.0.0.1:8080/callback"],
+    #|   {"client_id": "app", "token_endpoint_auth_method": "none", "redirect_uris": ["http://127.0.0.1:8080/callback"],
     #|    "scopes": ["openid", "profile"], "application_type": "native",
     #|    "client_name": "My App", "grant_types": ["authorization_code"],
     #|    "response_modes": ["query"], "default_max_age": 3600}
@@ -382,7 +382,7 @@ test "client metadata fields are parsed validated and enforced" {
     #|{"issuer": "https://id.example.com",
     #| "clientDefaults": {"grant_types": ["authorization_code", "refresh_token"]},
     #| "clients": [
-    #|   {"client_id": "merged", "redirect_uris": ["http://127.0.0.1:8080/callback"],
+    #|   {"client_id": "merged", "token_endpoint_auth_method": "none", "redirect_uris": ["http://127.0.0.1:8080/callback"],
     #|    "scopes": ["openid"]}
     #| ], "users": []}
   let merged_provider = load_config(defaults_json, None).unwrap().provider()

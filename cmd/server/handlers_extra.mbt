@@ -151,7 +151,10 @@ async fn handle_authorization_branch(
     }
     None => (browser, None)
   }
-  match engine.authorize(request, cookie_browser, session) {
+  let pushed = fields.get("request_uri") is Some(_)
+  let request_object = fields.get("request") is Some(_)
+  match
+    engine.authorize(request, cookie_browser, session, pushed~, request_object~) {
     // Only the client's own registered redirect_uri may receive an
     // error response; anything rejected before that stays local.
     Err(@oidc.Untrusted(e)) => send_authorization_error_page(conn, e, issuer)

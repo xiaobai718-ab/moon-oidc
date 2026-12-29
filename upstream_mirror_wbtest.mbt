@@ -1035,7 +1035,7 @@ test "migrated upstream: feature clientIdMetadataDocument publishes the member a
 test "migrated upstream: config clients load and duplicates are refused" {
   let json =
     #|{"issuer": "https://id.example.com",
-    #| "clients": [{"client_id": "web", "redirect_uris": ["https://web.example/cb"], "scopes": ["openid", "profile"]}],
+    #| "clients": [{"client_id": "web", "token_endpoint_auth_method": "none", "redirect_uris": ["https://web.example/cb"], "scopes": ["openid", "profile"]}],
     #| "users": []}
   let p = load_config(json, None).unwrap().provider()
   assert_true(p.client_ids().contains("web"))
@@ -1043,8 +1043,8 @@ test "migrated upstream: config clients load and duplicates are refused" {
   let dup =
     #|{"issuer": "https://id.example.com",
     #| "clients": [
-    #|   {"client_id": "web", "redirect_uris": ["https://web.example/cb"], "scopes": ["openid"]},
-    #|   {"client_id": "web", "redirect_uris": ["https://web.example/cb2"], "scopes": ["openid"]}],
+    #|   {"client_id": "web", "token_endpoint_auth_method": "none", "redirect_uris": ["https://web.example/cb"], "scopes": ["openid"]},
+    #|   {"client_id": "web", "token_endpoint_auth_method": "none", "redirect_uris": ["https://web.example/cb2"], "scopes": ["openid"]}],
     #| "users": []}
   assert_true(load_config(dup, None) is Err(_))
 }
@@ -1056,7 +1056,7 @@ test "migrated upstream: config clientDefaults fill omitted client properties" {
   let json =
     #|{"issuer": "https://id.example.com",
     #| "clientDefaults": {"response_types": ["code"], "grant_types": ["authorization_code"]},
-    #| "clients": [{"client_id": "web", "redirect_uris": ["https://web.example/cb"], "scopes": ["openid", "profile"]}],
+    #| "clients": [{"client_id": "web", "token_endpoint_auth_method": "none", "redirect_uris": ["https://web.example/cb"], "scopes": ["openid", "profile"]}],
     #| "users": []}
   let p = load_config(json, None).unwrap().provider()
   let client = p.client("web").unwrap()
@@ -1348,7 +1348,7 @@ test "migrated upstream: config subjectTypes derives pairwise subjects" {
 test "migrated upstream: config responseTypes published and validated" {
   let p = Provider::new(
     "https://id.example.com",
-    [demo_client()],
+    [{ ..demo_client(), response_types: ["code", "id_token"], }],
     response_types=["code", "id_token"],
     features=Features::all_enabled(),
     formats=Formats::new(access_token=Some("jwt")).unwrap(),
@@ -1400,7 +1400,7 @@ test "migrated upstream: config extraClientMetadata keeps listed properties" {
   let json =
     #|{"issuer": "https://id.example.com",
     #| "extra_client_metadata": {"properties": ["urn:example:tier"]},
-    #| "clients": [{"client_id": "web", "redirect_uris": ["https://web.example/cb"], "scopes": ["openid"],
+    #| "clients": [{"client_id": "web", "token_endpoint_auth_method": "none", "redirect_uris": ["https://web.example/cb"], "scopes": ["openid"],
     #|   "urn:example:tier": "corporate", "urn:other": "dropped"}],
     #| "users": []}
   let p = load_config(json, None).unwrap().provider()

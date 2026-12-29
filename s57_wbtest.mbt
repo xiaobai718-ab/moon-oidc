@@ -76,6 +76,7 @@ test "enabledJWA restricts configured and dynamically registered clients" {
   let registration_json : Json = {
     "redirect_uris": ["http://127.0.0.1:8080/callback"],
     "grant_types": ["authorization_code"],
+    "token_endpoint_auth_method": "none",
     "scope": "openid",
     "introspection_signed_response_alg": "RS256",
   }

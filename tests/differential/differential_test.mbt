@@ -21,6 +21,8 @@ fn differential_config() -> @oidc.AppConfig raise {
     #|  "clients": [
     #|    {
     #|      "client_id": "diff-web",
+    #|      "token_endpoint_auth_method": "none",
+    #|      "response_types": ["code", "code id_token", "id_token", "none"],
     #|      "redirect_uris": ["http://127.0.0.1:8099/callback"],
     #|      "grant_types": ["authorization_code", "refresh_token"],
     #|      "scopes": ["openid", "profile", "email", "offline_access"]
@@ -502,7 +504,7 @@ test "disabled features leave the discovery document and the grant list" {
 /// The same logical configuration with the implicit-token response types
 /// enabled (upstream configuration.responseTypes).
 fn differential_hybrid_config() -> @oidc.AppConfig raise {
-  let json = "{\"allow_loopback_http\": true, \"response_types\": [\"code\", \"code token\", \"code id_token token\"], \"clients\": [{\"client_id\": \"diff-web\", \"redirect_uris\": [\"http://127.0.0.1:8099/callback\"], \"scopes\": [\"openid\", \"profile\", \"email\"]}], \"users\": [{\"sub\": \"diff-user\", \"username\": \"alice\", \"password_hash\": \"pbkdf2-sha256$210000$VvsmiNFfFNET1MybwhGVfQ$oz4W3KXATMUMs9NUScuynDkGBkpwleLyB_f_r0-_PT8\", \"name\": \"Alice (diff)\", \"email\": \"alice@example.test\", \"email_verified\": true}]}"
+  let json = "{\"allow_loopback_http\": true, \"response_types\": [\"code\", \"code token\", \"code id_token token\"], \"clients\": [{\"client_id\": \"diff-web\", \"token_endpoint_auth_method\": \"none\", \"response_types\": [\"code\", \"code token\", \"code id_token token\"], \"redirect_uris\": [\"http://127.0.0.1:8099/callback\"], \"scopes\": [\"openid\", \"profile\", \"email\"]}], \"users\": [{\"sub\": \"diff-user\", \"username\": \"alice\", \"password_hash\": \"pbkdf2-sha256$210000$VvsmiNFfFNET1MybwhGVfQ$oz4W3KXATMUMs9NUScuynDkGBkpwleLyB_f_r0-_PT8\", \"name\": \"Alice (diff)\", \"email\": \"alice@example.test\", \"email_verified\": true}]}"
   match @oidc.load_config(json, Some("https://id.example.com")) {
     Ok(config) => config
     Err(error) => fail("configuration refused: " + error.message())
@@ -573,7 +575,7 @@ fn diff_confidential_client() -> @oidc.Client {
     default_max_age: None,
     redirect_uris: ["http://127.0.0.1:8099/confidential"],
     scopes: ["openid", "profile", "offline_access"],
-    response_types: [],
+    response_types: ["code"],
     subject_type: "public",
     sector_identifier_uri: None,
     sector_identifier: None,
@@ -600,6 +602,12 @@ fn diff_confidential_client() -> @oidc.Client {
     authorization_encrypted_response_alg: None,
     authorization_encrypted_response_enc: None,
     request_object_signing_alg: None,
+    require_signed_request_object: false,
+    require_pushed_authorization_requests: false,
+    request_object_encryption_alg: None,
+    request_object_encryption_enc: None,
+    dpop_bound_access_tokens: false,
+    tls_client_certificate_bound_access_tokens: false,
     default_acr_values: [],
     require_auth_time: false,
     extra_metadata: Map([]),
@@ -742,6 +750,7 @@ test "extraClientMetadata keeps listed properties from configuration and registr
     #|  "clients": [
     #|    {
     #|      "client_id": "diff-extra",
+    #|      "token_endpoint_auth_method": "none",
     #|      "redirect_uris": ["http://127.0.0.1:8099/extra"],
     #|      "scopes": ["openid", "profile"],
     #|      "urn:example:client:tier": "corporate",
@@ -811,23 +820,27 @@ test "subjectTypes pairwise derives and applies per-sector identifiers" {
     #|  "clients": [
     #|    {
     #|      "client_id": "diff-public",
+    #|      "token_endpoint_auth_method": "none",
     #|      "redirect_uris": ["http://127.0.0.1:8099/callback"],
     #|      "scopes": ["openid", "profile"]
     #|    },
     #|    {
     #|      "client_id": "diff-pairwise",
+    #|      "token_endpoint_auth_method": "none",
     #|      "redirect_uris": ["https://pair.example/cb"],
     #|      "scopes": ["openid", "profile"],
     #|      "subject_type": "pairwise"
     #|    },
     #|    {
     #|      "client_id": "diff-pairwise-same-sector",
+    #|      "token_endpoint_auth_method": "none",
     #|      "redirect_uris": ["https://pair.example/second"],
     #|      "scopes": ["openid"],
     #|      "subject_type": "pairwise"
     #|    },
     #|    {
     #|      "client_id": "diff-pairwise-other-sector",
+    #|      "token_endpoint_auth_method": "none",
     #|      "redirect_uris": ["https://other.example/cb"],
     #|      "scopes": ["openid"],
     #|      "subject_type": "pairwise"
@@ -993,6 +1006,7 @@ test "subjectTypes pairwise derives and applies per-sector identifiers" {
   )
   let no_sector : Json = {
     "redirect_uris": ["https://one.example/cb", "https://two.example/cb"],
+    "token_endpoint_auth_method": "none",
     "scope": "openid",
     "subject_type": "pairwise",
   }

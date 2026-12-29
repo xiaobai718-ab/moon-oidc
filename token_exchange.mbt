@@ -188,7 +188,12 @@ pub fn AuthorizationServer::token_exchange(
     claims: None,
     extra: Map([]),
   }
-  match self.require_sender_constraint(dpop_jkt, self.bound_cert(mtls_cert)) {
+  match
+    self.require_sender_constraint(
+      client_id,
+      dpop_jkt,
+      self.bound_cert(mtls_cert),
+    ) {
     Ok(_) => ()
     Err(error) => return Err(error)
   }

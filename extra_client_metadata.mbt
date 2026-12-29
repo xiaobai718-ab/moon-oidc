@@ -89,8 +89,29 @@ fn resolve_extra_client_metadata(
   extra : ExtraClientMetadata,
   source : ClientMetadataSource,
   metadata : Map[String, Json],
+  features~ : Features = Features::default(),
+  mtls_enabled~ : Bool = false,
+  certificate_bound_access_tokens~ : Bool = false,
 ) -> Result[(Map[String, Json], Map[String, Json]), String] {
   let recognized = recognized_client_metadata()
+  // Upstream client_schema.js recognizes these metadata properties only while
+  // the feature that gives them meaning is enabled.
+  if features.request_objects() {
+    recognized.push("require_signed_request_object")
+    if features.encryption() {
+      recognized.push("request_object_encryption_alg")
+      recognized.push("request_object_encryption_enc")
+    }
+  }
+  if features.pushed_authorization_requests() {
+    recognized.push("require_pushed_authorization_requests")
+  }
+  if features.dpop() {
+    recognized.push("dpop_bound_access_tokens")
+  }
+  if mtls_enabled && certificate_bound_access_tokens {
+    recognized.push("tls_client_certificate_bound_access_tokens")
+  }
   let working : Map[String, Json] = Map([])
   for key, value in metadata {
     if recognized.contains(key) || extra.properties.contains(key) {
@@ -140,10 +161,26 @@ fn client_metadata_fields(client : Client) -> Map[String, Json] {
   if client.sector_identifier_uri is Some(uri) {
     fields["sector_identifier_uri"] = Json::string(uri)
   }
-  if !client.response_types.is_empty() {
-    fields["response_types"] = Json::array(
-      client.response_types.map(Json::string),
-    )
+  fields["response_types"] = Json::array(
+    client.response_types.map(Json::string),
+  )
+  fields["require_signed_request_object"] = Json::boolean(
+    client.require_signed_request_object,
+  )
+  fields["require_pushed_authorization_requests"] = Json::boolean(
+    client.require_pushed_authorization_requests,
+  )
+  fields["dpop_bound_access_tokens"] = Json::boolean(
+    client.dpop_bound_access_tokens,
+  )
+  fields["tls_client_certificate_bound_access_tokens"] = Json::boolean(
+    client.tls_client_certificate_bound_access_tokens,
+  )
+  if client.request_object_encryption_alg is Some(alg) {
+    fields["request_object_encryption_alg"] = Json::string(alg)
+  }
+  if client.request_object_encryption_enc is Some(enc) {
+    fields["request_object_encryption_enc"] = Json::string(enc)
   }
   if !client.jwks.is_empty() {
     fields["jwks"] = Json::array(client.jwks.map(jwk_entry))

@@ -24,6 +24,7 @@ fn sector_registration() -> Json {
     "redirect_uris": ["http://127.0.0.1:8080/callback"],
     "grant_types": ["authorization_code"],
     "response_types": ["code"],
+    "token_endpoint_auth_method": "none",
     "scope": "openid",
     "sector_identifier_uri": "https://client.example/sector.json",
   }
@@ -169,6 +170,7 @@ test "a plain http helper URL is refused" {
     "redirect_uris": ["http://127.0.0.1:8080/callback"],
     "grant_types": ["authorization_code"],
     "response_types": ["code"],
+    "token_endpoint_auth_method": "none",
     "scope": "openid",
     "jwks_uri": "http://client.example/jwks.json",
   }

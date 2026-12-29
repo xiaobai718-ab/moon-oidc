@@ -318,6 +318,7 @@ test "registration parses subject_type and validates pairwise clients" {
   // The default subject_type follows configuration.subjectTypes.
   let plain : Json = {
     "redirect_uris": ["http://127.0.0.1:8080/callback"],
+    "token_endpoint_auth_method": "none",
     "scope": "openid",
   }
   let default_public = parse_client_registration(plain, "plain", None, None, subject_types=[
@@ -347,6 +348,7 @@ test "registration parses subject_type and validates pairwise clients" {
   // Multiple redirect hosts need a sector identifier document.
   let multi_host : Json = {
     "redirect_uris": ["https://one.example/cb", "https://two.example/cb"],
+    "token_endpoint_auth_method": "none",
     "scope": "openid",
     "subject_type": "pairwise",
   }
@@ -434,18 +436,21 @@ test "the configuration file reads subject_types and a salted pairwise identifie
     #|  "clients": [
     #|    {
     #|      "client_id": "pair-one",
+    #|      "token_endpoint_auth_method": "none",
     #|      "redirect_uris": ["https://one.example/cb"],
     #|      "scopes": ["openid", "profile"],
     #|      "subject_type": "pairwise"
     #|    },
     #|    {
     #|      "client_id": "pair-two",
+    #|      "token_endpoint_auth_method": "none",
     #|      "redirect_uris": ["https://two.example/cb"],
     #|      "scopes": ["openid"],
     #|      "subject_type": "pairwise"
     #|    },
     #|    {
     #|      "client_id": "plain",
+    #|      "token_endpoint_auth_method": "none",
     #|      "redirect_uris": ["https://plain.example/cb"],
     #|      "scopes": ["openid"]
     #|    }
@@ -478,7 +483,7 @@ test "the configuration file reads subject_types and a salted pairwise identifie
     #|  "subject_types": ["pairwise"],
     #|  "pairwise_identifier": { "salt": "pepper" },
     #|  "clients": [
-    #|    { "client_id": "pw", "redirect_uris": ["https://pw.example/cb"], "scopes": ["openid"] }
+    #|    { "client_id": "pw", "token_endpoint_auth_method": "none", "redirect_uris": ["https://pw.example/cb"], "scopes": ["openid"] }
     #|  ],
     #|  "users": []
     #|}
@@ -493,7 +498,7 @@ test "the configuration file reads subject_types and a salted pairwise identifie
     #|  "issuer": "https://id.example.com",
     #|  "subject_types": ["public", "pairwise"],
     #|  "clients": [
-    #|    { "client_id": "pw", "redirect_uris": ["https://pw.example/cb"], "scopes": ["openid"], "subject_type": "pairwise" }
+    #|    { "client_id": "pw", "token_endpoint_auth_method": "none", "redirect_uris": ["https://pw.example/cb"], "scopes": ["openid"], "subject_type": "pairwise" }
     #|  ],
     #|  "users": []
     #|}

@@ -7,8 +7,8 @@ fn sample_config(issuer : String?) -> String {
   let body =
     #|"allow_loopback_http": true,
     #|"clients": [
-    #|  {"client_id": "web", "redirect_uris": ["http://127.0.0.1:8080/callback"], "scopes": ["openid", "profile", "email"]},
-    #|  {"client_id": "app", "redirect_uris": ["http://127.0.0.1:8081/callback"], "scopes": ["openid", "profile"]}
+    #|  {"client_id": "web", "token_endpoint_auth_method": "none", "redirect_uris": ["http://127.0.0.1:8080/callback"], "scopes": ["openid", "profile", "email"]},
+    #|  {"client_id": "app", "token_endpoint_auth_method": "none", "redirect_uris": ["http://127.0.0.1:8081/callback"], "scopes": ["openid", "profile"]}
     #|],
     #|"users": [
     #|  {"sub": "u-1", "username": "alice", "password_hash": "pbkdf2-sha256$10000$MDEyMzQ1Njc4OWFiY2RlZg$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "name": "Alice", "email": "alice@example.test", "email_verified": true},
@@ -82,8 +82,8 @@ test "registration and account conflicts come from the shared validators" {
   let duplicate_clients =
     #|{"issuer": "https://id.example.com",
     #| "clients": [
-    #|   {"client_id": "web", "redirect_uris": ["http://127.0.0.1:8080/callback"], "scopes": ["openid"]},
-    #|   {"client_id": "web", "redirect_uris": ["http://127.0.0.1:8081/callback"], "scopes": ["openid"]}],
+    #|   {"client_id": "web", "token_endpoint_auth_method": "none", "redirect_uris": ["http://127.0.0.1:8080/callback"], "scopes": ["openid"]},
+    #|   {"client_id": "web", "token_endpoint_auth_method": "none", "redirect_uris": ["http://127.0.0.1:8081/callback"], "scopes": ["openid"]}],
     #| "users": []}
   assert_true(
     load_config(duplicate_clients, None) is Err(DuplicateClient("web")),
@@ -192,7 +192,7 @@ test "configuration lists accepted resource indicators" {
 test "a configured client can require a signed introspection answer" {
   let json =
     #|{"issuer": "https://id.example.com",
-    #| "clients": [{"client_id": "web", "redirect_uris": ["http://127.0.0.1:8080/callback"],
+    #| "clients": [{"client_id": "web", "token_endpoint_auth_method": "none", "redirect_uris": ["http://127.0.0.1:8080/callback"],
     #|   "scopes": ["openid"], "introspection_signed_response_alg": "RS256"}],
     #| "users": []}
   let provider = load_config(json, None).unwrap().provider()
@@ -204,7 +204,7 @@ test "a configured client can require a signed introspection answer" {
   // than discovered later when a client introspects its first token.
   let bad =
     #|{"issuer": "https://id.example.com",
-    #| "clients": [{"client_id": "web", "redirect_uris": ["http://127.0.0.1:8080/callback"],
+    #| "clients": [{"client_id": "web", "token_endpoint_auth_method": "none", "redirect_uris": ["http://127.0.0.1:8080/callback"],
     #|   "scopes": ["openid"], "introspection_signed_response_alg": "bogus"}],
     #| "users": []}
   assert_true(load_config(bad, None) is Err(InvalidClient("web")))

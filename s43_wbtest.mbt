@@ -123,6 +123,7 @@ test "the signed answer is advertised and a registered client may choose it" {
   let json : Json = {
     "redirect_uris": ["http://127.0.0.1:8080/callback"],
     "grant_types": ["authorization_code"],
+    "token_endpoint_auth_method": "none",
     "scope": "openid profile",
     "introspection_signed_response_alg": "RS256",
   }
@@ -153,6 +154,7 @@ test "the signed answer is advertised and a registered client may choose it" {
   let unsupported : Json = {
     "redirect_uris": ["http://127.0.0.1:8080/callback"],
     "grant_types": ["authorization_code"],
+    "token_endpoint_auth_method": "none",
     "scope": "openid",
     "introspection_signed_response_alg": "HS256",
   }

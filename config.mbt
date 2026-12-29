@@ -15,14 +15,26 @@ pub(all) struct ClientDefaults {
   token_endpoint_auth_method : String
   response_types : Array[String]
   grant_types : Array[String]
+  require_signed_request_object : Bool
+  require_pushed_authorization_requests : Bool
+  request_object_encryption_alg : String?
+  request_object_encryption_enc : String?
+  dpop_bound_access_tokens : Bool
+  tls_client_certificate_bound_access_tokens : Bool
 }
 
 ///|
 pub fn ClientDefaults::default() -> ClientDefaults {
   {
-    token_endpoint_auth_method: client_auth_none,
-    response_types: [],
+    token_endpoint_auth_method: client_auth_basic,
+    response_types: ["code"],
     grant_types: ["authorization_code"],
+    require_signed_request_object: false,
+    require_pushed_authorization_requests: false,
+    request_object_encryption_alg: None,
+    request_object_encryption_enc: None,
+    dpop_bound_access_tokens: false,
+    tls_client_certificate_bound_access_tokens: false,
   }
 }
 
@@ -49,8 +61,8 @@ pub(all) struct Client {
   scopes : Array[String]
   /// OIDC Core 3.1.2.1: the `response_type` values this client may request,
   /// as a subset of the deployment's configured set (upstream client metadata
-  /// `response_types`). Empty means the configured set itself, which is
-  /// upstream's default for a client that does not name its own.
+  /// `response_types`). The upstream default is `["code"]`; an explicit empty
+  /// array registers a client that may not use any authorization response type.
   response_types : Array[String]
   /// OIDC Core 8: `public` (the default) or `pairwise`. A pairwise client
   /// receives a sector-derived subject identifier (upstream client metadata
@@ -87,6 +99,24 @@ pub(all) struct Client {
   authorization_encrypted_response_enc : String?
   /// JAR signing algorithm this client registered (upstream client metadata).
   request_object_signing_alg : String?
+  /// RFC 9101: every authorization request from this client must use a request
+  /// object (upstream client metadata `require_signed_request_object`).
+  require_signed_request_object : Bool
+  /// RFC 9126: every authorization request from this client must use PAR
+  /// (upstream client metadata `require_pushed_authorization_requests`).
+  require_pushed_authorization_requests : Bool
+  /// RFC 9101 §5.3: the algorithm this client requires for encrypted request
+  /// objects (upstream client metadata `request_object_encryption_alg`).
+  request_object_encryption_alg : String?
+  /// Content encryption algorithm paired with `request_object_encryption_alg`
+  /// (upstream client metadata `request_object_encryption_enc`).
+  request_object_encryption_enc : String?
+  /// RFC 9449: every access token minted for this client must be DPoP-bound
+  /// (upstream client metadata `dpop_bound_access_tokens`).
+  dpop_bound_access_tokens : Bool
+  /// RFC 8705: every access token minted for this client must be certificate
+  /// bound (upstream client metadata `tls_client_certificate_bound_access_tokens`).
+  tls_client_certificate_bound_access_tokens : Bool
   /// Upstream `default_acr_values` and `require_auth_time` client metadata.
   default_acr_values : Array[String]
   require_auth_time : Bool
@@ -209,6 +239,8 @@ pub struct Provider {
   priv formats : Formats
   /// JSON Web Algorithm allow-lists (upstream `configuration.enabledJWA`).
   priv enabled_jwa : EnabledJwa
+  /// Deployment-supplied issuer keystore (upstream `configuration.jwks`).
+  priv issuer_jwks : IssuerJwks?
   /// Extra request parameter names recognized on authorization endpoints
   /// (upstream `configuration.extraParams`).
   priv extra_params : Array[String]
@@ -372,6 +404,8 @@ pub fn Provider::new(
   fetch_adapter~ : FetchAdapter? = None,
   rar_types~ : Array[String] = [],
   rar_validator~ : ((String, Json) -> Bool)? = None,
+  issuer_jwks~ : Json? = None,
+  external_signing_keys~ : Array[ExternalIssuerKey] = [],
 ) -> Result[Provider, ConfigError] {
   match challenge_secret {
     Some(secret) if secret.length() != 32 =>
@@ -440,6 +474,32 @@ pub fn Provider::new(
   guard clock_tolerance >= 0L else {
     return Err(InvalidConfig("clockTolerance must be non-negative"))
   }
+  let issuer_jwks = if issuer_jwks is None && external_signing_keys.is_empty() {
+    None
+  } else {
+    match
+      IssuerJwks::from_config(
+        issuer_jwks,
+        external_keys=external_signing_keys,
+        encryption_enabled=features.encryption(),
+        external_signing_supported=features.external_signing_support(),
+      ) {
+      Ok(jwks) => Some(jwks)
+      Err(reason) => return Err(InvalidConfig(reason))
+    }
+  }
+  let enabled_jwa = match issuer_jwks {
+    Some(jwks) =>
+      match
+        jwks.augment_enabled_jwa(
+          enabled_jwa,
+          encryption_enabled=features.encryption(),
+        ) {
+        Ok(value) => value
+        Err(reason) => return Err(InvalidConfig(reason))
+      }
+    None => enabled_jwa
+  }
   let supported_client_auth_methods = default_client_auth_methods(
     trust_proxy_client_cert,
     features.attest_client_auth(),
@@ -467,15 +527,6 @@ pub fn Provider::new(
       }
       result
     }
-  }
-  guard normalized_client_auth_methods.contains(
-    client_defaults.token_endpoint_auth_method,
-  ) else {
-    return Err(
-      InvalidConfig(
-        "clientDefaults.token_endpoint_auth_method is not in clientAuthMethods",
-      ),
-    )
   }
   let normalized_scopes : Array[String] = []
   let base_scopes = match scopes {
@@ -629,6 +680,64 @@ pub fn Provider::new(
       Ok(values) => values
       Err(_) => return Err(InvalidClient(client.client_id))
     }
+    // A client-required protocol constraint is only meaningful while the
+    // feature that implements it is enabled.
+    guard (!client.require_signed_request_object || features.request_objects()) &&
+      (
+        !client.require_pushed_authorization_requests ||
+        features.pushed_authorization_requests()
+      ) &&
+      (!client.dpop_bound_access_tokens || features.dpop()) &&
+      (
+        !client.tls_client_certificate_bound_access_tokens ||
+        certificate_bound_access_tokens
+      ) else {
+      return Err(InvalidClient(client.client_id))
+    }
+    // Upstream client_schema.js: only one proof of possession mechanism can be
+    // required at a time, and neither is allowed with the token response type.
+    guard !(client.dpop_bound_access_tokens &&
+      client.tls_client_certificate_bound_access_tokens) else {
+      return Err(InvalidClient(client.client_id))
+    }
+    if (
+        client.dpop_bound_access_tokens ||
+        client.tls_client_certificate_bound_access_tokens
+      ) &&
+      client_response_types.any(rt => response_type_requests(rt, "token")) {
+      return Err(InvalidClient(client.client_id))
+    }
+    // RFC 9101 encrypted request object metadata: enc depends on alg (default
+    // A128CBC-HS256) and both must be algorithms this deployment supports.
+    let request_object_encryption_alg = client.request_object_encryption_alg
+    let request_object_encryption_enc = match request_object_encryption_alg {
+      Some(alg) => {
+        guard enabled_jwa.request_object_encryption_alg_values().contains(alg) else {
+          return Err(InvalidClient(client.client_id))
+        }
+        let enc = match client.request_object_encryption_enc {
+          Some(enc) => enc
+          None => "A128CBC-HS256"
+        }
+        guard enabled_jwa.request_object_encryption_enc_values().contains(enc) else {
+          return Err(InvalidClient(client.client_id))
+        }
+        Some(enc)
+      }
+      None =>
+        if client.request_object_encryption_enc is Some(_) {
+          return Err(InvalidClient(client.client_id))
+        } else {
+          None
+        }
+    }
+    let require_signed_request_object = client.require_signed_request_object ||
+      (features.request_objects() && features.require_signed_request_object())
+    let require_pushed_authorization_requests = client.require_pushed_authorization_requests ||
+      (
+        features.pushed_authorization_requests() &&
+        features.require_pushed_authorization_requests()
+      )
     guard normalized_subject_types.contains(client.subject_type) else {
       return Err(InvalidClient(client.client_id))
     }
@@ -682,6 +791,9 @@ pub fn Provider::new(
         extra_client_metadata,
         ClientMetadataSource::Configured,
         client_metadata_fields(client),
+        features~,
+        mtls_enabled=mtls is Some(_) || trust_proxy_client_cert,
+        certificate_bound_access_tokens~,
       ) {
       Ok((_, extras)) => extras
       Err(reason) =>
@@ -763,7 +875,6 @@ pub fn Provider::new(
     guard (
         client.application_type == "web" || client.application_type == "native"
       ) &&
-      !client.grant_types.is_empty() &&
       client.grant_types.all(item => !item.is_empty()) &&
       client.response_modes.all(item => !item.is_empty()) &&
       (match client.default_max_age {
@@ -809,6 +920,12 @@ pub fn Provider::new(
       authorization_encrypted_response_alg: client.authorization_encrypted_response_alg,
       authorization_encrypted_response_enc: client.authorization_encrypted_response_enc,
       request_object_signing_alg: client.request_object_signing_alg,
+      require_signed_request_object,
+      require_pushed_authorization_requests,
+      request_object_encryption_alg,
+      request_object_encryption_enc,
+      dpop_bound_access_tokens: client.dpop_bound_access_tokens,
+      tls_client_certificate_bound_access_tokens: client.tls_client_certificate_bound_access_tokens,
       default_acr_values: client.default_acr_values.copy(),
       require_auth_time: client.require_auth_time,
       extra_metadata,
@@ -858,6 +975,7 @@ pub fn Provider::new(
     },
     formats,
     enabled_jwa,
+    issuer_jwks,
     extra_params: normalized_extra_params,
     extra_param_validators: validators,
     attestation_key_resolver,
@@ -1152,6 +1270,11 @@ pub fn Provider::metadata(self : Provider) -> Json {
       self.acr_values.map(Json::string),
     )
   }
+  // Upstream lib/actions/discovery.js only publishes these when the feature
+  // policy requires them for every client.
+  if features.request_objects() && features.require_signed_request_object() {
+    fields["require_signed_request_object"] = Json::boolean(true)
+  }
   // Discovery only describes capabilities this deployment actually serves: a disabled
   // feature takes its endpoint (and the grant types that depend on it) out of the
   // document, exactly as if it were not mounted.
@@ -1246,6 +1369,9 @@ pub fn Provider::metadata(self : Provider) -> Json {
     fields["pushed_authorization_request_endpoint"] = Json::string(
       self.issuer + routes.pushed_authorization_request(),
     )
+    if features.require_pushed_authorization_requests() {
+      fields["require_pushed_authorization_requests"] = Json::boolean(true)
+    }
   }
   if features.registration() {
     fields["registration_endpoint"] = Json::string(

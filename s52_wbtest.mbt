@@ -255,7 +255,7 @@ test "the configuration file reads rotate_refresh_token" {
   let base =
     #|{"issuer": "https://id.example.com",
     #| "clients": [
-    #|   {"client_id": "web", "redirect_uris": ["http://127.0.0.1:8080/callback"], "scopes": ["openid", "profile"]}],
+    #|   {"client_id": "web", "token_endpoint_auth_method": "none", "redirect_uris": ["http://127.0.0.1:8080/callback"], "scopes": ["openid", "profile"]}],
     #| "users": []}
   let facts : RefreshTokenFacts = {
     issued_at: 1000L,

@@ -4,7 +4,7 @@
 
 ///|
 fn s48_config(cookies : String) -> String {
-  "{\"issuer\":\"https://id.example.com\",\"clients\":[{\"client_id\":\"web\",\"redirect_uris\":[\"http://127.0.0.1:8080/callback\"],\"scopes\":[\"openid\"]}],\"users\":[],\"cookies\":" +
+  "{\"issuer\":\"https://id.example.com\",\"clients\":[{\"client_id\":\"web\",\"token_endpoint_auth_method\":\"none\",\"redirect_uris\":[\"http://127.0.0.1:8080/callback\"],\"scopes\":[\"openid\"]}],\"users\":[],\"cookies\":" +
   cookies +
   "}"
 }

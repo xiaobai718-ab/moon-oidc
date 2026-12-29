@@ -349,6 +349,11 @@ async fn ensure_client_id_metadata_client(
       default_auth_method=provider.client_defaults().token_endpoint_auth_method,
       default_response_types=provider.client_defaults().response_types,
       default_grant_types=provider.client_defaults().grant_types,
+      features=provider.features(),
+      mtls_enabled=provider.mtls_options() is Some(_) ||
+        provider.trust_proxy_certificates(),
+      certificate_bound_access_tokens=provider.cert_bound_tokens(),
+      client_defaults=provider.client_defaults(),
     ) {
     Ok(parsed) => parsed
     Err(_) => return
@@ -450,6 +455,11 @@ async fn handle_register(
       default_auth_method=provider.client_defaults().token_endpoint_auth_method,
       default_response_types=provider.client_defaults().response_types,
       default_grant_types=provider.client_defaults().grant_types,
+      features=provider.features(),
+      mtls_enabled=provider.mtls_options() is Some(_) ||
+        provider.trust_proxy_certificates(),
+      certificate_bound_access_tokens=provider.cert_bound_tokens(),
+      client_defaults=provider.client_defaults(),
     ) {
     Ok(parsed) => parsed
     Err(message) => {
@@ -566,6 +576,11 @@ async fn handle_registration_put(
       default_auth_method=provider.client_defaults().token_endpoint_auth_method,
       default_response_types=provider.client_defaults().response_types,
       default_grant_types=provider.client_defaults().grant_types,
+      features=provider.features(),
+      mtls_enabled=provider.mtls_options() is Some(_) ||
+        provider.trust_proxy_certificates(),
+      certificate_bound_access_tokens=provider.cert_bound_tokens(),
+      client_defaults=provider.client_defaults(),
     ) {
     Ok(parsed) => parsed
     Err(message) => {

@@ -173,6 +173,7 @@ test "UserInfo JWT configuration is validated, registered and echoed" {
   let json : Json = {
     "redirect_uris": ["http://127.0.0.1:8080/callback"],
     "grant_types": ["authorization_code"],
+    "token_endpoint_auth_method": "none",
     "scope": "openid profile",
     "jwks": [{ "kty": "RSA", "kid": record.kid, "n": record.n, "e": record.e }],
     "userinfo_signed_response_alg": "RS256",
@@ -214,6 +215,7 @@ test "introspection encryption metadata is validated and registered" {
   let json : Json = {
     "redirect_uris": ["http://127.0.0.1:8080/callback"],
     "grant_types": ["authorization_code"],
+    "token_endpoint_auth_method": "none",
     "scope": "openid",
     "jwks": [{ "kty": "RSA", "kid": record.kid, "n": record.n, "e": record.e }],
     "introspection_encrypted_response_alg": "RSA-OAEP-256",
@@ -237,6 +239,7 @@ test "introspection encryption metadata is validated and registered" {
   let bad : Json = {
     "redirect_uris": ["http://127.0.0.1:8080/callback"],
     "grant_types": ["authorization_code"],
+    "token_endpoint_auth_method": "none",
     "scope": "openid",
     "jwks": [{ "kty": "RSA", "kid": record.kid, "n": record.n, "e": record.e }],
     "introspection_encrypted_response_alg": "RSA1_5",

@@ -214,6 +214,7 @@ test "a registered client can ask for an encrypted ID Token" {
   let json : Json = {
     "redirect_uris": ["http://127.0.0.1:8080/callback"],
     "grant_types": ["authorization_code"],
+    "token_endpoint_auth_method": "none",
     "scope": "openid profile",
     "jwks": [jwk],
     "id_token_encrypted_response_alg": "RSA-OAEP-256",
@@ -255,6 +256,7 @@ test "a registered client can ask for an encrypted ID Token" {
   let weak : Json = {
     "redirect_uris": ["http://127.0.0.1:8080/callback"],
     "grant_types": ["authorization_code"],
+    "token_endpoint_auth_method": "none",
     "scope": "openid",
     "jwks": [jwk],
     "id_token_encrypted_response_alg": "RSA1_5",
@@ -262,6 +264,7 @@ test "a registered client can ask for an encrypted ID Token" {
   let keyless : Json = {
     "redirect_uris": ["http://127.0.0.1:8080/callback"],
     "grant_types": ["authorization_code"],
+    "token_endpoint_auth_method": "none",
     "scope": "openid",
     "id_token_encrypted_response_alg": "RSA-OAEP-256",
   }

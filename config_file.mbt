@@ -248,6 +248,21 @@ fn parse_features(fields : Map[String, Json]) -> Result[Features, ConfigError] {
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  let require_pushed_authorization_requests = match
+    table.get("pushedAuthorizationRequests") {
+    Some(Object(entry)) =>
+      match entry.get("requirePushedAuthorizationRequests") {
+        None | Some(False) => false
+        Some(True) => true
+        Some(_) =>
+          return Err(
+            InvalidConfig(
+              "features.pushedAuthorizationRequests.requirePushedAuthorizationRequests must be a boolean",
+            ),
+          )
+      }
+    _ => false
+  }
   let registration = match read("registration") {
     Ok(value) => value
     Err(error) => return Err(error)
@@ -351,6 +366,20 @@ fn parse_features(fields : Map[String, Json]) -> Result[Features, ConfigError] {
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  let require_signed_request_object = match table.get("requestObjects") {
+    Some(Object(entry)) =>
+      match entry.get("requireSignedRequestObject") {
+        None | Some(False) => false
+        Some(True) => true
+        Some(_) =>
+          return Err(
+            InvalidConfig(
+              "features.requestObjects.requireSignedRequestObject must be a boolean",
+            ),
+          )
+      }
+    _ => false
+  }
   let resource_indicators = match read("resourceIndicators") {
     Ok(value) => value
     Err(error) => return Err(error)
@@ -379,6 +408,9 @@ fn parse_features(fields : Map[String, Json]) -> Result[Features, ConfigError] {
       device_flow~,
       ciba~,
       pushed_authorization_requests~,
+      require_pushed_authorization_requests=Some(
+        require_pushed_authorization_requests,
+      ),
       registration~,
       registration_management~,
       registration_rotate_access_token=Some(registration_rotate_access_token),
@@ -399,6 +431,7 @@ fn parse_features(fields : Map[String, Json]) -> Result[Features, ConfigError] {
       fapi~,
       jwt_response_modes~,
       request_objects~,
+      require_signed_request_object=Some(require_signed_request_object),
       resource_indicators~,
       rich_authorization_requests~,
       rp_metadata_choices~,
@@ -683,7 +716,53 @@ fn parse_client_defaults(
     Some(_) =>
       return Err(InvalidConfig("clientDefaults.grant_types must be an array"))
   }
-  Ok({ token_endpoint_auth_method: auth_method, response_types, grant_types, })
+  let require_signed_request_object = match
+    optional_bool(table, "require_signed_request_object") {
+    Ok(Some(value)) => value
+    Ok(None) => default.require_signed_request_object
+    Err(error) => return Err(error)
+  }
+  let require_pushed_authorization_requests = match
+    optional_bool(table, "require_pushed_authorization_requests") {
+    Ok(Some(value)) => value
+    Ok(None) => default.require_pushed_authorization_requests
+    Err(error) => return Err(error)
+  }
+  let dpop_bound_access_tokens = match
+    optional_bool(table, "dpop_bound_access_tokens") {
+    Ok(Some(value)) => value
+    Ok(None) => default.dpop_bound_access_tokens
+    Err(error) => return Err(error)
+  }
+  let tls_client_certificate_bound_access_tokens = match
+    optional_bool(table, "tls_client_certificate_bound_access_tokens") {
+    Ok(Some(value)) => value
+    Ok(None) => default.tls_client_certificate_bound_access_tokens
+    Err(error) => return Err(error)
+  }
+  let request_object_encryption_alg = match
+    optional_string(table, "request_object_encryption_alg") {
+    Ok(Some(value)) => Some(value)
+    Ok(None) => default.request_object_encryption_alg
+    Err(error) => return Err(error)
+  }
+  let request_object_encryption_enc = match
+    optional_string(table, "request_object_encryption_enc") {
+    Ok(Some(value)) => Some(value)
+    Ok(None) => default.request_object_encryption_enc
+    Err(error) => return Err(error)
+  }
+  Ok({
+    token_endpoint_auth_method: auth_method,
+    response_types,
+    grant_types,
+    require_signed_request_object,
+    require_pushed_authorization_requests,
+    request_object_encryption_alg,
+    request_object_encryption_enc,
+    dpop_bound_access_tokens,
+    tls_client_certificate_bound_access_tokens,
+  })
 }
 
 ///|
@@ -692,6 +771,9 @@ fn parse_clients(
   extra_properties~ : Array[String] = [],
   subject_types~ : Array[String] = ["public"],
   client_defaults~ : ClientDefaults = ClientDefaults::default(),
+  features~ : Features = Features::default(),
+  mtls_enabled~ : Bool = false,
+  certificate_bound_access_tokens~ : Bool = false,
 ) -> Result[Array[Client], ConfigError] {
   let clients : Array[Client] = []
   match fields.get("clients") {
@@ -734,9 +816,10 @@ fn parse_clients(
               Err(error) => return Err(error)
             }
         }
-        guard !grant_types.is_empty() &&
-          grant_types.all(item => !item.is_empty()) else {
-          return Err(InvalidConfig("grant_types must not be empty"))
+        guard grant_types.all(item => !item.is_empty()) else {
+          return Err(
+            InvalidConfig("grant_types must contain non-empty strings"),
+          )
         }
         let response_modes = match
           optional_string_array(entry, "response_modes") {
@@ -767,6 +850,10 @@ fn parse_clients(
               Err(error) => return Err(error)
             }
         }
+        // Upstream client_schema.js: grant_types follows the response types.
+        let grant_types = reconcile_grant_types(
+          client_response_types, grant_types,
+        )
         let auth_method = match
           optional_string(entry, "token_endpoint_auth_method") {
           Ok(Some(auth_method_value)) => auth_method_value
@@ -970,6 +1057,65 @@ fn parse_clients(
           Ok(value) => value
           Err(error) => return Err(error)
         }
+        // Upstream client_schema.js recognizes a feature's client metadata only
+        // while that feature is enabled; anything else is stripped.
+        let require_signed_request_object = if features.request_objects() {
+          match optional_bool(entry, "require_signed_request_object") {
+            Ok(Some(value)) => value
+            Ok(None) => client_defaults.require_signed_request_object
+            Err(error) => return Err(error)
+          }
+        } else {
+          false
+        }
+        let require_pushed_authorization_requests = if features.pushed_authorization_requests() {
+          match optional_bool(entry, "require_pushed_authorization_requests") {
+            Ok(Some(value)) => value
+            Ok(None) => client_defaults.require_pushed_authorization_requests
+            Err(error) => return Err(error)
+          }
+        } else {
+          false
+        }
+        let dpop_bound_access_tokens = if features.dpop() {
+          match optional_bool(entry, "dpop_bound_access_tokens") {
+            Ok(Some(value)) => value
+            Ok(None) => client_defaults.dpop_bound_access_tokens
+            Err(error) => return Err(error)
+          }
+        } else {
+          false
+        }
+        let tls_client_certificate_bound_access_tokens = if mtls_enabled &&
+          certificate_bound_access_tokens {
+          match
+            optional_bool(entry, "tls_client_certificate_bound_access_tokens") {
+            Ok(Some(value)) => value
+            Ok(None) =>
+              client_defaults.tls_client_certificate_bound_access_tokens
+            Err(error) => return Err(error)
+          }
+        } else {
+          false
+        }
+        let (request_object_encryption_alg, request_object_encryption_enc) = if features.request_objects() &&
+          features.encryption() {
+          let alg = match
+            optional_string(entry, "request_object_encryption_alg") {
+            Ok(Some(value)) => Some(value)
+            Ok(None) => client_defaults.request_object_encryption_alg
+            Err(error) => return Err(error)
+          }
+          let enc = match
+            optional_string(entry, "request_object_encryption_enc") {
+            Ok(Some(value)) => Some(value)
+            Ok(None) => client_defaults.request_object_encryption_enc
+            Err(error) => return Err(error)
+          }
+          (alg, enc)
+        } else {
+          (None, None)
+        }
         // Upstream extraClientMetadata: a listed extra property on a configured
         // client is kept verbatim; anything unlisted is ignored.
         let extra_metadata : Map[String, Json] = Map([])
@@ -1021,6 +1167,12 @@ fn parse_clients(
           authorization_encrypted_response_alg,
           authorization_encrypted_response_enc,
           request_object_signing_alg,
+          require_signed_request_object,
+          require_pushed_authorization_requests,
+          request_object_encryption_alg,
+          request_object_encryption_enc,
+          dpop_bound_access_tokens,
+          tls_client_certificate_bound_access_tokens,
           default_acr_values,
           require_auth_time,
           extra_metadata,
@@ -1652,6 +1804,9 @@ pub fn load_config(
       }
     _ => MetadataDocumentPolicy::default()
   }
+  // Upstream `configuration.jwks`: the deployment's issuer keystore. It is
+  // validated by the provider (strict JWK checks, no duplicate kids).
+  let issuer_jwks : Json? = fields.get("jwks")
   // Build the schema before parsing clients so choice metadata is resolved
   // before defaults and ordinary validation, using these exact provider lists.
   let make_provider = (clients : Array[Client]) => {
@@ -1686,6 +1841,7 @@ pub fn load_config(
       extra_client_metadata~,
       formats~,
       enabled_jwa~,
+      issuer_jwks~,
       extra_params~,
       challenge_secret~,
       metadata_document_policy~,
@@ -1720,6 +1876,9 @@ pub fn load_config(
       extra_properties=extra_client_metadata.properties,
       subject_types~,
       client_defaults~,
+      features~,
+      mtls_enabled=mtls is Some(_) || trust_proxy_client_cert,
+      certificate_bound_access_tokens~,
     ) {
     Ok(clients) => clients
     Err(error) => return Err(error)

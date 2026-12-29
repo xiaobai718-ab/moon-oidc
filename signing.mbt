@@ -51,17 +51,21 @@ fn AuthorizationServer::sign_for_client(
       None => Err("Client has no symmetric signing secret")
     }
   } else {
-    match self.jose_signer {
-      Some(sign) => sign(claims, alg, typ)
-      None if alg == "RS256" =>
-        Ok(
-          match purpose {
-            "authorization" => (self.sign_response)(claims)
-            "introspection" => (self.sign_introspection)(claims)
-            _ => (self.sign)(claims)
-          },
-        )
-      None => Err("No issuer key supports the requested signing algorithm")
+    match self.provider.issuer_jwks() {
+      Some(jwks) => jwks.sign_jwt(claims, alg, typ~)
+      None =>
+        match self.jose_signer {
+          Some(sign) => sign(claims, alg, typ)
+          None if alg == "RS256" =>
+            Ok(
+              match purpose {
+                "authorization" => (self.sign_response)(claims)
+                "introspection" => (self.sign_introspection)(claims)
+                _ => (self.sign)(claims)
+              },
+            )
+          None => Err("No issuer key supports the requested signing algorithm")
+        }
     }
   }
   match result {

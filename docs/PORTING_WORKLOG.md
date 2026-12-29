@@ -124,3 +124,9 @@
 - 用户确认CI通过；另通过GitHub API核实3315eae的Actions 52552100841为success，作为交接绿色基线。
 - 新增`docs/DEADLINE_HANDOFF_2026-12-31.md`独立交接书：已完成能力、6个剩余工作包的源码/上游入口和完成标准、建议截止前顺序、环境/分片/最终验证命令、验收材料与可复制启动指令。完整移植目标不变，未完成项不能改为accepted；建议预留31日完整回归和CI时间。
 - README、CURRENT_IMPLEMENTATION和NEXT_MODEL_PROMPT已加入入口。纯文档修改，检查相对链接、脚本路径、固定提交、工作包和Markdown围栏及git diff --check；不把旧代码测试结果当作新协议变更的验证。
+
+### 12月31日交接后的本地分片：工作包 A/B
+
+- **A：客户端schema/默认值/约束元数据。** `ClientDefaults` 改为上游默认 `client_secret_basic` / `["code"]` / `["authorization_code"]`；省略 `response_types` 使用默认值，显式 `[]` 保留为空并拒绝该客户端的所有授权响应类型（不再把空数组当作“全部部署类型”）。动态注册与静态配置共用 `reconcile_grant_types`（code→authorization_code、id_token/token→implicit、移除无对应响应类型的隐含/授权码grant）。新增 `Client` 字段与元数据：`require_signed_request_object`、`require_pushed_authorization_requests`、`request_object_encryption_alg/enc`（enc缺省A128CBC-HS256）、`dpop_bound_access_tokens`、`tls_client_certificate_bound_access_tokens`；按功能开关识别/剥离，校验 enc依赖alg/支持算法、互斥与禁止 `token` 响应类型；静态加载、注册、更新、回显、动态存储恢复均接线。`features.requestObjects.requireSignedRequestObject` / `pushedAuthorizationRequests.requirePushedAuthorizationRequests` 可强制所有客户端并写入Discovery。授权端点和PAR对 requirePAR/requireSigned 真正拒绝（`invalid_request`），token/device/CIBA/CIBA/预授权等签发路径按客户端要求强制 DPoP 或 mTLS 证书绑定；原FAPI约束保留。演示配置和测试夹具显式配置 `none`/响应类型。新增 `client_schema_wbtest.mbt` 8项覆盖。
+- **B：发行方私有JWKS与外部签名边界。** 新增 `issuer_jwks.mbt`：配置顶层 `"jwks"` 注入私有JWK集合（RSA/EC/OKP，按上游严格校验kid/重复/私有参数/key_ops拒绝/x5c/use/alg/曲线，缺kid按公钥计算），公钥视图白名单剥离私有字段；按alg/kid/use/曲线/评分选键，签名与请求对象解密共用同一库存；`ExternalIssuerKey`回调提供外部签名边界（要求 `features.externalSigningSupport`，失败原样向上传播，不回退/不签未签名响应）；发行方密钥能力并入有效 enabledJWA 与Discovery，ID Token/UserInfo/Introspection/JARM/登出令牌/请求对象解密接入。CLI 在配置 `jwks` 时发布配置公钥视图；配置损坏在生成任何文件前失败。新增 `issuer_jwks_wbtest.mbt` 4项覆盖。
+- 本地验证：`moon fmt`、`moon check --target native --deny-warn` 通过；完整 Native **557/557**通过（`_build/a1-tests`）。未在本轮重跑全部HTTP/双边脚本；使用相同显式JWKS的双边库存对比、X25519/ML-DSA、完整外部异步边界和FAPI profile仍属后续工作，不把本批写成完整移植。

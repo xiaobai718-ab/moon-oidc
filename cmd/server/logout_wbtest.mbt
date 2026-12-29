@@ -104,7 +104,7 @@ test "logout hints use the registered algorithm and issuer keys while accepting 
   ).unwrap()
   issuer_verification_keys.val = [key.public_json()]
   let provider = @oidc.load_config(
-      "{\"issuer\":\"https://id.example.com\",\"clients\":[{\"client_id\":\"hint-client\",\"redirect_uris\":[\"https://rp.example/cb\"],\"scopes\":[\"openid\"],\"id_token_signed_response_alg\":\"EdDSA\"}],\"users\":[]}",
+      "{\"issuer\":\"https://id.example.com\",\"clients\":[{\"client_id\":\"hint-client\",\"token_endpoint_auth_method\":\"none\",\"redirect_uris\":[\"https://rp.example/cb\"],\"scopes\":[\"openid\"],\"id_token_signed_response_alg\":\"EdDSA\"}],\"users\":[]}",
       None,
     )
     .unwrap()

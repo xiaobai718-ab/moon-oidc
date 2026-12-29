@@ -9,7 +9,7 @@ fn demo_client() -> Client {
     default_max_age: None,
     redirect_uris: ["http://127.0.0.1:8080/callback"],
     scopes: ["openid", "profile", "email", "offline_access"],
-    response_types: [],
+    response_types: ["code", "code id_token", "id_token", "none"],
     subject_type: "public",
     sector_identifier_uri: None,
     sector_identifier: None,
@@ -33,6 +33,12 @@ fn demo_client() -> Client {
     authorization_encrypted_response_alg: None,
     authorization_encrypted_response_enc: None,
     request_object_signing_alg: None,
+    require_signed_request_object: false,
+    require_pushed_authorization_requests: false,
+    request_object_encryption_alg: None,
+    request_object_encryption_enc: None,
+    dpop_bound_access_tokens: false,
+    tls_client_certificate_bound_access_tokens: false,
     default_acr_values: [],
     require_auth_time: false,
     extra_metadata: Map([]),
@@ -72,7 +78,15 @@ fn provider() -> Provider {
 fn hybrid_provider() -> Provider {
   Provider::new(
     "https://id.example.com",
-    [demo_client()],
+    [
+      {
+        ..demo_client(),
+        response_types: [
+          "code", "code id_token", "code token", "code id_token token", "id_token",
+          "id_token token", "none",
+        ],
+      },
+    ],
     response_types=[
       "code", "code id_token", "code token", "code id_token token", "id_token", "id_token token",
       "none",

@@ -174,12 +174,22 @@ test "clientDefaults apply to configured and dynamically registered clients" {
   ).unwrap()
   assert_eq(parsed.client.auth_method, client_auth_basic)
   assert_eq(parsed.client.response_types, ["code"])
-  let bad_defaults =
+  // Upstream validates the default against clientAuthMethods through the client
+  // schema, not at configuration time: a deployment with no clients loads, and a
+  // client that inherits a disallowed method is refused.
+  let no_clients =
     #|{"issuer": "https://id.example.com",
     #| "clientDefaults": {"token_endpoint_auth_method": "client_secret_post"},
     #| "clientAuthMethods": ["none"],
     #| "clients": [], "users": []}
-  assert_true(load_config(bad_defaults, None) is Err(InvalidConfig(_)))
+  assert_true(load_config(no_clients, None) is Ok(_))
+  let bad_defaults =
+    #|{"issuer": "https://id.example.com",
+    #| "clientDefaults": {"token_endpoint_auth_method": "client_secret_post"},
+    #| "clientAuthMethods": ["none"],
+    #| "clients": [{"client_id": "web", "redirect_uris": ["http://127.0.0.1:8080/callback"], "scopes": ["openid"]}],
+    #| "users": []}
+  assert_true(load_config(bad_defaults, None) is Err(InvalidClient("web")))
 }
 
 ///|

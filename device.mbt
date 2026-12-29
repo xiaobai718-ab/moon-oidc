@@ -412,7 +412,7 @@ fn AuthorizationServer::issue_grant_tokens(
     Err(error) => return Err(error)
   }
   let now = (self.clock)()
-  match self.require_sender_constraint(jkt, cert) {
+  match self.require_sender_constraint(client_id, jkt, cert) {
     Ok(_) => ()
     Err(error) => return Err(error)
   }
@@ -713,7 +713,12 @@ pub fn AuthorizationServer::client_credentials(
     return Err(oauth_error("temporarily_unavailable", "Too many active grants"))
   }
   let now = (self.clock)()
-  match self.require_sender_constraint(dpop_jkt, self.bound_cert(mtls_cert)) {
+  match
+    self.require_sender_constraint(
+      client_id,
+      dpop_jkt,
+      self.bound_cert(mtls_cert),
+    ) {
     Ok(_) => ()
     Err(error) => return Err(error)
   }

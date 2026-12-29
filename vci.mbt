@@ -352,7 +352,7 @@ pub fn AuthorizationServer::pre_authorized_code_token(
       )
   }
   let cert = self.bound_cert(mtls_cert)
-  match self.require_sender_constraint(dpop_jkt, cert) {
+  match self.require_sender_constraint(client_id, dpop_jkt, cert) {
     Ok(_) => ()
     Err(error) => return Err(error)
   }

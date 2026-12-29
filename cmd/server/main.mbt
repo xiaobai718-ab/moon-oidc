@@ -160,48 +160,53 @@ async fn main {
   }
   let signing_keys = load_jose_signing_keys(data_dir)
   let request_agreement_keys = load_request_agreement_keys(data_dir)
-  let jwks : Json = match @oidc.jwks_for(keys, now()) {
-    Object(fields) => {
-      let entries : Array[Json] = match fields.get("keys") {
-        Some(Array(items)) => items.copy()
-        _ => []
-      }
-      // Publish each RSA algorithm under the same identifier the signer uses;
-      // an RS256-only JWK must never be used to advertise a PS256 signature.
-      let rsa_signing = entries.copy()
-      for record in rsa_signing {
-        if record is Object(values) && values.get("kid") is Some(String(kid)) {
-          for alg in ["RS384", "RS512", "PS256", "PS384", "PS512"] {
-            let copy : Map[String, Json] = Map([])
-            for name, value in values {
-              copy[name] = value
-            }
-            copy["alg"] = Json::string(alg)
-            copy["kid"] = Json::string(kid + "-" + alg)
-            entries.push(Json::object(copy))
+  let jwks : Json = match provider.issuer_jwks() {
+    Some(configured_jwks) => configured_jwks.public_json()
+    None =>
+      match @oidc.jwks_for(keys, now()) {
+        Object(fields) => {
+          let entries : Array[Json] = match fields.get("keys") {
+            Some(Array(items)) => items.copy()
+            _ => []
           }
+          // Publish each RSA algorithm under the same identifier the signer uses;
+          // an RS256-only JWK must never be used to advertise a PS256 signature.
+          let rsa_signing = entries.copy()
+          for record in rsa_signing {
+            if record is Object(values) &&
+              values.get("kid") is Some(String(kid)) {
+              for alg in ["RS384", "RS512", "PS256", "PS384", "PS512"] {
+                let copy : Map[String, Json] = Map([])
+                for name, value in values {
+                  copy[name] = value
+                }
+                copy["alg"] = Json::string(alg)
+                copy["kid"] = Json::string(kid + "-" + alg)
+                entries.push(Json::object(copy))
+              }
+            }
+          }
+          entries.push({
+            "kty": Json::string("RSA"),
+            "use": Json::string("enc"),
+            "kid": Json::string(enc_key.kid),
+            "n": Json::string(enc_key.n),
+            "e": Json::string(enc_key.e),
+          })
+          if agreement_key.jwk() is Object(fields) {
+            fields.remove("alg")
+            entries.push(Json::object(fields))
+          }
+          for key in request_agreement_keys {
+            entries.push(@oidc.JoseKey::new(key).unwrap().public_json())
+          }
+          for alg in ["ES256", "ES384", "ES512", "Ed25519"] {
+            entries.push(signing_keys[alg].public_json())
+          }
+          Json::object({ "keys": Json::array(entries) })
         }
+        other => other
       }
-      entries.push({
-        "kty": Json::string("RSA"),
-        "use": Json::string("enc"),
-        "kid": Json::string(enc_key.kid),
-        "n": Json::string(enc_key.n),
-        "e": Json::string(enc_key.e),
-      })
-      if agreement_key.jwk() is Object(fields) {
-        fields.remove("alg")
-        entries.push(Json::object(fields))
-      }
-      for key in request_agreement_keys {
-        entries.push(@oidc.JoseKey::new(key).unwrap().public_json())
-      }
-      for alg in ["ES256", "ES384", "ES512", "Ed25519"] {
-        entries.push(signing_keys[alg].public_json())
-      }
-      Json::object({ "keys": Json::array(entries) })
-    }
-    other => other
   }
   if jwks is { "keys": Array(public_keys), .. } {
     issuer_verification_keys.val = public_keys
@@ -565,7 +570,13 @@ async fn main {
                   fields,
                   now(),
                 )
-                match engine.push_authorization(request, client.client_id) {
+                let request_object = fields.get("request") is Some(_)
+                match
+                  engine.push_authorization(
+                    request,
+                    client.client_id,
+                    request_object~,
+                  ) {
                   Ok(document) => respond(conn, 201, document)
                   Err(e) =>
                     respond_error_with_event(

@@ -1090,7 +1090,7 @@ pub fn AuthorizationServer::redeem(
   let now = (self.clock)()
   let cert = self.bound_cert(mtls_cert)
   // FAPI: no access token leaves this deployment without a sender constraint.
-  match self.require_sender_constraint(dpop_jkt, cert) {
+  match self.require_sender_constraint(client_id, dpop_jkt, cert) {
     Ok(_) => ()
     Err(error) => return Err(error)
   }
@@ -1554,7 +1554,7 @@ pub fn AuthorizationServer::refresh(
     None => self.bound_cert(mtls_cert)
   }
   // FAPI: the rotated token must stay sender-constrained.
-  match self.require_sender_constraint(jkt, cert) {
+  match self.require_sender_constraint(client_id, jkt, cert) {
     Ok(_) => ()
     Err(error) => return Err(error)
   }

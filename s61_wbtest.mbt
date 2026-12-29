@@ -73,7 +73,7 @@ test "clientAuthMethods configures accepted methods and discovery" {
     #|{"issuer": "https://id.example.com",
     #| "clientAuthMethods": ["none"],
     #| "clients": [
-    #|   {"client_id": "pub", "redirect_uris": ["http://127.0.0.1:8080/callback"], "scopes": ["openid"]}
+    #|   {"client_id": "pub", "token_endpoint_auth_method": "none", "redirect_uris": ["http://127.0.0.1:8080/callback"], "scopes": ["openid"]}
     #| ],
     #| "users": []}
   let provider = load_config(json, None).unwrap().provider()

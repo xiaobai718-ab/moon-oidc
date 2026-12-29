@@ -149,12 +149,14 @@ priv struct AuthorizedClient {
 pub fn Provider::validate_authorization(
   self : Provider,
   request : AuthorizationRequest,
+  pushed~ : Bool = false,
+  request_object~ : Bool = false,
 ) -> Result[ValidatedAuthorization, OAuthError] {
   let trusted = match self.validate_client_and_redirect(request) {
     Ok(trusted) => trusted
     Err(error) => return Err(error)
   }
-  self.validate_authorization_params(trusted, request)
+  self.validate_authorization_params(trusted, request, pushed~, request_object~)
 } ///|
 /// First validation phase: the client and its redirect_uri, and nothing else.
 /// Once these are trusted, a later failure may be reported back to the client
@@ -203,8 +205,26 @@ fn Provider::validate_authorization_params(
   self : Provider,
   trusted : AuthorizedClient,
   request : AuthorizationRequest,
+  pushed~ : Bool = false,
+  request_object~ : Bool = false,
 ) -> Result[ValidatedAuthorization, OAuthError] {
   let client = trusted.client
+  // Upstream lib/actions/authorization/process_request_object.js: client
+  // metadata may require PAR or a signed request object for every request.
+  guard !client.require_pushed_authorization_requests || pushed else {
+    return Err(
+      oauth_error(
+        "invalid_request", "Pushed Authorization Request must be used",
+      ),
+    )
+  }
+  guard !client.require_signed_request_object || request_object else {
+    return Err(
+      oauth_error(
+        "invalid_request", "Request Object must be used by this client",
+      ),
+    )
+  }
   // A parameter that is simply absent is a different failure from one that is
   // present but malformed, so the client can be told which it sent.
   guard !request.response_type.is_blank() else {
@@ -233,8 +253,7 @@ fn Provider::validate_authorization_params(
       ),
     )
   }
-  guard client.response_types.is_empty() ||
-    client.response_types.contains(response_type.value()) else {
+  guard client.response_types.contains(response_type.value()) else {
     return Err(
       oauth_error(
         "invalid_request", "requested response_type is not allowed for this client",
