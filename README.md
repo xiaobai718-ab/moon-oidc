@@ -4,6 +4,8 @@
 
 后续开发接手请先阅读：[当前实现与剩余工作](docs/CURRENT_IMPLEMENTATION.md) · [下一轮任务交接](docs/NEXT_AI_HANDOFF.md) · [分片实现与实际验证记录](docs/PORTING_WORKLOG.md)。旧阶段指南和旧测试数量仅作历史背景。
 
+**12月31日验收交接：[剩余移植任务、源码入口、完成标准与最终验证命令](docs/DEADLINE_HANDOFF_2026-12-31.md)。** 已确认绿色CI基线为`3315eae`，接手模型可直接按文档继续。
+
 MoonBit 原生 OAuth 2.0 / OpenID Connect 授权服务器，主要移植参考：[node-oidc-provider](https://github.com/panva/node-oidc-provider)。
 
 **当前状态：目标为 node-oidc-provider v9.16.1 的功能与行为移植，并按上游实测校验。**

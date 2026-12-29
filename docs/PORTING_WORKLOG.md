@@ -118,3 +118,9 @@
 - 964c220对应Actions 52547720781：Linux任务成功；Windows仅在encryption_http_check.py打印Unicode箭头时因cp1252输出编码失败。Authlib弃用提示为warning，不是这次失败原因。
 - CI统一设置PYTHONUTF8=1、PYTHONIOENCODING=utf-8，失败日志读回也显式UTF-8；加密/CIBA脚本的成功日志改为ASCII箭头，便于脱离CI直接运行。
 - 强制PYTHONUTF8=0、PYTHONIOENCODING=cp1252实际复跑：JWE响应78组合/156响应及全部CIBA检查通过；UTF-8环境的Unicode子进程管道检查通过。未改协议实现、密码算法或测试断言。
+
+### 31日验收交接
+
+- 用户确认CI通过；另通过GitHub API核实3315eae的Actions 52552100841为success，作为交接绿色基线。
+- 新增`docs/DEADLINE_HANDOFF_2026-12-31.md`独立交接书：已完成能力、6个剩余工作包的源码/上游入口和完成标准、建议截止前顺序、环境/分片/最终验证命令、验收材料与可复制启动指令。完整移植目标不变，未完成项不能改为accepted；建议预留31日完整回归和CI时间。
+- README、CURRENT_IMPLEMENTATION和NEXT_MODEL_PROMPT已加入入口。纯文档修改，检查相对链接、脚本路径、固定提交、工作包和Markdown围栏及git diff --check；不把旧代码测试结果当作新协议变更的验证。
