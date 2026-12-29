@@ -103,6 +103,7 @@ pub fn AuthorizationServer::approve(
       Some(session.sid),
       acr=effective_acr,
       amr=effective_amr,
+      grant_id=interaction.grant_id,
     ) {
     Ok(response) => response
     Err(error) => return Err(error)
@@ -349,6 +350,10 @@ fn session_restore(json : Json) -> Session? {
     acr,
     amr,
     expires: expires.to_int64(),
+    transient: match json {
+      { "transient": True, .. } => true
+      _ => false
+    },
   })
 }
 
@@ -457,6 +462,7 @@ fn session_entry(session : Session) -> Json {
     "subject": Json::string(session.subject),
     "auth_time": Json::number(session.auth_time.to_double()),
     "expires": Json::number(session.expires.to_double()),
+    "transient": Json::boolean(session.transient),
   }
   if session.acr is Some(acr) {
     fields["acr"] = Json::string(acr)
@@ -588,6 +594,15 @@ pub fn AuthorizationServer::snapshot(self : AuthorizationServer) -> Json {
       _ => ()
     }
   }
+  let grants = (self.store.list)("grant").filter_map(key => {
+    (self.store.get)(key)
+  })
+  let grant_refs : Array[Json] = (self.store.list)("grant_ref").filter_map(key => {
+    match (self.store.get)(key) {
+      Some(value) => Some({ "key": Json::string(key), "grantId": value })
+      None => None
+    }
+  })
   {
     "version": Json::number(3),
     "codes": Json::array(codes),
@@ -597,6 +612,8 @@ pub fn AuthorizationServer::snapshot(self : AuthorizationServer) -> Json {
     "access_family": Json::array(access_family),
     "sessions": Json::array(sessions),
     "consents": Json::array(consents),
+    "grants": Json::array(grants),
+    "grant_refs": Json::array(grant_refs),
   }
 }
 
@@ -605,6 +622,31 @@ pub fn AuthorizationServer::snapshot(self : AuthorizationServer) -> Json {
 /// documents are rejected rather than partially applied, so a corrupt file can
 /// never silently reset consumption history.
 pub fn AuthorizationServer::restore(
+  self : AuthorizationServer,
+  json : Json,
+) -> Result[Unit, String] {
+  let staged = { ..self, store: memory_store(), }
+  match staged.restore_records(json) {
+    Err(error) => Err(error)
+    Ok(_) => {
+      for
+        kind in [
+          "codes", "access", "used", "refresh", "family", "session", "consent", "grant",
+          "grant_ref",
+        ] {
+        for key in (staged.store.list)(kind) {
+          if (staged.store.get)(key) is Some(record) {
+            (self.store.put)(key, record)
+          }
+        }
+      }
+      Ok(())
+    }
+  }
+}
+
+///|
+fn AuthorizationServer::restore_records(
   self : AuthorizationServer,
   json : Json,
 ) -> Result[Unit, String] {
@@ -618,6 +660,34 @@ pub fn AuthorizationServer::restore(
     } &&
     (version.to_int() == 1 || version.to_int() == 2 || version.to_int() == 3) else {
     return Err("unsupported state document version or shape")
+  }
+  let grants = match json {
+    { "grants": Array(items), .. } => items
+    _ => []
+  }
+  let grant_refs = match json {
+    { "grant_refs": Array(items), .. } => items
+    _ => []
+  }
+  for item in grants {
+    guard consent_grant_restore(item) is Some(_) else {
+      return Err("malformed consent grant")
+    }
+  }
+  for item in grant_refs {
+    guard item is { "key": String(key), "grantId": String(_), .. } &&
+      key.has_prefix("grant_ref:") else {
+      return Err("malformed grant reference")
+    }
+  }
+  for item in grants {
+    let grant = consent_grant_restore(item).unwrap()
+    (self.store.put)(store_key("grant", grant.id), item)
+  }
+  for item in grant_refs {
+    if item is { "key": String(key), "grantId": String(id), .. } {
+      (self.store.put)(key, Json::string(id))
+    }
   }
   for item in code_items {
     guard item is { "code": String(code), .. } && grant_restore(item) is Some(_) else {
@@ -774,6 +844,7 @@ pub fn AuthorizationServer::consume(
   self : AuthorizationServer,
   code : String,
 ) -> CodeTicket? {
+  guard self.bound_grant_alive("codes", code) else { return None }
   match (self.store.get)(store_key("used", code)) {
     Some(String(token)) => {
       (self.store.delete)(store_key("access", token))
@@ -820,6 +891,13 @@ pub fn AuthorizationServer::redeem(
   mtls_cert~ : String? = None,
   resources~ : Array[String] = [],
 ) -> Result[Json, OAuthError] {
+  guard self.bound_grant_alive("codes", ticket.code) else {
+    return Err(
+      oauth_error(
+        "invalid_grant", "Authorization grant has expired or was revoked",
+      ),
+    )
+  }
   match
     self.provider.authenticate_client(
       client_id,
@@ -939,6 +1017,7 @@ pub fn AuthorizationServer::redeem(
       ticket.scopes,
       client_id=Some(client_id),
       requested=ticket.grant().request.claims,
+      grant_id=self.bound_grant("codes", ticket.code),
     ) {
     Some(available) => available
     None => Map([])
@@ -1019,6 +1098,9 @@ pub fn AuthorizationServer::redeem(
     Ok(token) => token
     Err(error) => return Err(error)
   }
+  if self.bound_grant("codes", ticket.code) is Some(id) {
+    self.bind_grant("access", access_token, id)
+  }
   (self.store.put)(store_key("used", ticket.code), Json::string(access_token))
   // Upstream `issueRefreshToken`: a refresh token is not unconditional. The
   // default policy issues one only for an `offline_access` grant without a
@@ -1037,7 +1119,10 @@ pub fn AuthorizationServer::redeem(
   }
   let refresh_token = if wants_refresh {
     // Offline access: a rotating refresh token that starts a new family.
-    let family = (self.random)()
+    let family = match self.bound_grant("codes", ticket.code) {
+      Some(id) => id
+      None => (self.random)()
+    }
     let refresh_token = (self.random)()
     let refresh_grant = {
       family,
@@ -1066,6 +1151,9 @@ pub fn AuthorizationServer::redeem(
       store_key("refresh", refresh_token),
       refresh_entry(refresh_token, refresh_grant),
     )
+    if self.bound_grant("codes", ticket.code) is Some(id) {
+      self.bind_grant("refresh", refresh_token, id)
+    }
     self.tell("refresh_token.saved", data={
       "client_id": Json::string(client_id),
       "subject": Json::string(ticket.subject),
@@ -1166,6 +1254,16 @@ fn AuthorizationServer::revoke_family(
   family : String,
 ) -> Unit {
   let mut revoked = false
+  if (self.store.get)(store_key("grant", family)) is Some(_) {
+    (self.store.delete)(store_key("grant", family))
+    revoked = true
+  }
+  for key in (self.store.list)("grant_ref") {
+    if (self.store.get)(key) == Some(Json::string(family)) {
+      let artifact = key["grant_ref:".length():].to_owned()
+      (self.store.delete)(artifact)
+    }
+  }
   for key in (self.store.list)("refresh") {
     match (self.store.get)(key) {
       Some(record) =>
@@ -1227,6 +1325,13 @@ pub fn AuthorizationServer::refresh(
   resources~ : Array[String] = [],
   scope~ : String? = None,
 ) -> Result[Json, OAuthError] {
+  guard self.bound_grant_alive("refresh", refresh_token) else {
+    return Err(
+      oauth_error(
+        "invalid_grant", "Authorization grant has expired or was revoked",
+      ),
+    )
+  }
   match
     self.provider.authenticate_client(
       client_id,
@@ -1371,6 +1476,7 @@ pub fn AuthorizationServer::refresh(
         scopes,
         client_id=Some(client_id),
         requested=grant.claims,
+        grant_id=self.bound_grant("refresh", refresh_token),
       ) {
       Some(available) => available
       None => Map([])
@@ -1501,7 +1607,7 @@ pub fn AuthorizationServer::refresh(
       sid: grant.sid,
       jkt,
       cert,
-      resources: selected_resources,
+      resources: grant.resources.copy(),
       act: grant.act,
       details: grant.details.copy(),
       claims: grant.claims,
@@ -1512,6 +1618,9 @@ pub fn AuthorizationServer::refresh(
       store_key("refresh", next_token),
       refresh_entry(next_token, rotated_grant),
     )
+    if self.bound_grant("refresh", refresh_token) is Some(id) {
+      self.bind_grant("refresh", next_token, id)
+    }
     self.tell("refresh_token.saved", data={
       "client_id": Json::string(client_id),
       "subject": Json::string(rotated_grant.subject),
@@ -1561,6 +1670,9 @@ pub fn AuthorizationServer::refresh(
     store_key("family", access_token),
     Json::string(grant.family),
   )
+  if self.bound_grant("refresh", refresh_token) is Some(id) {
+    self.bind_grant("access", access_token, id)
+  }
   let token_type = if jkt is Some(_) { "DPoP" } else { "Bearer" }
   let response : Map[String, Json] = {
     "access_token": access_token,

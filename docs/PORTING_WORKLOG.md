@@ -1,0 +1,33 @@
+# 完整移植实施记录（进行中）
+
+用户最新授权：先合并本地与 GitHub，再补齐全部剩余能力。目标保持固定上游 v9.16.1 / `6b5d64a4028a641e0f372bea4338394dc506cddc` 的完整功能与行为移植；不能把未完成项重新归为 accepted。按本地分片提交，最终验证后集中推送，不需要每阶段推送或向用户重复确认。
+
+## 已合并与验证
+
+- `d782da6`：合并本地 `4ee795c` 与远端 `b4af8c5`，7 个冲突文件已处理。保留两边 CIBA/错误页/差分驱动与本地默认值/回调/缓存。合并基线全量 Native 495/495。
+- `b5a71c4`：Cookie `.sig` Keygrip HMAC-SHA1 格式、旧密钥重签、同属性清除、domain/path/secure/signed、真实宿主接入。4 项单元/宿主和 4 项真实 HTTP 检查通过；`scripts/cookie_check.py` 已接入 CI。
+- `e96870a`：动态 AccountAdapter、账户查找/认证/自定义 claims 与 purpose/client/scopes/requested/token 上下文；授权码、刷新、Device 与 UserInfo 接入。2 项引擎流程回归通过。
+- `3ef7485`：ResourceServerInfo 回调控制 audience/scope/TTL/opaque/JWT 及格式化回调；extraTokenClaims 不覆盖协议字段，持久化并由内省返回；所有签发路径传播失败与实际 expires_in；授权码 ID Token 修正使用 IdToken TTL。30 项相关回归通过。
+- `63be72b`：defaultResource/useGrantedResource；上游默认 UserInfo 目标；显式批准子集、单资源 access token、刷新保留完整原授权资源集合；Device/CIBA 接收 resource。14 项资源回归及 4 项策略回归通过（重叠，不相加作为总测试数）。
+- `ca12edf`：异步 FetchAdapter 覆盖接口、2500ms 超时、status/UTF-8/字节限额/缓存头；2 项异步宿主回归通过。
+
+- 本片：嵌套 InteractionLogin/InteractionConsent、顶层块替换合并、remember/transient、认证 ts 和 error_description；独立 ConsentGrant 增删/过滤 OIDC 与资源 scope/claims/RAR、归属/TTL、code/access/refresh 绑定与级联撤销；快照持久化新模型，恢复先验证后提交。交互/持久化 17 项回归通过，签名 Cookie 真实 HTTP 5 项通过。仍需会话 UID/浏览器 ID 分离与轮换、交互恢复路由和完整 Adapter 模型，不把该领域标为全完成。
+
+## 当前仍在推进（不能声明整体完成）
+
+1. 交互模型：嵌套 login/consent 结果，顶层替换合并、remember/transient、认证 ts、consent.grantId；完整公开模型及 Adapter 生命周期。
+2. Cookie 剩余选项、自定义 Keygrip、准确 interaction/resume 双 Cookie 路径，非持久会话与服务端记录恢复行为。
+3. JOSE：完整签名/验签和 JWE 算法范围、通用 JWK、按用途选择算法和密钥；mTLS self-signed、公钥/证书及 trusted-proxy callbacks。
+4. 功能开关完整接线：现有 features.fapi/encryption/rpMetadataChoices/externalSigningSupport 等仍需逐个与入口、客户端元数据和 Discovery 对齐。当前 all_enabled 中 fapi=true 但 Provider.fapi 独立字段未接线；接线时须避免无意把所有测试/演示变为受限 FAPI 部署。
+5. CIBA 真实通知发送、结果/设备触发回调与工作示例；FAPI/实验功能固定草案、全部事件。
+6. fetch 连接地址 SSRF 策略和完整请求上下文；异步 account 查找/声明的等价调用边界与 rejected claims。
+7. 真实双边差分全量重跑、上游迁移测试/适用 OIDF 一致性计划、许可证/文档/清单统一。现有摘要和 README 数字是历史，不是合并后最终结果。
+
+## 维护注意
+
+- 工作目录 `moon-oidc`，PowerShell。不要改写 `.research/oidc-review-b4af8c5` 来当作开发分支；那个是上次独立复验快照。
+- 原始参考在 `.reference/node-oidc-provider`，依赖已有，Node 24.15.0。密码/JOSE/X509 依赖在 `.mooncakes/moonbitstack/{mooncrypt,mooncred}/src/`；有 JWT/JWE、JWK、X509 和多种签名算法，优先使用现成库，禁止用 Python/Node 代替服务器实现。
+- root `moon.pkg` 新增 hash/sha1 用于 Keygrip 兼容；只用于既定 Cookie 签名格式。
+- 核心 tests 执行约 5–7 分钟。不要同时在同一 target-dir 重链正在运行的 .exe（Windows 会 LNK1104）。需要独立切片测试用 `--target-dir _build/<slice>`。正常 MSVC 环境需要工具的 require_escalated，沙箱会 D8050。
+- `scripts/cookie_check.py` / client_demo / restart / rp_flow / Authlib 都启动临时 loopback；Authlib 依赖已有 `_build/interop-venv/Scripts/python.exe`。CLI默认仍是 demo；完整主流程最终必须重跑。
+- 每个已完成切片只做针对性测试；最终代码稳定后再做一次完整 fmt/check/test/build、全部 HTTP 与双边差分。尚未跑的最终门槛不要写成通过。

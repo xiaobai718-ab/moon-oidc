@@ -13,6 +13,7 @@ pub fn AuthorizationServer::introspect(
       match grant_restore(record) {
         Some(grant) =>
           if grant.expires > now &&
+            self.bound_grant_alive("access", token) &&
             grant.request.client_id == client_id &&
             self.session_alive(grant.sid) {
             let response : Map[String, Json] = {
@@ -67,6 +68,7 @@ pub fn AuthorizationServer::introspect(
       match refresh_restore(record) {
         Some(grant) =>
           if !grant.used &&
+            self.bound_grant_alive("refresh", token) &&
             grant.expires > now &&
             grant.client_id == client_id &&
             self.session_alive(grant.sid) {

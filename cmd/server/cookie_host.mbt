@@ -7,6 +7,9 @@ let host_cookie_config : Ref[@oidc.Cookies] = Ref(@oidc.Cookies::default())
 let host_cookie_secure : Ref[Bool] = Ref(false)
 
 ///|
+let host_session_lookup : Ref[(String) -> @oidc.Session?] = Ref(_ => None)
+
+///|
 let cookie_renewals : Map[String, Array[@http.Cookie]] = Map([])
 
 ///|
@@ -122,6 +125,15 @@ fn signed_response_cookies(
           _ => ()
         }
       }
+    }
+  }
+  if config.name("session") == Some(name) {
+    let parts = value.split(":").collect()
+    if parts.length() >= 2 &&
+      (host_session_lookup.val)(parts[1].to_owned()) is Some(session) &&
+      session.transient &&
+      max_age != Some(0L) {
+      max_age = None
     }
   }
   let result = [option_cookie(config, name, value, max_age~, path~)]

@@ -107,7 +107,19 @@ def main():
             assert any('_session.sig=' in c and 'Max-Age=0' in c
                        for c in tampered[2].get_all('Set-Cookie', []))
             print('PASS tampered cookie is refused and its signature is cleared')
-            print('PASS: signed cookie HTTP checks (4 checks)')
+            transient = Client(base)
+            _, _, interaction = transient.start()
+            status, _, headers = transient.request('/interaction/' + interaction,
+                {'username': 'alice', 'password': 'demo-password', 'consent': 'yes', 'remember': 'false'},
+                {'Origin': base})
+            assert status == 303 and 'code=' in headers['Location']
+            session_headers = [c for c in headers.get_all('Set-Cookie', [])
+                               if c.startswith(('_session=', '_session.sig='))]
+            assert len(session_headers) == 2 and all('Max-Age' not in c and 'Expires' not in c
+                                                   for c in session_headers), session_headers
+            assert transient.request(query)[0] == 303
+            print('PASS remember=false issues signed browser-session cookies and retains SSO')
+            print('PASS: signed cookie HTTP checks (5 checks)')
         finally:
             stop()
 

@@ -146,6 +146,15 @@ pub fn AuthorizationServer::find_grant(
   self : AuthorizationServer,
   grant_id : String,
 ) -> GrantEntity? {
+  if self.consent_grant(grant_id) is Some(grant) {
+    return Some({
+      id: grant.id,
+      client_id: grant.client_id,
+      subject: self.subject_for(grant.client_id, grant.account_id),
+      scopes: grant.oidc_scopes(),
+      resources: grant.resources.keys().collect(),
+    })
+  }
   for key in (self.store.list)("family") {
     match (self.store.get)(key) {
       Some(String(family)) if family == grant_id => {
@@ -185,6 +194,12 @@ pub fn AuthorizationServer::list_grants(
   self : AuthorizationServer,
 ) -> Array[GrantEntity] {
   let families : Array[String] = []
+  for key in (self.store.list)("grant") {
+    let id = key.split(":").collect()[1:].join(":")
+    if self.consent_grant(id) is Some(_) {
+      families.push(id)
+    }
+  }
   for key in (self.store.list)("family") {
     match (self.store.get)(key) {
       Some(String(family)) =>

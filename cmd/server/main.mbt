@@ -203,6 +203,7 @@ async fn main {
   engine.set_access_token_signer(claims => {
     sign_jwt(signing_key, active_key.kid, "at+jwt", claims)
   })
+  host_session_lookup.val = sid => engine.session(sid)
   engine.set_response_signer(claims => {
     sign_jwt(signing_key, active_key.kid, "oauth-authz-resp+jwt", claims)
   })
@@ -525,7 +526,14 @@ async fn main {
               None => None
             }
             if subject is Some(value) {
-              opened_session = Some(engine.open_session(value).sid)
+              if decision {
+                opened_session = Some(
+                  engine.open_session(
+                    value,
+                    remember=fields.get("remember") != Some("false"),
+                  ).sid,
+                )
+              }
             }
             engine.login(
               required(fields, "interaction"),
@@ -1247,6 +1255,7 @@ fn interaction_page(details : @oidc.InteractionDetails) -> String {
     "'><input type='hidden' name='prompt' value='login'>" +
     "<label>用户名 <input name='username' autocomplete='username' required></label>" +
     "<label>密码 <input name='password' type='password' autocomplete='current-password' required></label>" +
+    "<label>登录时长 <select name='remember'><option value='true'>记住登录</option><option value='false'>仅本次浏览器会话</option></select></label>" +
     "<button name='consent' value='yes'>登录并允许此应用</button>" +
     "<button name='consent' value='no'>登录并拒绝授权</button></form>" +
     abort

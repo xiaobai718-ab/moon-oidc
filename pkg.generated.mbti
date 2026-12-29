@@ -417,6 +417,7 @@ pub fn AuthorizationServer::ciba_info(Self, String) -> @json.Json?
 pub fn AuthorizationServer::ciba_token(Self, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, attestation? : String?, attestation_pop? : String?, dpop_proof? : String?, dpop_jkt? : String?, mtls_cert? : String?, resources? : Array[String]) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::client_credentials(Self, String, String?, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, attestation? : String?, attestation_pop? : String?, dpop_proof? : String?, dpop_jkt? : String?, mtls_cert? : String?, resources? : Array[String]) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::close_session(Self, String) -> Unit
+pub fn AuthorizationServer::consent_grant(Self, String) -> ConsentGrant?
 pub fn AuthorizationServer::consume(Self, String) -> CodeTicket?
 pub fn AuthorizationServer::consume_pushed_authorization(Self, String, String?) -> Result[AuthorizationRequest, OAuthError]
 pub fn AuthorizationServer::credential_offer(Self, String, String, expires? : Int64) -> Result[@json.Json, OAuthError]
@@ -435,6 +436,7 @@ pub fn AuthorizationServer::find_grant(Self, String) -> GrantEntity?
 pub fn AuthorizationServer::find_refresh_token(Self, String) -> RefreshTokenEntity?
 pub fn AuthorizationServer::interaction_details(Self, String, String) -> Result[InteractionDetails, OAuthError]
 pub fn AuthorizationServer::interaction_finished(Self, String, String, InteractionResult, merge_with_last_submission? : Bool, session_id? : String?) -> Result[AuthorizationResponse, OAuthError]
+pub fn AuthorizationServer::interaction_finished_with_session(Self, String, String, InteractionResult, merge_with_last_submission? : Bool, session_id? : String?) -> Result[InteractionCompletion, OAuthError]
 pub fn AuthorizationServer::interaction_policy(Self) -> Array[InteractionPrompt]
 pub fn AuthorizationServer::interaction_reasons(Self, String) -> Array[String]?
 pub fn AuthorizationServer::interaction_result(Self, String, String, InteractionResult, merge_with_last_submission? : Bool) -> Result[String, OAuthError]
@@ -444,11 +446,12 @@ pub fn AuthorizationServer::introspect_response(Self, String, String, accept_jwt
 pub fn AuthorizationServer::issue_credential(Self, String, @json.Json, dpop_jkt? : String?, mtls_cert? : String?, holder? : Map[String, @json.Json]?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::issue_vci_nonce(Self) -> String
 pub fn AuthorizationServer::list_grants(Self) -> Array[GrantEntity]
-pub fn AuthorizationServer::login(Self, String, String, String?, consent~ : Bool, session_id? : String?, acr? : String?, amr? : Array[String]) -> Result[AuthorizationResponse, OAuthError]
+pub fn AuthorizationServer::login(Self, String, String, String?, consent~ : Bool, session_id? : String?, acr? : String?, amr? : Array[String], auth_time? : Int64?) -> Result[AuthorizationResponse, OAuthError]
 pub fn AuthorizationServer::logout_token(Self, String, String, String) -> Result[String, OAuthError]
 pub fn AuthorizationServer::new(Provider, accounts~ : AccountStore, clock~ : () -> Int64, random~ : () -> String, sign~ : (@json.Json) -> String, store? : Store, request_decrypt? : ((String) -> Result[String, String])?, observe? : ((String) -> Unit)?, mdoc_sign? : ((Bytes) -> Bytes)?, interaction_checks? : Array[InteractionCheck], interaction_policy? : Array[InteractionPrompt]) -> Self
+pub fn AuthorizationServer::new_grant(Self, String, String) -> Result[ConsentGrant, OAuthError]
 pub fn AuthorizationServer::open_request_object(Self, String) -> Result[String, OAuthError]
-pub fn AuthorizationServer::open_session(Self, String, acr? : String?, amr? : Array[String]) -> Session
+pub fn AuthorizationServer::open_session(Self, String, acr? : String?, amr? : Array[String], remember? : Bool, auth_time? : Int64?) -> Session
 pub fn AuthorizationServer::pre_authorized_code_token(Self, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, attestation? : String?, attestation_pop? : String?, dpop_proof? : String?, dpop_jkt? : String?, mtls_cert? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::push_authorization(Self, AuthorizationRequest, String) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::redeem(Self, CodeTicket, String, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, attestation? : String?, attestation_pop? : String?, dpop_proof? : String?, dpop_jkt? : String?, mtls_cert? : String?, resources? : Array[String]) -> Result[@json.Json, OAuthError]
@@ -458,6 +461,7 @@ pub fn AuthorizationServer::restore(Self, @json.Json) -> Result[Unit, String]
 pub fn AuthorizationServer::revoke(Self, String, String) -> Unit
 pub fn AuthorizationServer::revoke_client_grants(Self, String, String) -> Bool
 pub fn AuthorizationServer::revoke_grant(Self, String) -> Bool
+pub fn AuthorizationServer::save_grant(Self, ConsentGrant) -> Result[String, OAuthError]
 pub fn AuthorizationServer::session(Self, String) -> Session?
 pub fn AuthorizationServer::set_access_token_signer(Self, (@json.Json) -> String) -> Unit
 pub fn AuthorizationServer::set_interaction_checks(Self, Array[InteractionCheck]) -> Unit
@@ -581,6 +585,34 @@ pub(all) enum ConfigError {
   InvalidClientMetadata(String)
 }
 pub fn ConfigError::message(Self) -> String
+
+pub struct ConsentGrant {
+  id : String
+  account_id : String
+  client_id : String
+  expires : Int64
+  // private fields
+}
+pub fn ConsentGrant::add_oidc_claims(Self, Array[String]) -> Unit
+pub fn ConsentGrant::add_oidc_scope(Self, String) -> Unit
+pub fn ConsentGrant::add_rar(Self, @json.Json) -> Unit
+pub fn ConsentGrant::add_resource_scope(Self, String, String) -> Unit
+pub fn ConsentGrant::authorization_details(Self) -> Array[@json.Json]
+pub fn ConsentGrant::oidc_claims(Self) -> Array[String]
+pub fn ConsentGrant::oidc_claims_encountered(Self) -> Array[String]
+pub fn ConsentGrant::oidc_claims_filtered(Self, Array[String]) -> Array[String]
+pub fn ConsentGrant::oidc_scopes(Self) -> Array[String]
+pub fn ConsentGrant::oidc_scopes_encountered(Self) -> Array[String]
+pub fn ConsentGrant::oidc_scopes_filtered(Self, Array[String]) -> Array[String]
+pub fn ConsentGrant::reject_oidc_claims(Self, Array[String]) -> Unit
+pub fn ConsentGrant::reject_oidc_scope(Self, String) -> Unit
+pub fn ConsentGrant::reject_resource_scope(Self, String, String) -> Unit
+pub fn ConsentGrant::rejected_oidc_claims(Self) -> Array[String]
+pub fn ConsentGrant::rejected_oidc_scopes(Self) -> Array[String]
+pub fn ConsentGrant::rejected_resource_scopes(Self, String) -> Array[String]
+pub fn ConsentGrant::resource_scopes(Self, String) -> Array[String]
+pub fn ConsentGrant::resource_scopes_encountered(Self, String) -> Array[String]
+pub fn ConsentGrant::resource_scopes_filtered(Self, String, Array[String]) -> Array[String]
 
 pub struct CookieOptions {
   // private fields
@@ -767,6 +799,16 @@ pub struct InteractionCheck {
 }
 pub fn InteractionCheck::name(Self) -> String
 
+pub(all) struct InteractionCompletion {
+  response : AuthorizationResponse
+  session : Session?
+}
+
+pub(all) struct InteractionConsent {
+  grant_id : String?
+}
+pub fn InteractionConsent::new(grant_id? : String?) -> Self
+
 pub(all) struct InteractionContext {
   client_id : String
   scopes : Array[String]
@@ -796,6 +838,15 @@ pub(all) struct InteractionDetails {
   result : InteractionResult?
 }
 
+pub(all) struct InteractionLogin {
+  account_id : String
+  remember : Bool
+  ts : Int64?
+  acr : String?
+  amr : Array[String]
+}
+pub fn InteractionLogin::new(String, remember? : Bool, ts? : Int64?, acr? : String?, amr? : Array[String]) -> Self
+
 pub struct InteractionPrompt {
   name : String
   requestable : Bool
@@ -815,6 +866,8 @@ pub fn InteractionReason::name(Self) -> String
 pub fn InteractionReason::needs_login(Self) -> Bool
 
 pub(all) struct InteractionResult {
+  login : InteractionLogin?
+  consent_result : InteractionConsent?
   subject : String?
   consent : Bool?
   acr : String?
@@ -824,6 +877,7 @@ pub(all) struct InteractionResult {
 }
 pub fn InteractionResult::is_empty(Self) -> Bool
 pub fn InteractionResult::new(subject? : String?, consent? : Bool?, acr? : String?, amr? : Array[String], error? : String?, error_description? : String?) -> Self
+pub fn InteractionResult::oidc(login? : InteractionLogin?, consent? : InteractionConsent?, error? : String?, error_description? : String?) -> Self
 
 pub(all) enum IntrospectionResponse {
   Plain(@json.Json)
@@ -1080,6 +1134,7 @@ pub(all) struct Session {
   acr : String?
   amr : Array[String]
   expires : Int64
+  transient : Bool
 }
 
 pub(all) enum SessionStatus {

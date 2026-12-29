@@ -36,6 +36,8 @@ pub struct AuthorizationServer {
 /// A host's answer for a pending interaction (upstream `interactionResult`).
 /// Only the fields supplied are meaningful; supplying `error` denies the request.
 pub(all) struct InteractionResult {
+  login : InteractionLogin?
+  consent_result : InteractionConsent?
   subject : String?
   consent : Bool?
   acr : String?
@@ -53,12 +55,23 @@ pub fn InteractionResult::new(
   error~ : String? = None,
   error_description~ : String? = None,
 ) -> InteractionResult {
-  { subject, consent, acr, amr: amr.copy(), error, error_description, }
+  {
+    login: None,
+    consent_result: None,
+    subject,
+    consent,
+    acr,
+    amr: amr.copy(),
+    error,
+    error_description,
+  }
 }
 
 ///|
 fn InteractionResult::copy(self : InteractionResult) -> InteractionResult {
   {
+    login: self.login,
+    consent_result: self.consent_result,
     subject: self.subject,
     consent: self.consent,
     acr: self.acr,
@@ -70,6 +83,8 @@ fn InteractionResult::copy(self : InteractionResult) -> InteractionResult {
 
 ///|
 pub fn InteractionResult::is_empty(self : InteractionResult) -> Bool {
+  self.login is None &&
+  self.consent_result is None &&
   self.subject is None &&
   self.consent is None &&
   self.acr is None &&
@@ -91,6 +106,14 @@ fn merge_interaction_result(
     return next.copy()
   }
   {
+    login: match next.login {
+      Some(_) => next.login
+      None => last.login
+    },
+    consent_result: match next.consent_result {
+      Some(_) => next.consent_result
+      None => last.consent_result
+    },
     subject: match next.subject {
       Some(_) => next.subject
       None => last.subject
@@ -115,7 +138,8 @@ fn merge_interaction_result(
 
 ///|
 struct Interaction {
-  request : ValidatedAuthorization
+  mut request : ValidatedAuthorization
+  mut grant_id : String?
   browser : String
   expires : Int64
   mut attempts : Int32
@@ -238,7 +262,25 @@ fn AuthorizationServer::available_claims(
   token~ : String? = None,
   requested~ : String? = None,
   rejected~ : Array[String] = [],
+  grant_id~ : String? = None,
 ) -> Map[String, Json]? {
+  let rejected = rejected.copy()
+  let grant_id = match grant_id {
+    Some(_) => grant_id
+    None =>
+      match token {
+        Some(token) => self.bound_grant("access", token)
+        None => None
+      }
+  }
+  if grant_id is Some(id) && self.consent_grant(id) is Some(grant) {
+    append_unique(
+      rejected,
+      grant
+      .rejected_oidc_claims()
+      .filter(c => !["sub", "sid", "auth_time", "acr", "amr", "iss"].contains(c)),
+    )
+  }
   let requested = match requested {
     Some(raw) =>
       match (@json.parse(raw) catch { _ => Json::null() }) {
@@ -262,7 +304,10 @@ fn AuthorizationServer::available_claims(
       for scope in scopes {
         for claim in self.provider.claims_for_scope(scope) {
           match all.get(claim) {
-            Some(value) => selected[claim] = value
+            Some(value) =>
+              if !rejected.contains(claim) {
+                selected[claim] = value
+              }
             None => ()
           }
         }
@@ -375,6 +420,7 @@ pub(all) struct Session {
   acr : String?
   amr : Array[String]
   expires : Int64
+  transient : Bool
 }
 
 ///|
@@ -701,6 +747,30 @@ pub fn AuthorizationServer::interaction_finished(
   merge_with_last_submission~ : Bool = true,
   session_id~ : String? = None,
 ) -> Result[AuthorizationResponse, OAuthError] {
+  match
+    self.interaction_finished_with_session(
+      id,
+      browser,
+      result,
+      merge_with_last_submission~,
+      session_id~,
+    ) {
+    Ok(completed) => Ok(completed.response)
+    Err(error) => Err(error)
+  }
+}
+
+///|
+/// The host also receives the newly authenticated session so it can apply the
+/// login result's persistence choice when writing its browser cookie.
+pub fn AuthorizationServer::interaction_finished_with_session(
+  self : AuthorizationServer,
+  id : String,
+  browser : String,
+  result : InteractionResult,
+  merge_with_last_submission~ : Bool = true,
+  session_id~ : String? = None,
+) -> Result[InteractionCompletion, OAuthError] {
   let interaction = match self.pending.get(id) {
     Some(interaction) if interaction.expires > (self.clock)() &&
       interaction.browser == browser => interaction
@@ -721,9 +791,51 @@ pub fn AuthorizationServer::interaction_finished(
       self.tell("interaction.ended", data={
         "client_id": Json::string(interaction.request.client_id),
       })
-      return Ok(self.authorization_error(interaction.request, error))
+      return Ok({
+        response: self.authorization_error(
+          interaction.request,
+          error,
+          description=merged.error_description,
+        ),
+        session: None,
+      })
     }
     None => ()
+  }
+  match self.apply_interaction_grant(interaction, merged, session_id) {
+    Ok(_) => ()
+    Err(error) => return Err(error)
+  }
+  if merged.login is Some(login) {
+    if login.account_id.is_empty() || (login.ts is Some(ts) && ts < 0L) {
+      return Err(
+        oauth_error("invalid_request", "Invalid interaction login result"),
+      )
+    }
+    let session = self.open_session(
+      login.account_id,
+      acr=login.acr,
+      amr=login.amr,
+      remember=login.remember,
+      auth_time=login.ts,
+    )
+    match
+      self.login(
+        id,
+        browser,
+        Some(login.account_id),
+        consent=merged.consent.unwrap_or(true),
+        session_id=Some(session.sid),
+        acr=login.acr,
+        amr=login.amr,
+        auth_time=login.ts,
+      ) {
+      Ok(response) => return Ok({ response, session: Some(session), })
+      Err(error) => {
+        self.close_session(session.sid)
+        return Err(error)
+      }
+    }
   }
   match merged.subject {
     Some(subject) => {
@@ -731,22 +843,30 @@ pub fn AuthorizationServer::interaction_finished(
         Some(value) => value
         None => true
       }
-      self.login(
-        id,
-        browser,
-        Some(subject),
-        consent~,
-        session_id~,
-        acr=merged.acr,
-        amr=merged.amr,
-      )
+      match
+        self.login(
+          id,
+          browser,
+          Some(subject),
+          consent~,
+          session_id~,
+          acr=merged.acr,
+          amr=merged.amr,
+        ) {
+        Ok(response) => Ok({ response, session: None, })
+        Err(error) => Err(error)
+      }
     }
     None => {
       let consent = match merged.consent {
         Some(value) => value
         None => true
       }
-      self.approve(id, browser, consent~, acr=merged.acr, amr=merged.amr)
+      match
+        self.approve(id, browser, consent~, acr=merged.acr, amr=merged.amr) {
+        Ok(response) => Ok({ response, session: None, })
+        Err(error) => Err(error)
+      }
     }
   }
 }
@@ -889,6 +1009,7 @@ fn AuthorizationServer::decide(
     session: keep,
     reasons: names,
     result: InteractionResult::new(),
+    grant_id: None,
   }
   self.tell("interaction.started", data={
     "client_id": Json::string(request.client_id),
@@ -1146,6 +1267,7 @@ fn AuthorizationServer::authorization_response(
   sid : String?,
   acr~ : String? = None,
   amr~ : Array[String] = [],
+  grant_id~ : String? = None,
 ) -> Result[AuthorizationResponse, OAuthError] {
   // Implicit (`id_token`) and `none` responses carry no code; issue one only when the
   // response type asks for it.
@@ -1155,6 +1277,9 @@ fn AuthorizationServer::authorization_response(
     None
   }
   let parameters : Array[(String, String)] = []
+  if grant_id is Some(id) && code is Some(code) {
+    self.bind_grant("codes", code, id)
+  }
   match code {
     Some(code) => parameters.push(("code", code))
     None => ()
@@ -1185,6 +1310,9 @@ fn AuthorizationServer::authorization_response(
       Err(error) => return Err(error)
     }
     access_token = Some(token)
+    if grant_id is Some(id) {
+      self.bind_grant("access", token, id)
+    }
     parameters.push(("access_token", token))
     parameters.push(("token_type", "Bearer"))
     parameters.push(("expires_in", self.ttl_of("AccessToken").to_string()))
@@ -1296,8 +1424,12 @@ fn AuthorizationServer::authorization_error(
   self : AuthorizationServer,
   request : ValidatedAuthorization,
   error : String,
+  description~ : String? = None,
 ) -> AuthorizationResponse {
   let parameters : Array[(String, String)] = [("error", error)]
+  if description is Some(description) {
+    parameters.push(("error_description", description))
+  }
   if request.state is Some(state) {
     parameters.push(("state", state))
   }
@@ -1358,6 +1490,14 @@ fn AuthorizationServer::id_token_for(
       request.scopes,
       client_id=Some(request.client_id),
       requested=request.claims,
+      grant_id=match code {
+        Some(code) => self.bound_grant("codes", code)
+        None =>
+          match access_token {
+            Some(token) => self.bound_grant("access", token)
+            None => None
+          }
+      },
     ) {
     Some(available) => available
     None => Map([])
@@ -1595,6 +1735,7 @@ pub fn AuthorizationServer::login(
   session_id~ : String? = None,
   acr~ : String? = None,
   amr~ : Array[String] = [],
+  auth_time~ : Int64? = None,
 ) -> Result[AuthorizationResponse, OAuthError] {
   let interaction = match self.pending.get(id) {
     Some(i) if i.expires > (self.clock)() && i.browser == browser => i
@@ -1646,10 +1787,17 @@ pub fn AuthorizationServer::login(
     self.authorization_response(
       request,
       subject,
-      (self.clock)(),
+      auth_time.unwrap_or(
+        match session_id {
+          Some(sid) =>
+            self.session(sid).map(s => s.auth_time).unwrap_or((self.clock)())
+          None => (self.clock)()
+        },
+      ),
       session_id,
       acr=effective_acr,
       amr=effective_amr,
+      grant_id=interaction.grant_id,
     ) {
     Ok(response) => response
     Err(error) => return Err(error)
@@ -1666,16 +1814,19 @@ pub fn AuthorizationServer::open_session(
   subject : String,
   acr~ : String? = None,
   amr~ : Array[String] = [],
+  remember~ : Bool = true,
+  auth_time~ : Int64? = None,
 ) -> Session {
   let now = (self.clock)()
   let sid = (self.random)()
   let session = {
     sid,
     subject,
-    auth_time: now,
+    auth_time: auth_time.unwrap_or(now),
     acr,
     amr: amr.copy(),
     expires: now + self.ttl_of("Session"),
+    transient: !remember,
   }
   (self.store.put)(store_key("session", sid), session_entry(session))
   self.tell("session.saved", data={
@@ -1713,6 +1864,7 @@ fn AuthorizationServer::live_access_grant(
   self : AuthorizationServer,
   token : String,
 ) -> CodeGrant? {
+  guard self.bound_grant_alive("access", token) else { return None }
   let stored = match (self.store.get)(store_key("access", token)) {
     Some(record) => grant_restore(record)
     None => None
@@ -1751,38 +1903,10 @@ pub fn AuthorizationServer::session(
   self : AuthorizationServer,
   sid : String,
 ) -> Session? {
-  let record = (self.store.get)(store_key("session", sid))
-  match record {
-    Some(json) =>
-      match json {
-        {
-          "sid": String(stored_sid),
-          "subject": String(subject),
-          "auth_time": Number(auth_time, ..),
-          "expires": Number(expires, ..),
-          ..
-        } =>
-          if expires.to_int64() > (self.clock)() {
-            let acr = match json {
-              { "acr": String(value), .. } => Some(value)
-              _ => None
-            }
-            let amr = match read_optional_string_array(json, "amr") {
-              Ok(Some(items)) => items
-              Ok(None) => []
-              Err(_) => []
-            }
-            Some({
-              sid: stored_sid,
-              subject,
-              auth_time: auth_time.to_int64(),
-              acr,
-              amr,
-              expires: expires.to_int64(),
-            })
-          } else {
-            None
-          }
+  match (self.store.get)(store_key("session", sid)) {
+    Some(record) =>
+      match session_restore(record) {
+        Some(session) if session.expires > (self.clock)() => Some(session)
         _ => None
       }
     None => None

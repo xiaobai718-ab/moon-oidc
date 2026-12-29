@@ -305,7 +305,14 @@ async fn handle_interaction_branch(
               None => None
             }
             if subject is Some(value) {
-              opened_session = Some(engine.open_session(value).sid)
+              if decision {
+                opened_session = Some(
+                  engine.open_session(
+                    value,
+                    remember=fields.get("remember") != Some("false"),
+                  ).sid,
+                )
+              }
             }
             engine.login(
               uid,
@@ -321,7 +328,7 @@ async fn handle_interaction_branch(
               persist_state(engine, state_path)
               let session_value = match opened_session {
                 Some(sid) => browser + ":" + sid
-                None => browser
+                None => cookies.get(session_cookie_name).unwrap_or(browser)
               }
               send_authorization_response(
                 conn,
