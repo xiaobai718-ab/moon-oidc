@@ -94,7 +94,7 @@ def main():
                     assert status == 200, (alg, enc, body)
                     opened = jwe.deserialize_compact(body, decrypt_key)
                     assert verified(opened['payload'].decode(), jwks, 'RS256')['sub'] == 'demo-user'
-                    print('PASS native issuer → Authlib ' + alg + ' / ' + enc)
+                    print('PASS native issuer -> Authlib ' + alg + ' / ' + enc)
                 print(f'PASS: independent HTTP JWE interoperability ({len(cases)} combinations, {2 * len(cases)} responses)')
             finally:
                 stop(proc)

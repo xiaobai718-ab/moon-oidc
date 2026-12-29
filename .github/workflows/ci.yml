@@ -12,6 +12,10 @@ permissions:
 env:
   # One toolchain version for every runner; both installers honour this variable.
   MOONBIT_VERSION: 1.0.0-rc1+3c0520448
+  # Windows pipes may otherwise use cp1252. Keep Python logs and log readers
+  # in UTF-8 on both runners, including the failure-annotation step.
+  PYTHONUTF8: '1'
+  PYTHONIOENCODING: utf-8
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -184,7 +188,7 @@ jobs:
         run: |
           for log in client-demo.log restart-check.log cookie-check.log signing-http.log encryption-http.log request-encryption.log mtls.log ciba.log metadata-choices.log rp-flow.log interop.log; do
             [ -f "$log" ] || continue
-            python -c "import sys;t=open(sys.argv[1],errors='replace').read()[-3800:];print('::error title='+sys.argv[1]+'::'+t.replace('%','%25').replace(chr(13),'').replace(chr(10),'%0A'))" "$log"
+            python -c "import sys;t=open(sys.argv[1],encoding='utf-8',errors='replace').read()[-3800:];print('::error title='+sys.argv[1]+'::'+t.replace('%','%25').replace(chr(13),'').replace(chr(10),'%0A'))" "$log"
           done
 
       - name: Upload verified client report

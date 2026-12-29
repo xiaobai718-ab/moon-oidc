@@ -112,3 +112,9 @@
 - 中立driver的8项自测通过；固定上游与原生宿主各记录77项观测，**75/77一致**。仅`jwks.key_count`（2对14）和`jwks.kty`库存不同。原始报告`_build/final-bilateral/`，已提交精简摘要`docs/parity/latest-bilateral-summary.json`。没有把差异屏蔽；可配置issuer JWKS仍属后续任务。
 - 新交接入口`docs/CURRENT_IMPLEMENTATION.md`，启动提示已更新。旧493/493、67/74与“全完成”统计均标为历史，不再作为当前证据。
 - 远端fetch以HTTP/1.1重试成功，未发现远端新增分叉；所有修改先在本地分片提交，再集中推送。远端CI结果必须按推送SHA另查，不能用本地通过替代。
+
+### Windows CI 日志编码修复
+
+- 964c220对应Actions 52547720781：Linux任务成功；Windows仅在encryption_http_check.py打印Unicode箭头时因cp1252输出编码失败。Authlib弃用提示为warning，不是这次失败原因。
+- CI统一设置PYTHONUTF8=1、PYTHONIOENCODING=utf-8，失败日志读回也显式UTF-8；加密/CIBA脚本的成功日志改为ASCII箭头，便于脱离CI直接运行。
+- 强制PYTHONUTF8=0、PYTHONIOENCODING=cp1252实际复跑：JWE响应78组合/156响应及全部CIBA检查通过；UTF-8环境的Unicode子进程管道检查通过。未改协议实现、密码算法或测试断言。

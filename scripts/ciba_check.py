@@ -96,7 +96,7 @@ def main():
                 assert status == 200 and tokens.get('id_token'), (status, body)
                 assert client.request('/me', headers={'Authorization': 'Bearer ' + tokens['access_token']})[0] == 200
                 assert client.request(page_path, approval, {'Origin': base})[0] == 400
-                print('PASS CIBA hint → bound device form → authenticated approval → real ping → token → UserInfo')
+                print('PASS CIBA hint -> bound device form -> authenticated approval -> real ping -> token -> UserInfo')
                 status, body, _ = client.request('/backchannel', form)
                 retry_id = json.loads(body)['auth_req_id']
                 retry_path = '/backchannel/' + retry_id
@@ -156,7 +156,7 @@ def main():
                         changed['request'] = value
                     status, body, _ = client.request('/backchannel', changed)
                     assert status == 400 and json.loads(body)['error'] == 'invalid_request', (status, body)
-                print('PASS ES256 CIBA Request Object → approval → tokens; outer parameters ignored; missing claims, missing request, encryption and client mismatch refused')
+                print('PASS ES256 CIBA Request Object -> approval -> tokens; outer parameters ignored; missing claims, missing request, encryption and client mismatch refused')
             finally:
                 stop(proc)
                 receiver.shutdown()
