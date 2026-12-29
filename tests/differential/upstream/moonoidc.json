@@ -29,20 +29,16 @@
         "profile",
         "email"
       ],
-      "post_logout_redirect_uris": [
-        "http://127.0.0.1:8099/after-logout"
-      ],
-      "urn:example:client:tier": "corporate",
       "grant_types": [
         "authorization_code",
         "refresh_token",
         "client_credentials",
         "urn:ietf:params:oauth:grant-type:device_code"
       ],
-      "response_types": [
-        "code",
-        "code id_token"
-      ]
+      "post_logout_redirect_uris": [
+        "http://127.0.0.1:8099/after-logout"
+      ],
+      "urn:example:client:tier": "corporate"
     },
     {
       "client_id": "diff-pairwise",
@@ -54,6 +50,19 @@
         "profile"
       ],
       "subject_type": "pairwise"
+    },
+    {
+      "client_id": "diff-ciba",
+      "redirect_uris": [
+        "http://127.0.0.1:8099/ciba-cb"
+      ],
+      "scopes": [
+        "openid",
+        "profile"
+      ],
+      "grant_types": [
+        "urn:openid:params:grant-type:ciba"
+      ]
     }
   ],
   "users": [

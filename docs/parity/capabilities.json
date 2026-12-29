@@ -101,7 +101,7 @@
         ],
         "entry": "/device_authorization, /device, device_code grant"
       },
-      "status": "verified"
+      "status": "partial"
     },
     {
       "id": "feature.devInteractions",
@@ -215,7 +215,7 @@
         ],
         "entry": "introspect_response -> Plain|Signed (RFC 9701 JWT, encryption, Accept negotiation)"
       },
-      "status": "verified"
+      "status": "partial"
     },
     {
       "id": "feature.jwtUserinfo",
@@ -234,7 +234,7 @@
         ],
         "entry": "userinfo_response -> Plain|Jwt (signed RS256, optionally encrypted to client jwks)"
       },
-      "status": "verified"
+      "status": "partial"
     },
     {
       "id": "feature.mTLS",
@@ -281,7 +281,7 @@
         ],
         "entry": "POST /register"
       },
-      "status": "verified"
+      "status": "partial"
     },
     {
       "id": "feature.registrationManagement",
@@ -297,7 +297,7 @@
         ],
         "entry": "GET/PUT/DELETE /register/:id"
       },
-      "status": "verified"
+      "status": "partial"
     },
     {
       "id": "feature.requestObjects",
@@ -313,7 +313,7 @@
         ],
         "entry": "request= signed/encrypted JWT"
       },
-      "status": "verified"
+      "status": "partial"
     },
     {
       "id": "feature.resourceIndicators",
@@ -329,7 +329,7 @@
         ],
         "entry": "resource parameter, audience handling"
       },
-      "status": "verified"
+      "status": "partial"
     },
     {
       "id": "feature.richAuthorizationRequests",
@@ -347,7 +347,7 @@
         ],
         "entry": "openid_credential plus configured features.richAuthorizationRequests.types"
       },
-      "status": "verified"
+      "status": "partial"
     },
     {
       "id": "feature.revocation",
@@ -362,7 +362,7 @@
         ],
         "entry": "AuthorizationServer::revoke, POST /revoke"
       },
-      "status": "verified"
+      "status": "partial"
     },
     {
       "id": "feature.rpInitiatedLogout",
@@ -451,7 +451,7 @@
         ],
         "entry": "web_message and web_message.jwt response modes behind the webMessageResponseMode switch"
       },
-      "status": "verified"
+      "status": "partial"
     },
     {
       "id": "feature.externalSigningSupport",
@@ -557,7 +557,7 @@
         ],
         "entry": "POST /token"
       },
-      "status": "verified"
+      "status": "partial"
     },
     {
       "id": "endpoint.userinfo",
@@ -699,7 +699,7 @@
         ],
         "entry": "POST /device_authorization, GET/POST /device"
       },
-      "status": "verified"
+      "status": "partial"
     },
     {
       "id": "endpoint.backchannel_authentication",
@@ -732,7 +732,7 @@
         ],
         "entry": "GET /session/end, POST /session/end/confirm, GET /session/end/success"
       },
-      "status": "verified"
+      "status": "partial"
     },
     {
       "id": "endpoint.credential",
@@ -811,7 +811,7 @@
         ],
         "entry": "AuthorizationServer::refresh with Provider::rotate_refresh_token"
       },
-      "status": "verified"
+      "status": "partial"
     },
     {
       "id": "grant.client_credentials",
@@ -1094,7 +1094,7 @@
         ],
         "entry": "issued JWT + store record"
       },
-      "status": "verified"
+      "status": "partial"
     },
     {
       "id": "model.RefreshToken",
@@ -1233,7 +1233,7 @@
         ],
         "entry": "claims map + seal_id_token"
       },
-      "status": "verified"
+      "status": "partial"
     },
     {
       "id": "model.Claims",
@@ -1252,7 +1252,7 @@
         ],
         "entry": "configuration.claims scope mapping + RequestedClaim value/values filtering"
       },
-      "status": "verified"
+      "status": "partial"
     },
     {
       "id": "model.ResourceServer",
@@ -1363,7 +1363,7 @@
         ],
         "entry": "Ttl::default/new, Provider::new(ttl~), config key \"ttl\""
       },
-      "status": "verified"
+      "status": "partial"
     },
     {
       "id": "config.rotateRefreshToken",
@@ -1416,7 +1416,7 @@
         ],
         "entry": "Provider::new(pkce_required~); default = public clients or FAPI"
       },
-      "status": "verified"
+      "status": "partial"
     },
     {
       "id": "config.clientBasedCORS",
@@ -1432,7 +1432,7 @@
         ],
         "entry": "Provider::new(client_based_cors~) + Provider::allows_cors_origin + per-endpoint CORS profiles"
       },
-      "status": "verified"
+      "status": "partial"
     },
     {
       "id": "config.acrValues",
@@ -1626,7 +1626,7 @@
         ],
         "entry": "Provider::new(subject_types~, pairwise_identifier~), config keys subject_types / pairwise_identifier, Client::subject_type/sector_identifier_uri/sector_identifier, parse_client_registration(subject_types~)"
       },
-      "status": "verified"
+      "status": "partial"
     },
     {
       "id": "config.responseTypes",
@@ -1681,7 +1681,7 @@
         ],
         "entry": "ExtraClientMetadata, ClientMetadataSource, ClientMetadataValidator, Provider::new(extra_client_metadata~), config key \"extra_client_metadata\", Client::extra_metadata"
       },
-      "status": "verified"
+      "status": "partial"
     },
     {
       "id": "config.interactions",
@@ -1955,7 +1955,7 @@
         ],
         "entry": "Provider::on listeners receive upstream lifecycle event names with JSON payloads (authorization_code.*, access_token.*, refresh_token.*, session.*, interaction.*, device_code.*, replay_detection.*, grant.revoked)"
       },
-      "status": "verified"
+      "status": "partial"
     },
     {
       "id": "event.endpoint_errors",

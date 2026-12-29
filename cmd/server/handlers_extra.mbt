@@ -46,19 +46,47 @@ async fn handle_authorization_branch(
   let _ = respond
   let _ = respond
   // Upstream enableHttpPostMethods mounts POST on /auth; parameters then
-  // come from the form body (the query string is not merged).
-  let fields = if req.meth == Post {
-    post_form_parameters(
-      conn,
-      req.headers.get("Content-Type"),
-      routes.authorization(),
-    )
-  } else {
-    let query = req.path.split("?").collect()
-    guard query.length() == 2 else {
-      raise BadInput("Missing authorization parameters")
+  // come from the form body (the query string is not merged). A request whose
+  // parameters cannot even be read has no trusted redirect recipient, so any
+  // failure here is answered with the same HTML error page as an untrusted
+  // client (D-041/D-048), never a JSON error.
+  let fields = try {
+    if req.meth == Post {
+      post_form_parameters(
+        conn,
+        req.headers.get("Content-Type"),
+        routes.authorization(),
+      )
+    } else {
+      let query = req.path.split("?").collect()
+      guard query.length() == 2 else {
+        raise BadInput("Missing authorization parameters")
+      }
+      parse_form(query[1].to_owned())
     }
-    parse_form(query[1].to_owned())
+  } catch {
+    BadInput(message) => {
+      send_authorization_error_page(
+        conn,
+        @oidc.OAuthError::{
+          error: "invalid_request",
+          error_description: message,
+        },
+        issuer,
+      )
+      return
+    }
+    _ => {
+      send_authorization_error_page(
+        conn,
+        @oidc.OAuthError::{
+          error: "invalid_request",
+          error_description: "Malformed authorization parameters",
+        },
+        issuer,
+      )
+      return
+    }
   }
   // OAuth Client ID Metadata Document: materialize a dynamic client for
   // an https client_id before the request is validated.
@@ -951,8 +979,15 @@ async fn handle_token_branch(
       header_subject,
       attestation~,
     )
+    // Upstream `presence` rejects only an *absent* auth_req_id; an empty one
+    // reaches findGrantSource and answers invalid_grant. Keep that split so the
+    // poll for a request that was never created matches upstream. (D-047)
+    let auth_req_id = match fields.get("auth_req_id") {
+      Some(value) => value
+      None => raise BadInput("Missing auth_req_id")
+    }
     let result = engine.ciba_token(
-      required(fields, "auth_req_id"),
+      auth_req_id,
       client_id,
       client_secret~,
       client_assertion~,

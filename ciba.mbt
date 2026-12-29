@@ -221,6 +221,18 @@ pub fn AuthorizationServer::backchannel_authenticate(
     Some(client) => client
     None => return Err(oauth_error("invalid_client", "Unknown client"))
   }
+  // Upstream lib/actions/authorization/client.js#checkClientGrantType: the
+  // backchannel endpoint only serves a client that registered the CIBA grant.
+  // A client without it is answered invalid_request, not left to create a
+  // request the token endpoint would then have to answer for. (D-047)
+  guard client.grant_types.contains(grant_type_ciba) else {
+    return Err(
+      oauth_error(
+        "invalid_request",
+        grant_type_ciba + " is not allowed for this client",
+      ),
+    )
+  }
   let scopes = match oauth_scopes(client, scope) {
     Ok(scopes) => scopes
     Err(error) => return Err(error)
@@ -522,6 +534,20 @@ pub fn AuthorizationServer::ciba_token(
     Ok(_) => ()
     Err(error) => return Err(error)
   }
+  // Upstream token endpoint also checks the grant: a client that did not
+  // register the CIBA grant is answered unauthorized_client before the request
+  // is looked up (lib/helpers/grants.js#validateGrant -> grantTypeAllowed).
+  let client = match self.provider.client(client_id) {
+    Some(client) => client
+    None => return Err(oauth_error("invalid_client", "Unknown client"))
+  }
+  guard client.grant_types.contains(grant_type_ciba) else {
+    return Err(
+      oauth_error(
+        "unauthorized_client", "requested grant type is not allowed for this client",
+      ),
+    )
+  }
   let request = match (self.store.get)(ciba_key(auth_req_id)) {
     Some(record) =>
       match ciba_restore(record) {
@@ -529,14 +555,14 @@ pub fn AuthorizationServer::ciba_token(
         None =>
           return Err(
             oauth_error(
-              "expired_token", "Unknown backchannel authentication request",
+              "invalid_grant", "Unknown backchannel authentication request",
             ),
           )
       }
     None =>
       return Err(
         oauth_error(
-          "expired_token", "Unknown backchannel authentication request",
+          "invalid_grant", "Unknown backchannel authentication request",
         ),
       )
   }

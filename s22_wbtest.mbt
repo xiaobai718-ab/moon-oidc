@@ -8,7 +8,7 @@ fn ciba_engine(now : Ref[Int64]) -> AuthorizationServer {
   let count = Ref(0)
   let provider = Provider::new(
     "https://id.example.com",
-    [demo_client(), confidential_client()],
+    [ciba_client(), confidential_client()],
     features=Features::all_enabled(),
     formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()
@@ -81,10 +81,12 @@ test "an approved backchannel request yields tokens when the client polls" {
   assert_true(
     claims is { "sub": String("demo-user"), "aud": String("demo-web"), .. },
   )
-  // The access token works at UserInfo, and the request is spent.
+  // The access token works at UserInfo, and the request is spent: polling a
+  // consumed/missing request is invalid_grant, matching upstream
+  // findGrantSource/consumeGrantSource (D-047).
   assert_true(engine.userinfo(access) is Ok({ "sub": String("demo-user"), .. }))
   assert_true(
-    engine.ciba_token(id, "demo-web") is Err({ error: "expired_token", .. }),
+    engine.ciba_token(id, "demo-web") is Err({ error: "invalid_grant", .. }),
   )
 }
 
@@ -179,7 +181,7 @@ fn notification_engine(
 ) -> AuthorizationServer {
   let count = Ref(0)
   let client = {
-    ..demo_client(),
+    ..ciba_client(),
     client_notification_endpoint: Some("https://rp.example/ciba"),
   }
   let provider = Provider::new(
@@ -266,9 +268,10 @@ test "push delivery carries the tokens and spends the request" {
     }
     _ => fail("expected push delivery")
   }
-  // The request was spent by the push.
+  // The request was spent by the push: polling it again is invalid_grant,
+  // matching upstream's consumed-source answer (D-047).
   assert_true(
-    engine.ciba_token(id, "demo-web") is Err({ error: "expired_token", .. }),
+    engine.ciba_token(id, "demo-web") is Err({ error: "invalid_grant", .. }),
   )
   // A denial is pushed as the error document instead of tokens.
   let denied = notification_request(engine)
@@ -296,7 +299,7 @@ test "a notification token needs support and an endpoint" {
   // ping support without a registered endpoint cannot deliver either.
   let no_endpoint = Provider::new(
     "https://id.example.com",
-    [demo_client()],
+    [ciba_client()],
     ciba_delivery_modes=["poll", "ping"],
     features=Features::all_enabled(),
     formats=Formats::new(access_token=Some("jwt")).unwrap(),
@@ -316,5 +319,38 @@ test "a notification token needs support and an endpoint" {
       client_notification_token=Some("client-notification-token"),
     )
     is Err({ error: "invalid_request", .. }),
+  )
+}
+
+///|
+/// Upstream `lib/actions/authorization/client.js#checkClientGrantType`: the
+/// backchannel endpoint refuses a client whose `grant_types` omit the CIBA grant
+/// (`urn:openid:params:grant-type:ciba`) instead of creating a request for it.
+/// D-047.
+test "the backchannel endpoint refuses a client without the CIBA grant" {
+  let engine = AuthorizationServer::new(
+    Provider::new("https://id.example.com", [demo_client()]).unwrap(),
+    accounts=test_accounts(),
+    clock=() => 1000L,
+    random=() => "d047",
+    sign=claims => claims.stringify(),
+  )
+  let refused = engine.backchannel_authenticate(
+    "demo-web",
+    Some("openid profile"),
+    login_hint=Some("demo-user"),
+  )
+  guard refused is Err(error) else { fail("expected invalid_request") }
+  assert_eq(error.error, "invalid_request")
+  assert_true(
+    error.error_description.contains(
+      "urn:openid:params:grant-type:ciba is not allowed for this client",
+    ),
+  )
+  // Polling with a client that never registered the grant is refused before the
+  // request is even looked up (upstream token endpoint grantTypeAllowed check).
+  assert_true(
+    engine.ciba_token("", "demo-web")
+    is Err({ error: "unauthorized_client", .. }),
   )
 }

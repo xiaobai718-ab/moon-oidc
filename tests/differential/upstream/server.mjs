@@ -61,9 +61,10 @@ const configuration = {
       grant_types: [
         'authorization_code', 'refresh_token', 'client_credentials',
         'urn:ietf:params:oauth:grant-type:device_code',
-        // CIBA is deliberately not registered here: upstream requires a CIBA client to
-        // use an asymmetric auth method, and the differential client is public. The
-        // CIBA observations therefore record each deployment's own answer.
+        // CIBA is deliberately not registered here. Upstream's
+        // checkClientGrantType (lib/actions/authorization/client.js) refuses the
+        // backchannel endpoint for a client without the grant; D-047 aligns
+        // MoonOIDC with that, so the refusal is compared, not skipped.
       ],
       response_types: ['code', 'code id_token'],
       // A public client, matching the MoonOIDC differential config: the comparison is
@@ -79,6 +80,18 @@ const configuration = {
       token_endpoint_auth_method: 'none',
       subject_type: 'pairwise',
     },
+    {
+      // A public client that registered the CIBA grant: the success path D-047
+      // must keep working. Upstream's client schema requires
+      // backchannel_token_delivery_mode for a CIBA-grant client (poll is the
+      // default the MoonOIDC engine implements).
+      client_id: 'diff-ciba',
+      redirect_uris: ['http://127.0.0.1:8099/ciba-cb'],
+      grant_types: ['urn:openid:params:grant-type:ciba'],
+      response_types: [],
+      token_endpoint_auth_method: 'none',
+      backchannel_token_delivery_mode: 'poll',
+    },
   ],
   // The MoonOIDC differential config turns on the features it implements, so the
   // reference server must expose the same surface for the comparison to be fair.
@@ -92,7 +105,17 @@ const configuration = {
     pushedAuthorizationRequests: { enabled: true },
     backchannelLogout: { enabled: true },
     rpInitiatedLogout: { enabled: true },
-    ciba: { enabled: true },
+    ciba: {
+      enabled: true,
+      // The fixed reference host maps the login_hint straight to the demo
+      // account id (diff-user) and needs no device trigger in poll mode. Without
+      // these hooks upstream's defaults throw `not implemented` for a request
+      // that actually registered the CIBA grant.
+      processLoginHint: async (_ctx, loginHint) => loginHint,
+      verifyUserCode: async () => {},
+      validateRequestContext: async () => {},
+      triggerAuthenticationDevice: async () => {},
+    },
     clientCredentials: { enabled: true },
     claimsParameter: { enabled: true },
     requestObjects: { enabled: true },

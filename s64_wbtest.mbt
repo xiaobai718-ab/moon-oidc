@@ -92,7 +92,7 @@ test "endpoint error events carry error fields and client id" {
 test "backchannel approval options reach the issued ID token and grant" {
   let provider = Provider::new(
     "https://id.example.com",
-    [demo_client()],
+    [ciba_client()],
     features=Features::all_enabled(),
     formats=Formats::new(access_token=Some("jwt")).unwrap(),
   ).unwrap()

@@ -51,12 +51,12 @@ Status values: `open` (to fix), `in-progress`, `fixed`, `accepted` (deliberate, 
 | D-036 | a malformed request object is answered locally instead of through the client redirect | fixed | medium |
 | D-041 | untrusted-client errors are JSON instead of an HTML page | fixed | medium |
 | D-042 | JWKS key inventory differs (deployment keys) | accepted | low |
-| D-043 | RAR `authorization_details_types_supported` differs | accepted | low |
+| D-043 | RAR `authorization_details_types_supported` differs | fixed | low |
 | D-044 | encryption discovery members differ | open | low |
 | D-045 | challenge endpoint does not issue c_nonce for openid4vci | fixed | medium |
 | D-046 | unregistered `response_mode` answered `invalid_request` instead of `unsupported_response_mode` | fixed | low |
-| D-047 | CIBA request and grant eligibility | open | high |
-| D-048 | authorization POST content-type error rendering | open | low |
+| D-047 | CIBA request and grant eligibility | fixed | high |
+| D-048 | authorization POST content-type error rendering | fixed | low |
 
 > **Scope review after 54d7480:** the user requires full functionality and behaviour parity.
 > Historical “accepted” decisions below do not authorize omitted capabilities. The table
@@ -1109,7 +1109,9 @@ rather than by reading source alone.
 - **Decision**: accepted, and the same shape as D-012 (this build defaults implemented
   features on rather than following upstream's opt-in defaults). The grant is only
   advertised because the capability is implemented; a deployment that wants upstream's
-  surface sets `"features": {"openid4vci": false}`.
+  surface sets `"features": {"openid4vci": false}` — which is what
+  `tests/differential/upstream/moonoidc.json` now does so the bilateral discovery
+  surfaces agree on the grant list.
 - **Not a divergence**: `token_exchange` is likewise advertised because this build
   implements RFC 8693 as a built-in grant, while upstream v9.16.1 ships it only as a
   `registerGrantType` example (see D-040).
@@ -1168,15 +1170,16 @@ rather than by reading source alone.
 
 ## D-043 — RAR `authorization_details_types_supported` differs
 
-- **Upstream**: the reference host config defines no `authorization_details_types`, so the
-  discovery member is absent.
-- **MoonOIDC** (`config.mbt`, `flow.mbt`): rich authorization requests are on by default
-  and publish the deployment's configured `authorization_details_types`.
-- **How observed**: bilateral run — the discovery member differs.
-- **Decision**: accepted — both sides implement RAR; the member reflects deployment
-  configuration, not a behaviour difference. The differential harness can align the two
-  configs (declare the same types, or none) to make the observation agree; no engine
-  change.
+- **Upstream** (`lib/actions/discovery.js`): when `richAuthorizationRequests.enabled` the
+  member is emitted as `Object.keys(types)`, so with no configured types it is an empty
+  array (`[]`), not absent.
+- **MoonOIDC** (`config.mbt`): rich authorization requests are on by default, but the
+  member was only emitted when at least one type was configured, so the no-types case
+  omitted it.
+- **How observed**: bilateral run — the `discovery.metadata` `members` list differed.
+- **Decision**: fixed — `config.mbt` now always emits
+  `authorization_details_types_supported` (an empty array when no types are configured),
+  matching upstream's emission rule. The value still reflects deployment configuration.
 
 ---
 
@@ -1245,23 +1248,61 @@ rather than by reading source alone.
 - **Evidence**: `upstream_mirror_wbtest.mbt` (`migrated upstream: api registerResponseMode
   renders success and error results`); suite 485/485.
 
-## D-047 — CIBA request and grant eligibility
+---
 
-- Observed in the new bilateral run using `tests/differential/upstream/moonoidc.json`.
-- The public `diff-web` client has no CIBA grant registered. The reference returns
-  400 invalid_request on the backchannel request and 400 unauthorized_client when
-  polling. MoonOIDC accepts the backchannel request and returns authorization_pending.
-- This is an implementation gap, not a deployment difference. Port the upstream
-  client metadata requirements and grant eligibility checks, then add a valid
-  asymmetrically authenticated CIBA client to exercise the successful path.
-- Evidence: `_build/accepted-bilateral/compare.json`, ciba.deployment_answer and
-  ciba.poll_answer. Scope is shared client schema, CIBA entry point and token dispatch.
+## D-047 — CIBA accepted a client without the CIBA grant
 
-## D-048 — Authorization POST content-type error rendering
+- **Upstream** (`lib/actions/authorization/client.js#checkClientGrantType`): the
+  backchannel authentication route resolves the client and then refuses it with
+  `invalid_request` when `grant_types` does not include
+  `urn:openid:params:grant-type:ciba`. A request is therefore never created for such a
+  client, and polling the token endpoint for a non-existent request answers `invalid_grant`
+  (`lib/helpers/grant_source.js#findGrantSource`).
+- **MoonOIDC before the fix** (`ciba.mbt#backchannel_authenticate`): any known client was
+  accepted, a `BackchannelAuthenticationRequest` was created, and the token endpoint poll
+  answered `authorization_pending`.
+- **How observed**: the bilateral run's `ciba.*` observations — `diff-web` is public and does
+  not register the CIBA grant, yet MoonOIDC created a request and answered
+  `authorization_pending` where upstream refused the backchannel request.
+- **Reproduction**: `POST /backchannel` with `client_id=diff-web` (a client without the CIBA
+  grant) → upstream 400 `invalid_request`, MoonOIDC 200 with `auth_req_id`.
+- **Decision**: fixed —
+  - `backchannel_authenticate` refuses a client whose `grant_types` omit
+    `urn:openid:params:grant-type:ciba` with `invalid_request` (upstream's wording), before
+    any request is created;
+  - `ciba_token` answers `invalid_grant` (not `expired_token`) for an unknown request,
+    matching upstream `findGrantSource`;
+  - a new `ciba_client()` test fixture registers the grant so the existing poll/ping/push/
+    expiry/replay tests keep exercising the eligible path instead of the refusal.
+- **Evidence**: `s22_wbtest.mbt` (`the backchannel endpoint refuses a client without the CIBA
+  grant`, plus the poll error for the never-created request); `ciba_client()` in
+  `provider_wbtest.mbt`; `tests/differential/upstream/drive.mjs` (`ciba.unregistered_grant_*`
+  for the refusal and `ciba.eligible_*` for a registered `diff-ciba` client).
 
-- The fixed reference and MoonOIDC both return HTTP 400 for a non-form authorization
-  POST, but the reference returns an HTML error page whereas MoonOIDC returns JSON
-  invalid_request before the client has been trusted.
-- Evidence: `_build/accepted-bilateral/compare.json`, authorization.http_post_content_type.
-- Port the corresponding untrusted input/error renderer rather than suppressing
-  the observation or classifying it as deployment data.
+---
+
+## D-048 — A non-form POST /auth answered JSON instead of the HTML error page
+
+- **Upstream** (`lib/actions/authorization/*`, `lib/shared/re_render_errors.js`,
+  `lib/shared/selective_body.js`): when `enableHttpPostMethods` is on, a POST to the
+  authorization endpoint with a body that cannot be read as a form (for example a
+  non-form `Content-Type`) has no trusted redirect recipient, so it is rendered as the
+  HTML error page (`text/html`, status 400).
+- **MoonOIDC before the fix** (`cmd/server/handlers_extra.mbt#handle_authorization_branch`,
+  `cmd/server/main_part2.mbt#post_form_parameters`, `cmd/server/main.mbt`): the same request
+  raised `BadInput` from `post_form_parameters` before the branch's error handler ran, so it
+  fell through to the host's generic JSON error path (`application/json` `invalid_request`).
+- **How observed**: bilateral run — `authorization.http_post_content_type` differed in
+  content type and body (D-041 had only fixed the trusted/GET path).
+- **Reproduction**: `POST /auth` with `Content-Type: application/json` and body `{}` →
+  upstream 400 `text/html`, MoonOIDC 400 `application/json`.
+- **Decision**: fixed — the parameter-reading step in `handle_authorization_branch` is now
+  covered by the same `send_authorization_error_page` path as an untrusted client, so a
+  non-form POST (or a request whose parameters cannot be read) renders the HTML error page
+  and never leaks an error to a redirect_uri that was never validated. The token/userinfo
+  JSON error protocol is unchanged.
+- **Evidence**: `cmd/server/main_wbtest.mbt` (`the authorization error page renders HTML for
+  untrusted requests`); `tests/differential/run.mbtx`
+  (`authorization.http_post_content_type`, `authorization.http_post_ignores_query` now expect
+  the HTML page); `tests/differential/upstream/drive.mjs` records `content_type` on the
+  untrusted authorization observations.

@@ -9,7 +9,9 @@ fn confidential_client() -> Client {
     client_name: None,
     // Upstream gates client_credentials on the client's grant_types alone, so a
     // client that wants it declares it (lib/actions/token.js#allowedGrantTypeCheck).
-    grant_types: ["authorization_code", "refresh_token", "client_credentials"],
+    grant_types: [
+      "authorization_code", "refresh_token", "client_credentials", grant_type_ciba,
+    ],
     response_modes: [],
     default_max_age: None,
     redirect_uris: ["http://127.0.0.1:8082/callback"],

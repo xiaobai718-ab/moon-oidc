@@ -14,9 +14,9 @@
     "language": "MoonBit",
     "preferred_target": "native",
     "test_command": "moon test --target native --deny-warn",
-    "test_count": 381,
-    "test_breakdown": "381 package tests (includes the engine-boundary differential corpus in tests/differential/differential_test.mbt)",
-    "reproduced_at": "2026-12-17: moon fmt, moon check --target native --deny-warn, moon test --target native --deny-warn (381 passed), moon build --target native --deny-warn all exit 0",
+    "test_count": 487,
+    "test_breakdown": "487 package tests (includes the engine-boundary differential corpus in tests/differential/differential_test.mbt)",
+    "reproduced_at": "2026-12-23: moon fmt, moon check --target native --deny-warn, moon test --target native --deny-warn (487 passed), moon build --target native --deny-warn, moon run tools/parity_report.mbtx --check all exit 0; bilateral differential 71/77 observations agree (remaining 6 are the accepted D-020/D-039/D-040/D-042/D-043/D-044 deployment/config differences)",
     "last_green_ci": {
       "run": 49224385064,
       "url": "https://github.com/xiaobai718-ab/moon-oidc/actions/runs/49224385064",
