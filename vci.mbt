@@ -372,14 +372,18 @@ pub fn AuthorizationServer::pre_authorized_code_token(
     claims: None,
     extra: Map([]),
   }
-  let access_token = self.issue_access_token(
-    request,
-    grant.subject,
-    (self.clock)(),
-    None,
-    dpop_jkt,
-    cert~,
-  )
+  let access_token = match
+    self.issue_access_token(
+      request,
+      grant.subject,
+      (self.clock)(),
+      None,
+      dpop_jkt,
+      cert~,
+    ) {
+    Ok(token) => token
+    Err(error) => return Err(error)
+  }
   let nonce = self.issue_vci_nonce()
   Ok({
     "access_token": Json::string(access_token),
@@ -390,8 +394,10 @@ pub fn AuthorizationServer::pre_authorized_code_token(
         "Bearer"
       },
     ),
-    "expires_in": Json::number(self.ttl_of("AccessToken").to_double()),
-    "scope": Json::string(configuration.scope),
+    "expires_in": Json::number(
+      self.issued_token_lifetime(access_token).to_double(),
+    ),
+    "scope": Json::string(self.issued_token_scope(access_token)),
     "c_nonce": Json::string(nonce),
     "c_nonce_expires_in": Json::number(vci_nonce_lifetime.to_double()),
   })

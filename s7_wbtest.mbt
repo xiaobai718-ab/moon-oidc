@@ -22,7 +22,9 @@ test "access tokens carry aud scope client_id and jti" {
   let captured = Ref(Json::null())
   let engine = s7_engine(now, captured)
   let request = provider().validate_authorization(valid_request()).unwrap()
-  let token = engine.issue_access_token(request, "demo-user", 1000L, None, None)
+  let token = engine
+    .issue_access_token(request, "demo-user", 1000L, None, None)
+    .unwrap()
   guard captured.val is Object(fields) else { fail("expected access claims") }
   assert_eq(fields.get("aud"), Some(Json::string("demo-web")))
   assert_eq(fields.get("client_id"), Some(Json::string("demo-web")))
@@ -42,13 +44,9 @@ test "a DPoP-bound access token requires the same jkt" {
   let captured = Ref(Json::null())
   let engine = s7_engine(now, captured)
   let request = provider().validate_authorization(valid_request()).unwrap()
-  let token = engine.issue_access_token(
-    request,
-    "demo-user",
-    1000L,
-    None,
-    Some("jkt-bound"),
-  )
+  let token = engine
+    .issue_access_token(request, "demo-user", 1000L, None, Some("jkt-bound"))
+    .unwrap()
   assert_true(engine.userinfo(token) is Err({ error: "invalid_token", .. }))
   assert_true(
     engine.userinfo(token, dpop_jkt=Some("other-jkt"))

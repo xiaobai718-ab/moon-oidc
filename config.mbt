@@ -138,6 +138,8 @@ pub struct Provider {
   priv ciba_delivery_modes : Array[String]
   priv credentials : Array[CredentialConfiguration]
   priv resources : Array[String]
+  priv resource_server_resolver : ResourceServerResolver?
+  priv extra_token_claims : ExtraTokenClaims?
   /// Rules a dynamic registration has to pass before the client is stored.
   priv registration_rules : Array[RegistrationRule]
   /// RFC 7636 / RFC 9700 2.1.1: when a deployment wants a different PKCE policy it
@@ -313,6 +315,8 @@ pub fn Provider::new(
   ciba_delivery_modes~ : Array[String] = ["poll"],
   credentials~ : Array[CredentialConfiguration] = [],
   resources~ : Array[String] = [],
+  resource_server_resolver~ : ResourceServerResolver? = None,
+  extra_token_claims~ : ExtraTokenClaims? = None,
   registration_rules~ : Array[RegistrationRule] = [],
   pkce_required~ : ((Client) -> Bool)? = None,
   ttl~ : Ttl = Ttl::default(),
@@ -797,6 +801,8 @@ pub fn Provider::new(
     ciba_delivery_modes: ciba_delivery_modes.copy(),
     credentials: credentials.copy(),
     resources: resources.copy(),
+    resource_server_resolver,
+    extra_token_claims,
     registration_rules: registration_rules.copy(),
     pkce_required,
     ttl,

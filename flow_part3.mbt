@@ -36,6 +36,26 @@ pub fn AuthorizationServer::introspect(
             if grant.act is Some(act) {
               response["act"] = act
             }
+            match record {
+              Object(fields) => {
+                if !grant.request.resources.is_empty() {
+                  match fields.get("resource_audience") {
+                    Some(value) => response["aud"] = value
+                    None => ()
+                  }
+                }
+                match fields.get("extra") {
+                  Some(Object(extra)) =>
+                    for name, value in extra {
+                      if !response.contains(name) {
+                        response[name] = value
+                      }
+                    }
+                  _ => ()
+                }
+              }
+              _ => ()
+            }
             return Json::object(response)
           }
         None => ()

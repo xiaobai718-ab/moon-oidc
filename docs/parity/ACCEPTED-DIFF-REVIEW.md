@@ -70,3 +70,5 @@
 - Cookie 子项新增 Keygrip 默认 HMAC-SHA1 签名验证、`.sig` Cookie、旧密钥重签、同属性清除及 domain/path/secure/signed 配置。新增 4 项单元/宿主测试和 4 项真实 HTTP 检查均通过。maxAge 等其余 Cookie 选项和自定义 Keygrip 接口仍需继续核对，不能据此宣称整个 Cookie 能力完整。
 
 - 账户适配器新增 `AccountAdapter::new` / `AccountStore::from_adapter`，可提供账户查找、认证、任意声明来源和带 purpose/client/scopes/requested/token 的声明回调。ID Token（授权码、刷新、设备）及 UserInfo 已接入上下文；2 项真实引擎流程回归通过。异步宿主加载及完整 rejected-claims/账户查找上下文仍需继续核对。
+
+- 新增 `resource_server_resolver~` / `ResourceServerInfo::new`，可按客户端解析资源 audience、scope、TTL、opaque/JWT 格式及宿主格式化回调；新增 `extra_token_claims~`，不能覆盖协议声明，额外声明持久化并由内省返回。所有签发路径改为传播策略错误并按实际记录返回 expires_in；授权码 ID Token 改读 IdToken TTL。资源回调及既有资源/令牌回归 30/30 通过。多资源选择、defaultResource/useGrantedResource 及完整资源签名加密配置仍继续实施，保持 partial。

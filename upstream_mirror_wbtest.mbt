@@ -522,13 +522,9 @@ test "migrated upstream: feature dPoP binds an access token to the proof key" {
   let captured = Ref(Json::null())
   let engine = s7_engine(now, captured)
   let request = provider().validate_authorization(valid_request()).unwrap()
-  let token = engine.issue_access_token(
-    request,
-    "demo-user",
-    1000L,
-    None,
-    Some("jkt-bound"),
-  )
+  let token = engine
+    .issue_access_token(request, "demo-user", 1000L, None, Some("jkt-bound"))
+    .unwrap()
   assert_true(engine.userinfo(token) is Err({ error: "invalid_token", .. }))
   assert_true(
     engine.userinfo(token, dpop_jkt=Some("other-jkt"))

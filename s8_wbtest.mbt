@@ -9,23 +9,21 @@ test "userinfo requires a token issued with the openid scope" {
   let request = provider().validate_authorization(valid_request()).unwrap()
   // A resource token that never asked for identity claims must not reach the
   // UserInfo endpoint (OIDC Core 5.3.1).
-  let profile_only = engine.issue_access_token(
-    { ..request, scopes: ["profile"], },
-    "demo-user",
-    1000L,
-    None,
-    None,
-  )
+  let profile_only = engine
+    .issue_access_token(
+      { ..request, scopes: ["profile"], },
+      "demo-user",
+      1000L,
+      None,
+      None,
+    )
+    .unwrap()
   assert_true(
     engine.userinfo(profile_only) is Err({ error: "insufficient_scope", .. }),
   )
-  let identity = engine.issue_access_token(
-    request,
-    "demo-user",
-    1000L,
-    None,
-    None,
-  )
+  let identity = engine
+    .issue_access_token(request, "demo-user", 1000L, None, None)
+    .unwrap()
   assert_true(engine.userinfo(identity) is Ok(_))
 }
 

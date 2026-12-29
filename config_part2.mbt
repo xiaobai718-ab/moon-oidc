@@ -489,12 +489,28 @@ fn valid_resource_uri(value : String) -> Bool {
 fn normalize_resources(
   provider : Provider,
   values : Array[String],
+  client_id~ : String? = None,
 ) -> Result[Array[String], OAuthError] {
   if !provider.features().resource_indicators() {
     return Ok([])
   }
   for value in values {
-    guard valid_resource_uri(value) && provider.accepts_resource(value) else {
+    guard valid_resource_uri(value) else {
+      return Err(oauth_error("invalid_target", "Invalid resource indicator"))
+    }
+    let allowed = if provider.resource_server_resolver is Some(_) {
+      match client_id {
+        Some(id) =>
+          match provider.resource_server_info(value, id) {
+            Ok(_) => true
+            Err(error) => return Err(error)
+          }
+        None => false
+      }
+    } else {
+      provider.accepts_resource(value)
+    }
+    guard valid_resource_uri(value) && allowed else {
       return Err(
         oauth_error(
           "invalid_target", "Unsupported or malformed resource indicator",

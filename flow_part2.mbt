@@ -900,7 +900,7 @@ pub fn AuthorizationServer::redeem(
     "sub": Json::string(self.subject_for(client_id, ticket.subject)),
     "aud": Json::string(client_id),
     "iat": Json::number(now.to_double()),
-    "exp": Json::number((now + self.ttl_of("AccessToken")).to_double()),
+    "exp": Json::number((now + self.ttl_of("IdToken")).to_double()),
   }
   // Upstream lib/actions/authorization/claims.js#assignClaims: auth_time is
   // assigned when the request carried max_age, the client requires it, or the
@@ -998,14 +998,18 @@ pub fn AuthorizationServer::redeem(
       }
     }
   }
-  let access_token = self.issue_access_token(
-    ticket.grant().request,
-    ticket.subject,
-    ticket.auth_time,
-    ticket.sid,
-    dpop_jkt,
-    cert~,
-  )
+  let access_token = match
+    self.issue_access_token(
+      ticket.grant().request,
+      ticket.subject,
+      ticket.auth_time,
+      ticket.sid,
+      dpop_jkt,
+      cert~,
+    ) {
+    Ok(token) => token
+    Err(error) => return Err(error)
+  }
   let id_token = match
     self.seal_id_token(client_id, (self.sign)(Json::object(claims))) {
     Ok(token) => token
@@ -1077,8 +1081,10 @@ pub fn AuthorizationServer::redeem(
     "access_token": access_token,
     "token_type": token_type,
     "id_token": id_token,
-    "expires_in": Json::number(self.ttl_of("AccessToken").to_double()),
-    "scope": ticket.scopes.join(" "),
+    "expires_in": Json::number(
+      self.issued_token_lifetime(access_token).to_double(),
+    ),
+    "scope": self.issued_token_scope(access_token),
   }
   match refresh_token {
     Some(value) => response["refresh_token"] = Json::string(value)
@@ -1530,15 +1536,19 @@ pub fn AuthorizationServer::refresh(
     claims: None,
     extra: Map([]),
   }
-  let access_token = self.issue_access_token(
-    request,
-    grant.subject,
-    grant.auth_time,
-    grant.sid,
-    jkt,
-    cert~,
-    act=grant.act,
-  )
+  let access_token = match
+    self.issue_access_token(
+      request,
+      grant.subject,
+      grant.auth_time,
+      grant.sid,
+      jkt,
+      cert~,
+      act=grant.act,
+    ) {
+    Ok(token) => token
+    Err(error) => return Err(error)
+  }
   (self.store.put)(
     store_key("family", access_token),
     Json::string(grant.family),
@@ -1547,9 +1557,11 @@ pub fn AuthorizationServer::refresh(
   let response : Map[String, Json] = {
     "access_token": access_token,
     "token_type": token_type,
-    "expires_in": Json::number(self.ttl_of("AccessToken").to_double()),
+    "expires_in": Json::number(
+      self.issued_token_lifetime(access_token).to_double(),
+    ),
     "refresh_token": returned_refresh,
-    "scope": scopes.join(" "),
+    "scope": self.issued_token_scope(access_token),
   }
   match id_token {
     Some(token) => response["id_token"] = Json::string(token)

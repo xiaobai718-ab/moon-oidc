@@ -112,7 +112,8 @@ pub fn AuthorizationServer::token_exchange(
   // §2.2.2: a named audience must be a resource server this deployment serves.
   let resources = match audience {
     Some(value) =>
-      match normalize_resources(self.provider, [value]) {
+      match
+        normalize_resources(self.provider, [value], client_id=Some(client_id)) {
         Ok(resources) => resources
         Err(error) => return Err(error)
       }
@@ -188,15 +189,19 @@ pub fn AuthorizationServer::token_exchange(
     Ok(_) => ()
     Err(error) => return Err(error)
   }
-  let access_token = self.issue_access_token(
-    request,
-    grant.subject,
-    grant.auth_time,
-    grant.sid,
-    dpop_jkt,
-    cert=self.bound_cert(mtls_cert),
-    act~,
-  )
+  let access_token = match
+    self.issue_access_token(
+      request,
+      grant.subject,
+      grant.auth_time,
+      grant.sid,
+      dpop_jkt,
+      cert=self.bound_cert(mtls_cert),
+      act~,
+    ) {
+    Ok(token) => token
+    Err(error) => return Err(error)
+  }
   Ok({
     "access_token": Json::string(access_token),
     "issued_token_type": Json::string(token_type_access),
@@ -207,7 +212,9 @@ pub fn AuthorizationServer::token_exchange(
         "Bearer"
       },
     ),
-    "expires_in": Json::number(self.ttl_of("AccessToken").to_double()),
-    "scope": Json::string(request.scopes.join(" ")),
+    "expires_in": Json::number(
+      self.issued_token_lifetime(access_token).to_double(),
+    ),
+    "scope": Json::string(self.issued_token_scope(access_token)),
   })
 }

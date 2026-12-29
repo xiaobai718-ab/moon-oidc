@@ -391,7 +391,12 @@ fn Provider::validate_authorization_params(
     }
   }
   // RFC 8707: every audience is only ever a resource this deployment registered.
-  let resources = match normalize_resources(self, request.resources) {
+  let resources = match
+    normalize_resources(
+      self,
+      request.resources,
+      client_id=Some(request.client_id),
+    ) {
     Ok(resources) => resources
     Err(error) => return Err(error)
   }

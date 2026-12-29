@@ -952,8 +952,41 @@ fn AuthorizationServer::issue_access_token(
   cert~ : String? = None,
   act~ : Json? = None,
   subject_is_account~ : Bool = true,
-) -> String {
+  artifact~ : String = "AccessToken",
+) -> Result[String, OAuthError] {
   let now = (self.clock)()
+  let mut lifetime = self.ttl_of(artifact)
+  let mut format = self.provider.formats().access_token()
+  let mut audience = audience_claim(request.resources, request.client_id)
+  let mut formatter : ((Json) -> Result[String, OAuthError])? = None
+  let mut request = request
+  if self.provider.resource_server_resolver is Some(_) &&
+    !request.resources.is_empty() {
+    guard request.resources.length() == 1 else {
+      return Err(
+        oauth_error(
+          "invalid_target", "A resource-bound access token requires one resource",
+        ),
+      )
+    }
+    let info = match
+      self.provider.resource_server_info(
+        request.resources[0],
+        request.client_id,
+      ) {
+      Ok(info) => info
+      Err(error) => return Err(error)
+    }
+    lifetime = info.ttl.unwrap_or(lifetime)
+    format = info.format
+    formatter = info.format_jwt
+    audience = Json::string(info.audience)
+    request = {
+      ..request,
+      scopes: request.scopes.filter(scope => info.scopes.contains(scope)),
+    }
+  }
+
   // RFC 8707: a token minted for resource servers names them, otherwise the
   // client itself is the only audience.
   let claims : Map[String, Json] = {
@@ -965,11 +998,11 @@ fn AuthorizationServer::issue_access_token(
         subject
       },
     ),
-    "aud": audience_claim(request.resources, request.client_id),
+    "aud": audience,
     "client_id": Json::string(request.client_id),
     "scope": Json::string(request.scopes.join(" ")),
     "iat": Json::number(now.to_double()),
-    "exp": Json::number((now + self.ttl_of("AccessToken")).to_double()),
+    "exp": Json::number((now + lifetime).to_double()),
     "jti": Json::string((self.random)()),
   }
   if sid is Some(sid) {
@@ -990,7 +1023,31 @@ fn AuthorizationServer::issue_access_token(
   if act is Some(claim) {
     claims["act"] = claim
   }
-  let token = if self.provider.formats().access_token() == "opaque" {
+  let proposed_extra = match self.provider.extra_token_claims {
+    Some(extra_claims) => {
+      let client = self.provider.client(request.client_id).unwrap()
+      match
+        extra_claims({
+          client,
+          subject,
+          scopes: request.scopes.copy(),
+          resources: request.resources.copy(),
+          artifact,
+        }) {
+        Ok(values) => values
+        Err(error) => return Err(error)
+      }
+    }
+    None => Map([])
+  }
+  let extra : Map[String, Json] = Map([])
+  for name, value in proposed_extra {
+    if !claims.contains(name) {
+      claims[name] = value
+      extra[name] = value
+    }
+  }
+  let token = if format == "opaque" {
     // Upstream formatter parity: an opaque token is an unforgeable random string,
     // looked up server-side (the grant below is its only record).
     let bits = self.provider.formats().bits_of_opaque_randomness()
@@ -1007,7 +1064,14 @@ fn AuthorizationServer::issue_access_token(
       builder.to_string()[:needed].to_owned()
     }
   } else {
-    (self.sign_access_token)(Json::object(claims))
+    match formatter {
+      Some(format_jwt) =>
+        match format_jwt(Json::object(claims)) {
+          Ok(jwt) => jwt
+          Err(error) => return Err(error)
+        }
+      None => (self.sign_access_token)(Json::object(claims))
+    }
   }
   let grant = {
     request,
@@ -1015,17 +1079,22 @@ fn AuthorizationServer::issue_access_token(
     auth_time,
     acr: None,
     amr: [],
-    expires: now + self.ttl_of("AccessToken"),
+    expires: now + lifetime,
     sid,
     jkt,
     cert,
     act,
   }
-  (self.store.put)(
-    store_key("access", token),
-    grant_entry(grant, "token", token),
-  )
-  let event = if self.provider.formats().access_token() == "opaque" {
+  let record = match grant_entry(grant, "token", token) {
+    Object(fields) => {
+      fields["extra"] = Json::object(extra)
+      fields["resource_audience"] = audience
+      Json::object(fields)
+    }
+    other => other
+  }
+  (self.store.put)(store_key("access", token), record)
+  let event = if format == "opaque" {
     "access_token.saved"
   } else {
     "access_token.issued"
@@ -1034,7 +1103,7 @@ fn AuthorizationServer::issue_access_token(
     "client_id": Json::string(request.client_id),
     "subject": Json::string(subject),
   })
-  token
+  Ok(token)
 }
 
 ///|
@@ -1103,7 +1172,11 @@ fn AuthorizationServer::authorization_response(
   }
   let mut access_token : String? = None
   if request.has_response_type("token") {
-    let token = self.issue_access_token(request, subject, auth_time, sid, None)
+    let token = match
+      self.issue_access_token(request, subject, auth_time, sid, None) {
+      Ok(token) => token
+      Err(error) => return Err(error)
+    }
     access_token = Some(token)
     parameters.push(("access_token", token))
     parameters.push(("token_type", "Bearer"))

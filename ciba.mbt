@@ -297,7 +297,8 @@ pub fn AuthorizationServer::backchannel_authenticate(
       }
     }
   }
-  let resources = match normalize_resources(self.provider, resources) {
+  let resources = match
+    normalize_resources(self.provider, resources, client_id=Some(client_id)) {
     Ok(resources) => resources
     Err(error) => return Err(error)
   }

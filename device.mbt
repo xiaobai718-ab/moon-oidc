@@ -278,7 +278,8 @@ pub fn AuthorizationServer::device_authorize(
   }
   // RFC 8707 applies to the device grant too: the audience is chosen here and
   // only registered resources are accepted.
-  let resources = match normalize_resources(self.provider, resources) {
+  let resources = match
+    normalize_resources(self.provider, resources, client_id=Some(client_id)) {
     Ok(resources) => resources
     Err(error) => return Err(error)
   }
@@ -408,14 +409,11 @@ fn AuthorizationServer::issue_grant_tokens(
     Err(error) => return Err(error)
   }
   let request = synthetic_authorization(client_id, scopes.copy(), resources)
-  let access_token = self.issue_access_token(
-    request,
-    subject,
-    auth_time,
-    sid,
-    jkt,
-    cert~,
-  )
+  let access_token = match
+    self.issue_access_token(request, subject, auth_time, sid, jkt, cert~) {
+    Ok(token) => token
+    Err(error) => return Err(error)
+  }
   let family = (self.random)()
   let candidate = (self.random)()
   // Upstream `issueRefreshToken`: a device grant gets a refresh token only when
@@ -479,8 +477,10 @@ fn AuthorizationServer::issue_grant_tokens(
   let fields : Map[String, Json] = {
     "access_token": Json::string(access_token),
     "token_type": Json::string(token_type),
-    "expires_in": Json::number(self.ttl_of("AccessToken").to_double()),
-    "scope": Json::string(scopes.join(" ")),
+    "expires_in": Json::number(
+      self.issued_token_lifetime(access_token).to_double(),
+    ),
+    "scope": Json::string(self.issued_token_scope(access_token)),
   }
   if !rar.is_empty() {
     fields["authorization_details"] = Json::array(rar.copy())
@@ -685,7 +685,8 @@ pub fn AuthorizationServer::client_credentials(
   }
   // RFC 8707: client_credentials names its resource servers here; the audience
   // is only ever a resource this deployment registered.
-  let resources = match normalize_resources(self.provider, resources) {
+  let resources = match
+    normalize_resources(self.provider, resources, client_id=Some(client_id)) {
     Ok(resources) => resources
     Err(error) => return Err(error)
   }
@@ -698,20 +699,27 @@ pub fn AuthorizationServer::client_credentials(
     Err(error) => return Err(error)
   }
   let request = synthetic_authorization(client_id, scopes.copy(), resources)
-  let access_token = self.issue_access_token(
-    request,
-    client_id,
-    now,
-    None,
-    dpop_jkt,
-    cert=self.bound_cert(mtls_cert),
-    subject_is_account=false,
-  )
+  let access_token = match
+    self.issue_access_token(
+      request,
+      client_id,
+      now,
+      None,
+      dpop_jkt,
+      cert=self.bound_cert(mtls_cert),
+      subject_is_account=false,
+      artifact="ClientCredentials",
+    ) {
+    Ok(token) => token
+    Err(error) => return Err(error)
+  }
   let token_type = if dpop_jkt is Some(_) { "DPoP" } else { "Bearer" }
   Ok({
     "access_token": Json::string(access_token),
     "token_type": Json::string(token_type),
-    "expires_in": Json::number(self.ttl_of("ClientCredentials").to_double()),
-    "scope": Json::string(scopes.join(" ")),
+    "expires_in": Json::number(
+      self.issued_token_lifetime(access_token).to_double(),
+    ),
+    "scope": Json::string(self.issued_token_scope(access_token)),
   })
 }
