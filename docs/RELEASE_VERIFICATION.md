@@ -29,7 +29,10 @@
 - 发布目标：`xiaobai718-ab/moon-oidc@0.4.0`。
 - 实际打包 ZIP 检查通过：排除 `_build`、`.git`、`.reference`、`.mooncakes` 和运行数据；保留示例、上游 MIT 原文、vendored Apache-2.0。
 - `moon publish --dry-run` 通过，包括解压后的独立 `moon check`；服务端返回 202 Accepted。
-- 正式发布、独立注册表安装和远端 CI 正在本轮后续执行；完成后以实际结果更新，不把预检当成已发布。
+- **正式发布成功**：`moon publish` 返回 `200 OK`；发布代码为 `1b7eb76`（相对已测 `ae600aa` 只更新验证文档）。
+- **独立注册表安装通过**：新消费模块执行 `moon add xiaobai718-ab/moon-oidc@0.4.0`，实际下载该版本，没有本地 path override；Native 严格检查和 `moon run . --target native` 均通过，输出 `/token`、`opaque`。
+- [Mooncakes 包](https://mooncakes.io/docs/xiaobai718-ab/moon-oidc) 可用；ZIP SHA-256 和独立消费结果记录在结构化摘要。
+- 远端 rc3 双平台 CI 待本批集中推送后收取；不把本地结果写成远端已通过。
 
 ## 验证边界
 

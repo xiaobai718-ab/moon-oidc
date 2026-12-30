@@ -23,7 +23,7 @@ moon build --target native --deny-warn
 moon add xiaobai718-ab/moon-oidc
 ```
 
-公开导入路径为 `xiaobai718-ab/moon-oidc`，目标为 Native。发布版本与独立安装验证以 [验收记录](docs/RELEASE_VERIFICATION.md) 为准；包声明不等于已经发布。
+公开导入路径为 `xiaobai718-ab/moon-oidc`，目标为 Native。**[0.4.0 已发布](https://mooncakes.io/docs/xiaobai718-ab/moon-oidc)**，已从注册表独立安装、检查和运行；实际结果见 [验收记录](docs/RELEASE_VERIFICATION.md)。
 
 ## 运行与示例
 

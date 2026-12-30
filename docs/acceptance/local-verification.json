@@ -112,10 +112,25 @@
     "archive_content_check_passed": true,
     "extracted_package_check_passed": true,
     "publish_dry_run_exit_code": 0,
-    "published": false
+    "published": true,
+    "publish_server_status": "200 OK",
+    "published_source_commit": "1b7eb76",
+    "archive_sha256": "baf354fb53f1ec6dcc34fb4386cb8051a7bb3614c90b63aaa5cb64c2ddf36b93",
+    "registry_install": {
+      "module": "xiaobai718-ab/moon-oidc",
+      "version": "0.4.0",
+      "local_path_override": false,
+      "native_check_passed": true,
+      "native_run_passed": true,
+      "stdout": [
+        "/token",
+        "opaque"
+      ]
+    }
   },
   "ci": {
-    "status": "not_pushed_yet"
+    "status": "pending_push",
+    "workflow": ".github/workflows/ci.yml"
   },
   "limitations": [
     "No complete upstream or OIDF certification run in this batch.",
