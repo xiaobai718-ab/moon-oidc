@@ -8,7 +8,7 @@
 
 ## 安装
 
-需要 **moonc >= 1.0.0-rc3** 和 Native C 工具链。CI 固定 `1.0.0-rc3+59b6157b9`，在 Ubuntu、Windows 上检查、构建和测试。客户端示例需要 Python 3.10+；完整互操作验证还需要 Node.js 和 [Python 依赖](scripts/requirements-interop.txt)。
+需要 **moonc >= 1.0.0-rc3** 和 Native C 工具链。CI 固定 `1.0.0-rc3+59b6157b9`，在 Ubuntu、Windows 上检查、构建和测试。本轮已验证 Windows Native 和 Ubuntu Native，其他平台尚未验证。客户端示例需要 Python 3.10+；完整互操作验证还需要 Node.js 和 [Python 依赖](scripts/requirements-interop.txt)。
 
 ```sh
 git clone https://github.com/xiaobai718-ab/moon-oidc.git

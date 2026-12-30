@@ -1,4 +1,17 @@
-# 本轮验收验证与发布记录
+# 当前验收验证与发布记录
+
+## 0.4.1 README 专项复核
+
+本轮修复代码为 `11fe049ab59cafbaba65bc246cb197819c57cb6f`。发现、修复和明确标注的未完成范围见 [REVIEW_FINDINGS.md](REVIEW_FINDINGS.md)，声明与实现逐项对应见 [FEATURE_STATUS.md](FEATURE_STATUS.md)。
+
+当前已实际完成：rc3 格式/严格检查/构建、**598/598 Native 单测**及主客户端28项通过；设备路由原回归修复前失败、修复后通过；新增README HTTP10项已单独通过；Python禁用断言的两项拒绝检查通过。
+
+本轮完整19步回归仍在进行，原始记录为 `_build/readme-review/all.json`。0.4.1尚未正式发布，远端新CI待核查；不得将下方0.4.0的旧绿色记录当作本轮结果。后续完成时以实际退出码补充。
+
+## 0.4.0 历史验证
+
+以下保留历史结果；0.4.0仍为本次新补丁发布前的注册表版本。
+
 
 基于 `efe04f7`，测试代码提交 **`ae600aa34ec6ab67cee7565beb1d309824709a09`**；本地验证在干净工作树上执行。后续记录提交只更新文档，不改变已测代码。结构化结果见 [local-verification.json](acceptance/local-verification.json)。
 
