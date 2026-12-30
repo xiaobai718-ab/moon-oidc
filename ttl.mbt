@@ -6,18 +6,18 @@
 /// code a minute, refresh grants, sessions and grants two weeks. Upstream also allows a
 /// per-artifact function; here the whole table is a value, which the host can compute
 /// however it likes before constructing the provider.
-pub struct Ttl {
-  priv access_token : Int64
-  priv authorization_code : Int64
-  priv backchannel_authentication_request : Int64
-  priv client_credentials : Int64
-  priv device_code : Int64
-  priv grant : Int64
-  priv id_token : Int64
-  priv interaction : Int64
-  priv pre_authorized_code : Int64
-  priv refresh_token : Int64
-  priv session : Int64
+struct Ttl {
+  access_token : Int64
+  authorization_code : Int64
+  backchannel_authentication_request : Int64
+  client_credentials : Int64
+  device_code : Int64
+  grant : Int64
+  id_token : Int64
+  interaction : Int64
+  pre_authorized_code : Int64
+  refresh_token : Int64
+  session : Int64
 }
 
 ///|

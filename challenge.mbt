@@ -2,9 +2,9 @@
 /// Deterministic rotating server challenges (upstream `lib/helpers/challenge.js`).
 /// A challenge is derived from a 32-byte secret, a time step and an info string,
 /// so every instance sharing the secret agrees without storing state.
-pub struct ServerChallenge {
-  priv secret : Bytes
-  priv info : String
+struct ServerChallenge {
+  secret : Bytes
+  info : String
 }
 
 ///|

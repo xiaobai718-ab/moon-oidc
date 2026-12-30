@@ -88,8 +88,8 @@ pub(all) enum JournalOp {
 
 ///|
 /// The mutations a journal store recorded but a host has not persisted yet.
-pub struct Journal {
-  priv mut ops : Array[JournalOp]
+struct Journal {
+  mut ops : Array[JournalOp]
 }
 
 ///|

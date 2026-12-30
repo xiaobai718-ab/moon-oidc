@@ -1,0 +1,9 @@
+# Runtime state, local tools and historical evidence are not library sources.
+_build/
+.reference/
+.mooncakes/
+.git/
+data/
+.openseek/
+__pycache__/
+*.log

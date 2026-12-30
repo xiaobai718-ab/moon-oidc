@@ -1,12 +1,12 @@
 ///|
 /// Host policy for draft-03 Client ID Metadata Documents. allowClient runs on
 /// every lookup, including cache hits; allowFetch runs only on a cache miss.
-pub struct MetadataDocumentPolicy {
-  priv min_duration : Int64
-  priv max_duration : Int64
-  priv allow_fetch : (String) -> Bool
-  priv allow_client : (Client) -> Bool
-  priv clock : () -> Int64
+struct MetadataDocumentPolicy {
+  min_duration : Int64
+  max_duration : Int64
+  allow_fetch : (String) -> Bool
+  allow_client : (Client) -> Bool
+  clock : () -> Int64
 }
 
 ///|
@@ -45,10 +45,10 @@ priv struct MetadataCacheEntry {
 ///|
 /// The reference's two-generation LRU: at most 199 live entries for maxSize=100.
 /// Promotion preserves the original expiry instead of extending cache lifetime.
-pub struct MetadataDocumentCache {
-  priv policy : MetadataDocumentPolicy
-  priv mut recent : Map[String, MetadataCacheEntry]
-  priv mut stale : Map[String, MetadataCacheEntry]
+struct MetadataDocumentCache {
+  policy : MetadataDocumentPolicy
+  mut recent : Map[String, MetadataCacheEntry]
+  mut stale : Map[String, MetadataCacheEntry]
 }
 
 ///|

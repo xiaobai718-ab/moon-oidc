@@ -1,14 +1,14 @@
 ///|
 /// Cookie options shared by the long (session) and short (interaction) cookies
 /// (upstream `configuration.cookies.long` / `.short`).
-pub struct CookieOptions {
-  priv http_only : Bool
-  priv same_site : String
-  priv domain : String?
-  priv path : String?
-  priv secure : Bool?
-  priv signed : Bool
-  priv max_age_ms : Int64?
+struct CookieOptions {
+  http_only : Bool
+  same_site : String
+  domain : String?
+  path : String?
+  secure : Bool?
+  signed : Bool
+  max_age_ms : Int64?
 }
 
 ///|
@@ -27,14 +27,14 @@ pub fn CookieOptions::same_site(self : CookieOptions) -> String {
 /// `_interaction` and `_interaction_resume`, HttpOnly cookies with
 /// `SameSite=Lax`. Signing keys use the upstream Keygrip HMAC-SHA1 profile;
 /// the host issues/rotates the companion .sig cookie.
-pub struct Cookies {
-  priv session : String
-  priv interaction : String
-  priv resume_name : String
-  priv long : CookieOptions
-  priv short : CookieOptions
-  priv keys : Array[String]
-  priv keygrip : CookieKeygrip?
+struct Cookies {
+  session : String
+  interaction : String
+  resume_name : String
+  long : CookieOptions
+  short : CookieOptions
+  keys : Array[String]
+  keygrip : CookieKeygrip?
 }
 
 ///|

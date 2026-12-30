@@ -39,11 +39,11 @@ fn profile_claims(
 /// Account and profile adapter port. The provider itself never reads a user
 /// database: a host supplies an `AccountStore`, and every authentication and
 /// UserInfo answer goes through it.
-pub struct AccountStore {
-  priv by_username : Map[String, Account]
-  priv by_subject : Map[String, Account]
-  priv adapter : AccountAdapter?
-  priv async_adapter : AsyncAccountAdapter?
+struct AccountStore {
+  by_username : Map[String, Account]
+  by_subject : Map[String, Account]
+  adapter : AccountAdapter?
+  async_adapter : AsyncAccountAdapter?
 }
 
 ///|

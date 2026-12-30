@@ -1,9 +1,9 @@
 ///|
 /// A loaded application configuration: the validated provider registry plus the
 /// account adapter records from the same file. Hosts never hardcode either.
-pub struct AppConfig {
-  priv provider : Provider
-  priv accounts : AccountStore
+struct AppConfig {
+  provider : Provider
+  accounts : AccountStore
 }
 
 ///|

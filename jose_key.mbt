@@ -1,8 +1,8 @@
 ///|
 /// Native JOSE key backed by mooncred's JWK parser and mooncrypt's established
 /// signing implementations. No external process participates in protocol work.
-pub struct JoseKey {
-  priv key : @jwk.Jwk
+struct JoseKey {
+  key : @jwk.Jwk
 }
 
 ///|

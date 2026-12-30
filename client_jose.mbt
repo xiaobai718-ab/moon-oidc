@@ -3,10 +3,10 @@
 /// Client.jwks remains source-compatible; a configured general key set supersedes
 /// that fallback so key-use and algorithm restrictions cannot be bypassed.
 #derive(Eq, Debug)
-pub struct ClientJose {
-  priv keys : Array[Json]
-  priv id_token_alg : String
-  priv auth_alg : String?
+struct ClientJose {
+  keys : Array[Json]
+  id_token_alg : String
+  auth_alg : String?
 }
 
 ///|

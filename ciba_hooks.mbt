@@ -25,12 +25,12 @@ pub type CibaNotifier = async (String, String, Json) -> Result[Unit, OAuthError]
 /// Host boundaries for account identification, request policy, device delivery,
 /// and client notification. Callbacks run before their corresponding protocol
 /// response completes; their failures propagate as OAuth errors.
-pub struct CibaHooks {
-  priv resolve_hint : CibaHintResolver?
-  priv validate : CibaValidator?
-  priv verify_user_code : CibaValidator?
-  priv trigger : CibaTrigger?
-  priv notify : CibaNotifier?
+struct CibaHooks {
+  resolve_hint : CibaHintResolver?
+  validate : CibaValidator?
+  verify_user_code : CibaValidator?
+  trigger : CibaTrigger?
+  notify : CibaNotifier?
 }
 
 ///|

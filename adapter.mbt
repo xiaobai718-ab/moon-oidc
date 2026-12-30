@@ -91,11 +91,11 @@ priv struct AdapterRecord {
 /// secondary indexes (Session uid, DeviceCode/CIBA userCode) and grant
 /// membership (revokeByGrantId), and can be snapshotted/restored so restart
 /// recovery and expiry survive a fresh adapter.
-pub struct AdapterSpace {
-  priv entries : Map[String, AdapterRecord]
-  priv uid_index : Map[String, String]
-  priv user_code_index : Map[String, String]
-  priv grant_members : Map[String, Array[String]]
+struct AdapterSpace {
+  entries : Map[String, AdapterRecord]
+  uid_index : Map[String, String]
+  user_code_index : Map[String, String]
+  grant_members : Map[String, Array[String]]
 }
 
 ///|

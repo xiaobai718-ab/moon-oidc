@@ -1,0 +1,4 @@
+# External clients only; the MoonBit server does not run Python.
+authlib>=1.6,<2
+requests>=2.32,<3
+cryptography>=44

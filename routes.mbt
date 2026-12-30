@@ -5,21 +5,21 @@
 /// the same URLs as a default node-oidc-provider: `/auth`, `/token`, `/me`, `/reg`,
 /// `/session/end`, `/token/introspection`, `/token/revocation`, `/device/auth`, `/device`,
 /// `/backchannel`, `/request`, `/credential`, `/jwks`, `/challenge`.
-pub struct Routes {
-  priv authorization : String
-  priv backchannel_authentication : String
-  priv challenge : String
-  priv code_verification : String
-  priv credential : String
-  priv device_authorization : String
-  priv end_session : String
-  priv introspection : String
-  priv jwks : String
-  priv pushed_authorization_request : String
-  priv registration : String
-  priv revocation : String
-  priv token : String
-  priv userinfo : String
+struct Routes {
+  authorization : String
+  backchannel_authentication : String
+  challenge : String
+  code_verification : String
+  credential : String
+  device_authorization : String
+  end_session : String
+  introspection : String
+  jwks : String
+  pushed_authorization_request : String
+  registration : String
+  revocation : String
+  token : String
+  userinfo : String
 }
 
 ///|

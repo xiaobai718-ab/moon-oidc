@@ -2,23 +2,23 @@
 /// Per-purpose JWA algorithm allow-lists (upstream `configuration.enabledJWA`).
 /// Only algorithms this build actually implements can be named; the
 /// discovery document and client registration validation both read these lists.
-pub struct EnabledJwa {
-  priv client_auth_signing : Array[String]
-  priv id_token_signing : Array[String]
-  priv request_object_signing : Array[String]
-  priv userinfo_signing : Array[String]
-  priv introspection_signing : Array[String]
-  priv authorization_signing : Array[String]
-  priv id_token_encryption_alg : Array[String]
-  priv id_token_encryption_enc : Array[String]
-  priv userinfo_encryption_alg : Array[String]
-  priv userinfo_encryption_enc : Array[String]
-  priv introspection_encryption_alg : Array[String]
-  priv introspection_encryption_enc : Array[String]
-  priv request_object_encryption_alg : Array[String]
-  priv request_object_encryption_enc : Array[String]
-  priv dpop_signing : Array[String]
-  priv attest_signing : Array[String]
+struct EnabledJwa {
+  client_auth_signing : Array[String]
+  id_token_signing : Array[String]
+  request_object_signing : Array[String]
+  userinfo_signing : Array[String]
+  introspection_signing : Array[String]
+  authorization_signing : Array[String]
+  id_token_encryption_alg : Array[String]
+  id_token_encryption_enc : Array[String]
+  userinfo_encryption_alg : Array[String]
+  userinfo_encryption_enc : Array[String]
+  introspection_encryption_alg : Array[String]
+  introspection_encryption_enc : Array[String]
+  request_object_encryption_alg : Array[String]
+  request_object_encryption_enc : Array[String]
+  dpop_signing : Array[String]
+  attest_signing : Array[String]
 }
 
 ///|

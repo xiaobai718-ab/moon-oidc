@@ -19,12 +19,12 @@ pub fn MtlsContext::new(
 ///|
 /// Host hooks mirror mTLS.getCertificate/certificateAuthorized/
 /// certificateSubjectMatches. Absent hooks use the supplied TLS evidence.
-pub struct MtlsOptions {
-  priv tls_client_auth : Bool
-  priv self_signed_tls_client_auth : Bool
-  priv get_certificate : ((MtlsContext) -> String?)?
-  priv certificate_authorized : ((MtlsContext) -> Bool)?
-  priv subject_matches : ((MtlsContext, String, String) -> Bool)?
+struct MtlsOptions {
+  tls_client_auth : Bool
+  self_signed_tls_client_auth : Bool
+  get_certificate : ((MtlsContext) -> String?)?
+  certificate_authorized : ((MtlsContext) -> Bool)?
+  subject_matches : ((MtlsContext, String, String) -> Bool)?
 }
 
 ///|

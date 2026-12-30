@@ -2,9 +2,9 @@
 /// Access token serialization (upstream `configuration.formats` and the
 /// per-resource-server `accessTokenFormat`). Upstream defaults access tokens to
 /// opaque; JWT access tokens require explicit configuration.
-pub struct Formats {
-  priv access_token : String
-  priv bits_of_opaque_randomness : Int32
+struct Formats {
+  access_token : String
+  bits_of_opaque_randomness : Int32
 }
 
 ///|

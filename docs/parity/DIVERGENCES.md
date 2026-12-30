@@ -1,5 +1,7 @@
 # Behavioural divergences (upstream v9.16.1 vs MoonOIDC)
 
+> 历史差异复核记录。当前验收范围已调整为可复现核心功能，完整对齐仍在后续计划；本表的旧 open/in-progress 状态可能已有后续实现，请以 [CURRENT_IMPLEMENTATION](../CURRENT_IMPLEMENTATION.md)、[ROADMAP](../ROADMAP.md) 和源码复现为准。旧阶段指令不覆盖当前交接。
+
 Every entry here is an **observed** difference between the fixed upstream baseline
 (`oidc-provider@9.16.1`, commit `6b5d64a4028a641e0f372bea4338394dc506cddc`) and MoonOIDC.
 Each entry states how it was observed, a minimal reproduction, and the decision.

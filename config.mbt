@@ -158,131 +158,131 @@ pub(all) struct CredentialConfiguration {
 
 ///|
 /// Validated provider configuration. Inputs are copied to prevent later mutation.
-pub struct Provider {
-  priv issuer : String
-  priv clients : Map[String, Client]
-  priv dynamic_clients : Store
-  priv trust_proxy_client_cert : Bool
-  priv mtls : MtlsOptions?
-  priv certificate_bound_access_tokens : Bool
-  priv require_dpop_nonce : Bool
-  priv session_bound_tokens : Bool
-  priv fapi : Bool
-  priv fapi_profile : String?
-  priv request_object_encryption : Bool
-  priv ciba_delivery_modes : Array[String]
-  priv credentials : Array[CredentialConfiguration]
-  priv resources : Array[String]
-  priv resource_server_resolver : ResourceServerResolver?
-  priv extra_token_claims : ExtraTokenClaims?
-  priv default_resource : DefaultResource?
-  priv use_granted_resource : UseGrantedResource?
+struct Provider {
+  issuer : String
+  clients : Map[String, Client]
+  dynamic_clients : Store
+  trust_proxy_client_cert : Bool
+  mtls : MtlsOptions?
+  certificate_bound_access_tokens : Bool
+  require_dpop_nonce : Bool
+  session_bound_tokens : Bool
+  fapi : Bool
+  fapi_profile : String?
+  request_object_encryption : Bool
+  ciba_delivery_modes : Array[String]
+  credentials : Array[CredentialConfiguration]
+  resources : Array[String]
+  resource_server_resolver : ResourceServerResolver?
+  extra_token_claims : ExtraTokenClaims?
+  default_resource : DefaultResource?
+  use_granted_resource : UseGrantedResource?
   /// Rules a dynamic registration has to pass before the client is stored.
-  priv registration_rules : Array[RegistrationRule]
+  registration_rules : Array[RegistrationRule]
   /// Host-supplied registration policy implementations referenced by name.
-  priv registration_policies : Map[String, RegistrationPolicy]
+  registration_policies : Map[String, RegistrationPolicy]
   /// RFC 7636 / RFC 9700 2.1.1: when a deployment wants a different PKCE policy it
   /// supplies one; the default requires PKCE for public clients and for FAPI.
-  priv pkce_required : ((Client) -> Bool)?
+  pkce_required : ((Client) -> Bool)?
   /// Artifact lifetimes (upstream `configuration.ttl`), with upstream defaults.
-  priv ttl : Ttl
+  ttl : Ttl
   /// Upstream `ttl.<Artifact>` is a function of the request context and the
   /// artifact. A deployment that needs that supplies this callback; it receives
   /// the artifact name and the table in effect, and answers the lifetime to use
   /// (None keeps the table's value).
-  priv ttl_callback : ((String, Ttl) -> Int64?)?
+  ttl_callback : ((String, Ttl) -> Int64?)?
   /// Refresh token rotation policy (upstream `configuration.rotateRefreshToken`).
   /// None applies the upstream default policy; a deployment may replace it.
-  priv rotate_refresh_token : ((RefreshTokenFacts) -> Bool)?
+  rotate_refresh_token : ((RefreshTokenFacts) -> Bool)?
   /// Whether a token response carries a refresh token (upstream
   /// `configuration.issueRefreshToken`). None applies the upstream default: a
   /// refresh token is issued only when the grant carries `offline_access` and
   /// the client is allowed the `refresh_token` grant.
-  priv issue_refresh_token : ((IssueRefreshTokenFacts) -> Bool)?
+  issue_refresh_token : ((IssueRefreshTokenFacts) -> Bool)?
   /// Endpoint paths (upstream `configuration.routes`), with upstream defaults.
-  priv routes : Routes
+  routes : Routes
   /// Feature switches (upstream `configuration.features`).
-  priv features : Features
+  features : Features
   /// Supported authentication context class references (upstream `acrValues`).
-  priv acr_values : Array[String]
+  acr_values : Array[String]
   /// Supported `response_type` values (upstream `configuration.responseTypes`),
   /// in canonical form. The default is upstream's four: `code id_token`,
   /// `code`, `id_token` and `none` — response types that issue an access token
   /// from the authorization endpoint are opt-in, as RFC 9700 recommends.
-  priv response_types : Array[String]
+  response_types : Array[String]
   /// Supported subject identifier types (upstream `configuration.subjectTypes`):
   /// `public`, `pairwise`, or both.
-  priv subject_types : Array[String]
+  subject_types : Array[String]
   /// Derives pairwise identifiers (upstream `configuration.pairwiseIdentifier`).
   /// Required whenever a client uses `subject_type: pairwise`.
-  priv pairwise_identifier : PairwiseIdentifier?
+  pairwise_identifier : PairwiseIdentifier?
   /// Extra discovery members supplied by the deployment (upstream `discovery`).
-  priv discovery : Map[String, Json]
+  discovery : Map[String, Json]
   /// Upstream default true: a client with one registered redirect URI may omit
   /// `redirect_uri` from an authorization request.
-  priv allow_omitting_single_registered_redirect_uri : Bool
+  allow_omitting_single_registered_redirect_uri : Bool
   /// Upstream default false: ignore access tokens supplied in a URI query.
-  priv accept_query_param_access_tokens : Bool
+  accept_query_param_access_tokens : Bool
   /// Upstream default true: claims requested through `scope` belong to UserInfo
   /// unless the response is a front-channel `id_token` or UserInfo is unavailable.
-  priv conform_id_token_claims : Bool
-  priv assertion_replays : Map[String, Int64]
+  conform_id_token_claims : Bool
+  assertion_replays : Map[String, Int64]
   /// Protocol event listeners (upstream `provider.on(event, listener)`).
-  priv listeners : Map[String, Array[EventListener]]
+  listeners : Map[String, Array[EventListener]]
   /// Cookie names and attributes (upstream `configuration.cookies`).
-  priv cookies : Cookies
+  cookies : Cookies
   /// Upstream `configuration.enableHttpPostMethods`: mount POST on the
   /// authorization and end-session endpoints. Off by default, and only valid
   /// when the long cookie is SameSite=None.
-  priv enable_http_post_methods : Bool
+  enable_http_post_methods : Bool
   /// Deployment-defined client metadata properties and their validator (upstream
   /// `configuration.extraClientMetadata`).
-  priv extra_client_metadata : ExtraClientMetadata
+  extra_client_metadata : ExtraClientMetadata
   /// Access token serialization (upstream `configuration.formats`).
-  priv formats : Formats
+  formats : Formats
   /// JSON Web Algorithm allow-lists (upstream `configuration.enabledJWA`).
-  priv enabled_jwa : EnabledJwa
+  enabled_jwa : EnabledJwa
   /// Deployment-supplied issuer keystore (upstream `configuration.jwks`).
-  priv issuer_jwks : IssuerJwks?
+  issuer_jwks : IssuerJwks?
   /// Extra request parameter names recognized on authorization endpoints
   /// (upstream `configuration.extraParams`).
-  priv extra_params : Array[String]
-  priv extra_param_validators : Map[String, ExtraParamValidator]
-  priv attestation_key_resolver : AttestationKeyResolver?
-  priv attestation_validator : AttestationValidator?
-  priv metadata_document_cache : MetadataDocumentCache
+  extra_params : Array[String]
+  extra_param_validators : Map[String, ExtraParamValidator]
+  attestation_key_resolver : AttestationKeyResolver?
+  attestation_validator : AttestationValidator?
+  metadata_document_cache : MetadataDocumentCache
   /// Maximum accepted clock skew in seconds (upstream `clockTolerance`).
-  priv clock_tolerance : Int64
+  clock_tolerance : Int64
   /// Deployment-supplied CORS origin policy (upstream `clientBasedCORS`).
-  priv client_based_cors : ((String, Client) -> Bool)?
+  client_based_cors : ((String, Client) -> Bool)?
   /// Supported client authentication methods (upstream `clientAuthMethods`).
-  priv client_auth_methods_config : Array[String]
+  client_auth_methods_config : Array[String]
   /// Supported scopes (upstream `scopes`).
-  priv scopes : Array[String]
+  scopes : Array[String]
   /// Per-scope claim mapping (upstream `claims`).
-  priv claims : Map[String, Array[String]]
+  claims : Map[String, Array[String]]
   /// Claims available independent of a scope (upstream `claims` null entries).
-  priv global_claims : Array[String]
+  global_claims : Array[String]
   /// Custom grant types registered through `Provider::register_grant_type`.
-  priv custom_grants : Map[String, CustomGrantRegistration]
+  custom_grants : Map[String, CustomGrantRegistration]
   /// Custom response modes registered through `Provider::register_response_mode`.
-  priv custom_response_modes : Map[String, CustomResponseModeHandler]
+  custom_response_modes : Map[String, CustomResponseModeHandler]
   /// Deterministic attestation challenge generator, present when
   /// `features.attestClientAuth` is enabled.
-  priv attest_challenge : ServerChallenge?
+  attest_challenge : ServerChallenge?
   /// Default client metadata (upstream `clientDefaults`).
-  priv client_defaults : ClientDefaults
+  client_defaults : ClientDefaults
   /// Per-purpose external fetch response body limits (upstream
   /// `fetchResponseBodyLimits`). `-1` means unlimited.
-  priv fetch_response_body_limits : Map[String, Int32]
-  priv fetch_adapter : FetchAdapter?
+  fetch_response_body_limits : Map[String, Int32]
+  fetch_adapter : FetchAdapter?
   /// Model-name separated async adapter factory (upstream `Adapter`).
-  priv adapter_factory : AdapterFactory?
+  adapter_factory : AdapterFactory?
   /// Additional authorization_details type names (upstream
   /// `features.richAuthorizationRequests.types`).
-  priv rar_types : Array[String]
+  rar_types : Array[String]
   /// Optional validator for deployment-defined authorization_details types.
-  priv rar_validator : ((String, Json) -> Bool)?
+  rar_validator : ((String, Json) -> Bool)?
 }
 
 ///|

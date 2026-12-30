@@ -11,7 +11,7 @@ permissions:
 
 env:
   # One toolchain version for every runner; both installers honour this variable.
-  MOONBIT_VERSION: 1.0.0-rc1+3c0520448
+  MOONBIT_VERSION: 1.0.0-rc3+59b6157b9
   # Windows pipes may otherwise use cp1252. Keep Python logs and log readers
   # in UTF-8 on both runners, including the failure-annotation step.
   PYTHONUTF8: '1'
@@ -90,7 +90,7 @@ jobs:
           node-version: '24.15.0'
 
       - name: Install a third-party OIDC client for interop checks
-        run: python -m pip install --quiet authlib requests cryptography
+        run: python -m pip install --quiet -r scripts/requirements-interop.txt
 
       - name: Show toolchain
         run: moon version --all
@@ -98,103 +98,29 @@ jobs:
       - name: Resolve dependencies
         run: moon update
 
-      - name: Check formatting
-        run: moon fmt --check
+      - name: Run core acceptance checks
+        run: python scripts/acceptance_check.py --group core
 
-      - name: Check Native types and warnings
-        run: moon check --target native --deny-warn
+      - name: Run independent HTTP and JOSE interoperability
+        run: python scripts/acceptance_check.py --group interop
 
-      - name: Run Native unit tests
-        run: moon test --target native --deny-warn
-
-      - name: Build Native server
-        run: moon build --target native --deny-warn
-
-      - name: Verify native JOSE algorithms against Node crypto
-        run: node scripts/jose_check.mjs
-
-      - name: Verify issuer JOSE algorithms over HTTP
-        shell: bash
-        run: |
-          set -o pipefail
-          python scripts/signing_http_check.py 2>&1 | tee signing-http.log
-
-      - name: Verify native encrypted responses with Authlib
-        shell: bash
-        run: |
-          set -o pipefail
-          python scripts/encryption_http_check.py 2>&1 | tee encryption-http.log
-
-      - name: Verify certificate authentication and token binding over HTTP
-        shell: bash
-        run: |
-          set -o pipefail
-          python scripts/mtls_check.py 2>&1 | tee mtls.log
-
-      - name: Verify CIBA device flow notifications and restart retries
-        shell: bash
-        run: |
-          set -o pipefail
-          python scripts/ciba_check.py 2>&1 | tee ciba.log
-
-      - name: Verify RP metadata negotiation and durable registration
-        shell: bash
-        run: |
-          set -o pipefail
-          python scripts/metadata_choices_check.py 2>&1 | tee metadata-choices.log
-
-      - name: Verify independently encrypted JAR and PAR requests
-        shell: bash
-        run: |
-          set -o pipefail
-          python scripts/request_encryption_check.py 2>&1 | tee request-encryption.log
-
-      - name: Verify login, PKCE, RS256 and UserInfo over HTTP
-        shell: bash
-        run: |
-          set -o pipefail
-          python scripts/client_demo.py --report _build/ci/mvp-example.json 2>&1 | tee client-demo.log
-
-      - name: Verify restart, key continuity and code consumption
-        shell: bash
-        run: |
-          set -o pipefail
-          python scripts/restart_check.py 2>&1 | tee restart-check.log
-
-      - name: Verify signed cookies and key rotation over HTTP
-        shell: bash
-        run: |
-          set -o pipefail
-          python scripts/cookie_check.py 2>&1 | tee cookie-check.log
-
-      - name: Verify two demo relying parties end to end
-        shell: bash
-        run: |
-          set -o pipefail
-          python scripts/rp_flow_check.py 2>&1 | tee rp-flow.log
-
-      - name: Verify interoperability with Authlib
-        shell: bash
-        run: |
-          set -o pipefail
-          python scripts/interop_authlib.py 2>&1 | tee interop.log
-
-      # A failing step's output lives in the run log, which needs admin rights to
-      # download. Re-emitting each captured tail as a check annotation makes the
-      # reason readable from the commit's check run, without a token.
       - name: Surface failing verification output
         if: failure()
         shell: bash
         run: |
-          for log in client-demo.log restart-check.log cookie-check.log signing-http.log encryption-http.log request-encryption.log mtls.log ciba.log metadata-choices.log rp-flow.log interop.log; do
-            [ -f "$log" ] || continue
-            python -c "import sys;t=open(sys.argv[1],encoding='utf-8',errors='replace').read()[-3800:];print('::error title='+sys.argv[1]+'::'+t.replace('%','%25').replace(chr(13),'').replace(chr(10),'%0A'))" "$log"
-          done
+          python - <<'PY'
+          from pathlib import Path
+          for path in sorted(Path('_build/acceptance').glob('*.log')):
+              tail = path.read_text(encoding='utf-8', errors='replace')[-3000:]
+              safe = tail.replace('%', '%25').replace(chr(13), '').replace(chr(10), '%0A')
+              print('::notice title=' + path.name + '::' + safe)
+          PY
 
-      - name: Upload verified client report
+      - name: Upload acceptance reports and logs
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: mvp-evidence-${{ runner.os }}
-          path: _build/ci/mvp-example.json
-          if-no-files-found: error
-          retention-days: 7
+          name: acceptance-evidence-${{ runner.os }}
+          path: _build/acceptance/
+          if-no-files-found: warn
+          retention-days: 14

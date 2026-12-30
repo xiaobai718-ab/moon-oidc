@@ -28,8 +28,8 @@ pub(all) struct ExternalIssuerKey {
 ///|
 /// The deployment's controlled issuer key inventory. Signing, verification and
 /// request decryption all select from this one set.
-pub struct IssuerJwks {
-  priv keys : Array[IssuerJwk]
+struct IssuerJwks {
+  keys : Array[IssuerJwk]
 }
 
 ///|

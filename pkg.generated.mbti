@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "xiaobai718-ab/moon-oidc"
 
 import {
@@ -366,9 +366,7 @@ pub(all) struct AccountClaimsContext {
   token : String?
 }
 
-pub struct AccountStore {
-  // private fields
-}
+type AccountStore
 pub fn AccountStore::account(Self, String) -> Account?
 pub async fn AccountStore::account_async(Self, String) -> Result[Account?, String] noraise
 pub fn AccountStore::all_claims(Self, String) -> Map[String, @json.Json]?
@@ -386,9 +384,7 @@ pub async fn AccountStore::resolve_claims_async(Self, AccountClaimsContext) -> R
 pub fn AccountStore::resolve_login_hint(Self, String) -> Account?
 pub fn AccountStore::with_async_adapter(Self, AsyncAccountAdapter) -> Self
 
-pub struct AdapterSpace {
-  // private fields
-}
+type AdapterSpace
 pub fn AdapterSpace::factory(Self, () -> Int64) -> (String) -> AsyncAdapter
 pub fn AdapterSpace::new() -> Self
 pub fn AdapterSpace::restore(Self, @json.Json) -> Result[Unit, String]
@@ -408,9 +404,7 @@ pub fn AgreementKey::private_scalar(Self) -> Bytes raise
 pub fn AgreementKey::public_point(Self) -> Bytes raise
 pub fn AgreementKey::to_json(Self) -> @json.Json
 
-pub struct AppConfig {
-  // private fields
-}
+type AppConfig
 pub fn AppConfig::accounts(Self) -> AccountStore
 pub fn AppConfig::provider(Self) -> Provider
 
@@ -660,9 +654,7 @@ pub(all) enum CibaDelivery {
   Push(String, String, @json.Json)
 }
 
-pub struct CibaHooks {
-  // private fields
-}
+type CibaHooks
 pub fn CibaHooks::new(resolve_hint? : (async (CibaContext, String, String) -> Result[String?, OAuthError])?, validate? : (async (CibaContext) -> Result[Unit, OAuthError])?, verify_user_code? : (async (CibaContext) -> Result[Unit, OAuthError])?, trigger? : (async (CibaContext, Account) -> Result[Unit, OAuthError])?, notify? : (async (String, String, @json.Json) -> Result[Unit, OAuthError])?) -> Self
 
 #derive(Eq, @debug.Debug)
@@ -731,9 +723,7 @@ pub(all) struct ClientDefaults {
 pub fn ClientDefaults::default() -> Self
 
 #derive(Eq, @debug.Debug)
-pub struct ClientJose {
-  // private fields
-}
+type ClientJose
 pub fn ClientJose::auth_alg(Self) -> String?
 pub fn ClientJose::default() -> Self
 pub fn ClientJose::id_token_alg(Self) -> String
@@ -815,9 +805,7 @@ pub struct CookieKeygrip {
 }
 pub fn CookieKeygrip::new(sign~ : (String) -> String, index~ : (String, String) -> Int32?) -> Self
 
-pub struct CookieOptions {
-  // private fields
-}
+type CookieOptions
 pub fn CookieOptions::default() -> Self
 pub fn CookieOptions::domain(Self) -> String?
 pub fn CookieOptions::http_only(Self) -> Bool
@@ -828,9 +816,7 @@ pub fn CookieOptions::same_site(Self) -> String
 pub fn CookieOptions::secure(Self) -> Bool?
 pub fn CookieOptions::signed(Self) -> Bool
 
-pub struct Cookies {
-  // private fields
-}
+type Cookies
 pub fn Cookies::default() -> Self
 pub fn Cookies::is_valid(Self) -> Bool
 pub fn Cookies::long(Self) -> CookieOptions
@@ -882,9 +868,7 @@ pub(all) struct DpopNonce {
   mut expires : Int64
 }
 
-pub struct EnabledJwa {
-  // private fields
-}
+type EnabledJwa
 pub fn EnabledJwa::attest_signing_alg_values(Self) -> Array[String]
 pub fn EnabledJwa::authorization_signing_alg_values(Self) -> Array[String]
 pub fn EnabledJwa::client_auth_signing_alg_values(Self) -> Array[String]
@@ -904,9 +888,7 @@ pub fn EnabledJwa::userinfo_encryption_alg_values(Self) -> Array[String]
 pub fn EnabledJwa::userinfo_encryption_enc_values(Self) -> Array[String]
 pub fn EnabledJwa::userinfo_signing_alg_values(Self) -> Array[String]
 
-pub struct EventCounter {
-  // private fields
-}
+type EventCounter
 pub fn EventCounter::count(Self, String) -> Int64
 pub fn EventCounter::new() -> Self
 pub fn EventCounter::prometheus(Self) -> String
@@ -926,9 +908,7 @@ pub(all) struct ExtraClientMetadata {
 pub fn ExtraClientMetadata::default() -> Self
 pub fn ExtraClientMetadata::new(properties? : Array[String], validator? : ((ClientMetadataSource, String, @json.Json?, Map[String, @json.Json]) -> Result[Unit, String])?) -> Result[Self, String]
 
-pub struct Features {
-  // private fields
-}
+type Features
 pub fn Features::all_enabled() -> Self
 pub fn Features::attest_additional_security_signal(Self) -> String
 pub fn Features::attest_client_auth(Self) -> Bool
@@ -988,9 +968,7 @@ pub(all) struct FetchResponse {
   body : Bytes
 }
 
-pub struct Formats {
-  // private fields
-}
+type Formats
 pub fn Formats::access_token(Self) -> String
 pub fn Formats::bits_of_opaque_randomness(Self) -> Int32
 pub fn Formats::default() -> Self
@@ -1125,9 +1103,7 @@ pub(all) struct IssuerJwk {
   signer : ((String, Bytes) -> Result[Bytes, String])?
 }
 
-pub struct IssuerJwks {
-  // private fields
-}
+type IssuerJwks
 pub fn IssuerJwks::decrypt_request_object(Self, String) -> Result[String, String]
 pub fn IssuerJwks::encryption_algorithms(Self) -> Array[String]
 pub fn IssuerJwks::from_config(@json.Json?, external_keys? : Array[ExternalIssuerKey], encryption_enabled? : Bool, external_signing_supported? : Bool) -> Result[Self, String]
@@ -1139,18 +1115,14 @@ pub fn IssuerJwks::select_for_sign(Self, String, kid? : String?) -> Result[Issue
 pub fn IssuerJwks::sign_jwt(Self, @json.Json, String, typ? : String?, kid? : String?) -> Result[String, String]
 pub fn IssuerJwks::signing_algorithms(Self) -> Array[String]
 
-pub struct JoseKey {
-  // private fields
-}
+type JoseKey
 pub fn JoseKey::kid(Self) -> String?
 pub fn JoseKey::new(@json.Json) -> Result[Self, String]
 pub fn JoseKey::public_json(Self) -> @json.Json
 pub fn JoseKey::sign(Self, @json.Json, String, typ? : String?) -> Result[String, String]
 pub fn JoseKey::verify(Self, String, Array[String], check_kid? : Bool) -> Result[@json.Json, String]
 
-pub struct Journal {
-  // private fields
-}
+type Journal
 pub fn Journal::drain(Self) -> Array[JournalOp]
 pub fn Journal::is_empty(Self) -> Bool
 pub fn Journal::length(Self) -> Int32
@@ -1185,16 +1157,12 @@ pub(all) struct MdocCredential {
   elements : Map[String, Map[String, Cbor]]
 }
 
-pub struct MetadataDocumentCache {
-  // private fields
-}
+type MetadataDocumentCache
 pub fn MetadataDocumentCache::get(Self, String) -> Client?
 pub fn MetadataDocumentCache::new(MetadataDocumentPolicy) -> Self
 pub fn MetadataDocumentCache::put(Self, Client, cache_control? : String?, expires? : String?) -> Unit
 
-pub struct MetadataDocumentPolicy {
-  // private fields
-}
+type MetadataDocumentPolicy
 pub fn MetadataDocumentPolicy::default() -> Self
 pub fn MetadataDocumentPolicy::new(min_duration? : Int64, max_duration? : Int64, allow_fetch? : (String) -> Bool, allow_client? : (Client) -> Bool, clock? : () -> Int64) -> Result[Self, String]
 
@@ -1205,9 +1173,7 @@ pub(all) struct MtlsContext {
 }
 pub fn MtlsContext::new(String, authorized? : Bool, subject_dn? : String?) -> Self
 
-pub struct MtlsOptions {
-  // private fields
-}
+type MtlsOptions
 pub fn MtlsOptions::new(tls_client_auth? : Bool, self_signed_tls_client_auth? : Bool, get_certificate? : ((MtlsContext) -> String?)?, certificate_authorized? : ((MtlsContext) -> Bool)?, subject_matches? : ((MtlsContext, String, String) -> Bool)?) -> Self
 
 #derive(Eq, @debug.Debug, @json.ToJson)
@@ -1223,9 +1189,7 @@ pub(all) struct PolicyDecision {
   reasons : Array[InteractionReason]
 }
 
-pub struct Provider {
-  // private fields
-}
+type Provider
 pub fn Provider::accept_query_param_access_tokens(Self) -> Bool
 pub fn Provider::accepts_resource(Self, String) -> Bool
 pub fn Provider::acr_values(Self) -> Array[String]
@@ -1399,9 +1363,7 @@ pub struct ResourceServerInfo {
 }
 pub fn ResourceServerInfo::new(String, Array[String], format? : String, ttl? : Int64?, format_jwt? : ((@json.Json) -> Result[String, OAuthError])?) -> Result[Self, String]
 
-pub struct Routes {
-  // private fields
-}
+type Routes
 pub fn Routes::authorization(Self) -> String
 pub fn Routes::backchannel_authentication(Self) -> String
 pub fn Routes::challenge(Self) -> String
@@ -1420,9 +1382,7 @@ pub fn Routes::to_json(Self) -> @json.Json
 pub fn Routes::token(Self) -> String
 pub fn Routes::userinfo(Self) -> String
 
-pub struct ServerChallenge {
-  // private fields
-}
+type ServerChallenge
 pub fn ServerChallenge::check_challenge(Self, String, Int64) -> Bool
 pub fn ServerChallenge::new(Bytes, String) -> Result[Self, String]
 pub fn ServerChallenge::next_challenge(Self, Int64) -> String
@@ -1463,9 +1423,7 @@ pub fn Store::clear(Self, String) -> Unit
 pub fn Store::count(Self, String) -> Int32
 pub fn Store::has(Self, String) -> Bool
 
-pub struct Ttl {
-  // private fields
-}
+type Ttl
 pub fn Ttl::access_token(Self) -> Int64
 pub fn Ttl::authorization_code(Self) -> Int64
 pub fn Ttl::backchannel_authentication_request(Self) -> Int64

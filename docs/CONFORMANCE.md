@@ -2,18 +2,11 @@
 
 本文回答两个问题：**每个规范条款由哪条测试守住**，以及**哪些条款还没守**。它不是“已通过认证”的声明——本仓库没有第三方一致性认证，也尚未执行 OpenID Foundation 的 conformance suite（原因见 §4）。
 
-## 1. 目标 profile
+## 1. 阅读范围
 
-| 维度 | 取值 | 说明 |
-| --- | --- | --- |
-| 授权流程 | authorization code + PKCE（仅 S256） | 唯一受支持的授权类型组合 |
-| hybrid | `code id_token`、`code token`、`code id_token token` | 响应模式 fragment（默认）/ form_post / query（仅纯 code） |
-| grant | authorization_code、refresh_token、client_credentials、device_code、CIBA、token exchange、pre-authorized_code | 无 authorization_code 的 VCI 变体 |
-| 客户端认证 | none、client_secret_basic、client_secret_post、client_secret_jwt、private_key_jwt、tls_client_auth、attest_jwt_client_auth[_dpop] | 见 `client_auth_wbtest.mbt`、`s60_wbtest.mbt` |
-| 令牌 | ID Token = RS256 JWT；Access Token = RS256 JWT；Refresh Token = 不透明且每次轮换 | DPoP（ES256）可绑定 |
-| 扩展 | PAR（RFC 9126）、JAR（RFC 9101）、JARM、动态注册（RFC 7591/7592）、device（RFC 8628）、撤销/内省、RP 发起退出、back-channel logout、DPoP（RFC 9449）、mTLS 绑定、资源指示符（RFC 8707）、加密 ID Token、Attestation-Based Client Authentication、Client ID Metadata Document、扩展 grant/response mode | 无（JWE 已接入） |
+本文件保留逐条协议断言与测试名称，部分条目形成于早期阶段，不能用勾选或测试数推断整份规范已兼容。当前交付范围以 [CURRENT_IMPLEMENTATION.md](CURRENT_IMPLEMENTATION.md) 为准，未对齐项目见 [ROADMAP.md](ROADMAP.md)，实际结果见 [RELEASE_VERIFICATION.md](RELEASE_VERIFICATION.md)。
 
-**不做（本期边界）**：implicit 单独响应类型、VCI/credential 端点、CIBA ping/push 的实际投递（引擎给出 `CibaDelivery`，投递属宿主）、CIBA 的 `ping`/`push` 交付模式（只做 `poll`）、token exchange 的 `actor_token`/委托链与 JWT subject token。`prompt` 支持 `none`/`login`/`consent`，并把 `select_account` 按重新认证处理（没有账号选择页）；`max_age` 支持强制重认证；开启 `certificate_bound_access_tokens` 时 access/refresh token 会绑定到代理转发的客户端证书；JARM 的四种签名响应模式均已实现。逐条原因见 §4。
+本期核心为授权码 + PKCE。Hybrid、CIBA、JARM、JOSE、注册等已有后续实现和验证，不再沿用早期“只有 RS256”“不支持实际 ping 投递”等边界描述。默认 Access Token 为 opaque，演示可显式选择 JWT。尚未运行 OIDF 一致性认证。
 
 ## 2. 规范条款 → 测试
 
@@ -356,47 +349,22 @@
 
 见 [CONFORMANCE-NEGATIVE.md](CONFORMANCE-NEGATIVE.md)。
 
-## 4. 未覆盖项与原因
+## 4. 未对齐范围
 
-| 未覆盖项 | 原因 | 后续 |
-| --- | --- | --- |
-| JWE ID Token（`id_token_encrypted_response_alg`） | 已实现（S16/S19，见 §2.14）：`RSA-OAEP(-256)` 配 `A256GCM` 或 CBC-HMAC 三档 | — |
-| mdoc 的 `DeviceAuth`/`x5c` 与凭证状态列表 | 签发与校验到 issuer 为止：设备签名是钱包的、证书链与状态列表需要一套本部署没有的 PKI | 可扩展 |
-| JARM（`response_mode=jwt`） | 未要求客户端预注册 `authorization_signed_response_alg`，请求即声明支持 | 与上游的已知差异 |
-| CIBA 的 `ping`/`push` 交付的**投递** | 引擎已能产生要送的东西（`CibaDelivery`），但送出去属于宿主：参考宿主默认 `ciba_delivery_modes=["poll"]`，开启 ping/push 的部署必须自己实现带通知令牌的 POST（含重试/超时） | 宿主实现 |
-| token exchange 的 JWT subject token（`urn:ietf:params:oauth:token-type:jwt`） | 只接受本部署签发的 access token 作为主体/行动方；接受外部 JWT 需要一套独立的信任锚配置 | 可扩展 |
-| FAPI 的一致性认证 | `fapi` 开关只实现了引擎能自行判定的三条规则；PAR-only、响应模式限制、证书绑定 refresh token 属宿主策略；审计与认证需 OIDF 套件（Docker + Node） | 需外部流程 |
-| 自定义 CORS 中间件 / `clientBasedCORS` 回调 | 宿主固定实现上游默认规则（Origin 必须是 redirect origin），未提供应用层覆盖入口 | 可扩展（见 DIVERGENCES D-016） |
-| 第三方一致性认证 | 没有 OIDF 认证；未运行 conformance suite | 见 §5 |
+集中维护在 [ROADMAP.md](ROADMAP.md)，不在此重复一份容易过期的未实现表。特别注意：CIBA ping 实际投递、动态注册恢复、多算法 JOSE 等已由后续实现补齐代表性路径；不能将本文件的早期阶段记录当作最新源码状态。
 
 ## 5. 复现方式
 
-服务端全部证据由仓库内的 MoonBit 测试产生：
-
 ```sh
-moon fmt --check
-moon check --target native --deny-warn
-moon test --target native --deny-warn   # 381 项，含本文引用的全部断言
-moon build --target native --deny-warn
+moon update
+python -m pip install -r scripts/requirements-interop.txt
+python scripts/acceptance_check.py
 ```
 
-HTTP 层的独立客户端证据（需要 Python 3.12+，本次开发环境未执行，由 CI 覆盖）：
+工具链必须满足 moonc >= 1.0.0-rc3。core 分组包括完整 Native 单测和核心 HTTP，interop 包括全部外部互操作脚本，命令及结果记录在 `_build/acceptance/`。依赖与环境说明见 [USAGE.md](USAGE.md)。
 
-```sh
-python scripts/client_demo.py
-python scripts/restart_check.py
-python scripts/rp_flow_check.py
-python scripts/interop_authlib.py
-```
+OpenID Foundation conformance suite 属于另外的外部验证流程，目前未执行；不能根据本仓库单测或差分数宣称认证。
 
-上游 `certification/` 是“启动 OpenID Foundation conformance suite 的配置”，本身不含测试用例；要真正跑认证套件需要 Docker + Node（本仓库不引入 Node 运行时，只把它当外部验证工具）。步骤：
+## 6. 维护
 
-1. `moon build --target native` 后启动 `cmd/server`，由前置代理终止 TLS（套件要求 https issuer）；
-2. 以 `certification/oidc/plan.json` 模板生成 plan，填写 issuer、client 与登录页选择器（我们的登录表单字段为 `login`/`password`，与上游模板一致）；
-3. 在 conformance suite 中执行 `oidcc-basic-certification-test-plan`；`prompt` 相关用例当前会失败，对应 §4。
-
-## 6. 维护约定
-
-- 新增行为必须同时新增一条断言，并在 §2 或 §3 表格中登记；没有登记的测试视为不受本文保护。
-- 修复 §4 中任一项时，把对应行从 §4 移到 §2，并补一条负向用例到 §3。
-- 本文只描述仓库内真实执行的断言；外部脚本与 CI 结果单独标注，不混入 ✅。
+新增行为补针对性断言并按需登记。更新本表时核对真实测试名称和源码；外部测试、CI、历史基线分别记录，未执行的检查不标为通过。

@@ -6,8 +6,8 @@
 /// host usually passes it. Counting is deliberately the whole model — a metric
 /// without a name an operator recognises is noise, and a name without a decision
 /// behind it is worse.
-pub struct EventCounter {
-  priv counts : Map[String, Int64]
+struct EventCounter {
+  counts : Map[String, Int64]
 }
 
 ///|

@@ -9,48 +9,48 @@ pub(all) enum RegistrationInitialAccessMode {
 
 ///|
 /// Upstream v9.16.1 feature defaults. Optional extensions are opt-in.
-pub struct Features {
-  priv userinfo : Bool
-  priv introspection : Bool
-  priv revocation : Bool
-  priv device_flow : Bool
-  priv ciba : Bool
-  priv pushed_authorization_requests : Bool
+struct Features {
+  userinfo : Bool
+  introspection : Bool
+  revocation : Bool
+  device_flow : Bool
+  ciba : Bool
+  pushed_authorization_requests : Bool
   /// Upstream `features.pushedAuthorizationRequests.requirePushedAuthorizationRequests`:
   /// every client must use PAR for authorization requests.
-  priv require_pushed_authorization_requests : Bool
-  priv registration : Bool
-  priv registration_management : Bool
-  priv registration_rotate_access_token : Bool
-  priv registration_initial_access_token : RegistrationInitialAccessMode
-  priv registration_policies : Array[String]
-  priv rp_initiated_logout : Bool
-  priv backchannel_logout : Bool
-  priv jwt_userinfo : Bool
-  priv jwt_introspection : Bool
-  priv web_message_response_mode : Bool
-  priv attest_client_auth : Bool
-  priv client_id_metadata_document : Bool
-  priv openid4vci : Bool
-  priv claims_parameter : Bool
-  priv client_credentials : Bool
-  priv dev_interactions : Bool
-  priv dpop : Bool
-  priv encryption : Bool
-  priv fapi : Bool
+  require_pushed_authorization_requests : Bool
+  registration : Bool
+  registration_management : Bool
+  registration_rotate_access_token : Bool
+  registration_initial_access_token : RegistrationInitialAccessMode
+  registration_policies : Array[String]
+  rp_initiated_logout : Bool
+  backchannel_logout : Bool
+  jwt_userinfo : Bool
+  jwt_introspection : Bool
+  web_message_response_mode : Bool
+  attest_client_auth : Bool
+  client_id_metadata_document : Bool
+  openid4vci : Bool
+  claims_parameter : Bool
+  client_credentials : Bool
+  dev_interactions : Bool
+  dpop : Bool
+  encryption : Bool
+  fapi : Bool
   /// Selected FAPI profile when fapi is enabled (upstream `features.fapi.profile`).
-  priv fapi_profile : String?
-  priv jwt_response_modes : Bool
-  priv request_objects : Bool
+  fapi_profile : String?
+  jwt_response_modes : Bool
+  request_objects : Bool
   /// Upstream `features.requestObjects.requireSignedRequestObject`: every
   /// authorization request must be a signed request object.
-  priv require_signed_request_object : Bool
-  priv resource_indicators : Bool
-  priv rich_authorization_requests : Bool
-  priv rp_metadata_choices : Bool
-  priv external_signing_support : Bool
-  priv token_exchange : Bool
-  priv attest_additional_security_signal : String
+  require_signed_request_object : Bool
+  resource_indicators : Bool
+  rich_authorization_requests : Bool
+  rp_metadata_choices : Bool
+  external_signing_support : Bool
+  token_exchange : Bool
+  attest_additional_security_signal : String
 }
 
 ///|
