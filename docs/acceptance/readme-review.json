@@ -135,7 +135,29 @@
   },
   "package": {
     "version": "0.4.1",
-    "published": false
+    "published": true,
+    "publish_server_status": "200 OK",
+    "dry_run_exit_code": 0,
+    "published_source_commit": "260e8c2e10b3df3e9ff68cda31fa6c4fb0a40fbb",
+    "registry_install": {
+      "version": "0.4.1",
+      "local_path_override": false,
+      "native_check_passed": true,
+      "native_run_passed": true,
+      "stdout": [
+        "/token",
+        "opaque"
+      ]
+    },
+    "audit": {
+      "version": "0.4.1",
+      "implementation_files_compared": 239,
+      "differences": [],
+      "normalization": "CRLF to LF only",
+      "archive_entries": 273,
+      "archive_sha256": "d9a0fa381bbedcae05d6654525924b6843f7987ac00aab3b19e4140d17642296",
+      "passed": true
+    }
   },
   "ci": {
     "run_id": 52753301848,
