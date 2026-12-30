@@ -31,11 +31,37 @@ fn ciba_request_form(
     if ![
         "client_id", "scope", "login_hint", "login_hint_token", "id_token_hint",
         "binding_message", "request_context", "user_code", "requested_expiry", "client_notification_token",
-        "resource",
+        "nonce", "claims", "authorization_details", "resource",
       ].contains(key) {
       continue
     }
-    if key == "resource" {
+    if key == "authorization_details" {
+      match value {
+        String(text) => {
+          let parsed = @json.parse(text) catch {
+            _ =>
+              return Err(@oidc.OAuthError::{
+                error: "invalid_request",
+                error_description: "authorization_details must be a JSON array",
+              })
+          }
+          match parsed {
+            Array(_) => form.values[key] = text
+            _ =>
+              return Err(@oidc.OAuthError::{
+                error: "invalid_request",
+                error_description: "authorization_details must be a JSON array",
+              })
+          }
+        }
+        Array(items) => form.values[key] = Json::array(items).stringify()
+        _ =>
+          return Err(@oidc.OAuthError::{
+            error: "invalid_request",
+            error_description: "authorization_details must be a JSON array",
+          })
+      }
+    } else if key == "resource" {
       match value {
         String(resource) => form.resources.push(resource)
         Array(resources) =>
@@ -68,4 +94,20 @@ fn ciba_request_form(
     }
   }
   Ok(form)
+}
+
+///|
+/// Parse `authorization_details` from the validated CIBA form (the request
+/// object path already normalized it to a JSON string).
+fn ciba_authorization_details(fields : Form) -> Array[Json] {
+  match fields.get("authorization_details") {
+    None => []
+    Some(text) => {
+      let parsed = @json.parse(text) catch { _ => Json::array([]) }
+      match parsed {
+        Array(items) => items
+        _ => []
+      }
+    }
+  }
 }

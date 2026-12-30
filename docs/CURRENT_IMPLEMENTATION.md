@@ -6,7 +6,7 @@
 
 **31日验收接手优先读[独立交接书](DEADLINE_HANDOFF_2026-12-31.md)**：包含全部剩余工作包、源码入口、建议顺序、逐项完成标准、环境与最终验证命令。`3315eae`的[双平台CI已通过](https://github.com/xiaobai718-ab/moon-oidc/actions/runs/52552100841)，该提交修复Windows日志编码，不改变协议实现。
 
-最新本地完整验证（代码`0dd1429`）：fmt/check/build通过，Native **545/545**通过；全部11个签名/HTTP/第三方客户端验证脚本通过，另有126组合请求加密矩阵通过。真实双边为**75/77**观测一致，两项为JWKS密钥数量和类型库存。见[验证摘要](parity/latest-verification.json)及[双边差异摘要](parity/latest-bilateral-summary.json)。这些是已执行测试的范围，不代表完整上游或OIDF认证。
+历史完整验证（代码`0dd1429`）：fmt/check/build通过，Native **545/545**通过；全部11个签名/HTTP/第三方客户端验证脚本通过，另有126组合请求加密矩阵通过。真实双边为**75/77**观测一致，两项为JWKS密钥数量和类型库存。见[验证摘要](parity/latest-verification.json)及[双边差异摘要](parity/latest-bilateral-summary.json)。这些是已执行测试的范围，不代表完整上游或OIDF认证。**本轮工作包C/D/E/F本地分片**（未推送）已通过fmt/check/build/能力报告检查及Native **576/576**，详见[PORTING_WORKLOG.md](PORTING_WORKLOG.md)尾部；完整HTTP脚本、双边差分与远端CI尚未在本轮重跑。
 
 ## 本批补齐的实现
 
@@ -30,10 +30,10 @@ P-521跨库坐标编码兼容采用[本地JWE兼容包](../vendor/jwe/README.md)
 
 1. **标准客户端schema与默认值（工作包A已落地，仍可继续对齐细节）**：已改为上游默认`client_secret_basic`/`["code"]`，区分省略与显式`[]`的`response_types`，实现`require_signed_request_object`/`require_pushed_authorization_requests`/`request_object_encryption_alg,enc`/`dpop_bound_access_tokens`/`tls_client_certificate_bound_access_tokens`及其feature开关、clientDefaults、交叉校验、注册/更新/回显/恢复、授权/PAR/token端点强制执行和Discovery；演示/测试已显式配置。仍待逐项核对剩余客户端schema细节（如`use_mtls_endpoint_aliases`、全部redirect URI/application_type分支），不表示为完整schema替代。
 2. **部署JWKS和JOSE剩余能力（工作包B基础已落地）**：配置/程序化注入私有JWKS（RSA/EC/OKP严格校验、公钥剥离、按alg/kid/use/曲线选键、签名与请求解密共享库存）、外部签名回调边界及失败传播、发行方密钥能力并入有效算法列表和Discovery已实现；X25519、可选ML-DSA等算法支持、完整异步/外部密钥生命周期、相同显式JWKS下的双边库存对比仍待完成；CLI在配置JWKS时仍保留原持久密钥文件fallback，需继续整合。
-3. **FAPI与全部功能开关**：FAPI目前是简化布尔策略，不代表完整1.0 Final/2.0 profile；features.fapi与Provider.fapi仍需统一。encryption等功能关闭后所有客户端元数据、路径及关联成员需逐项核对。
-4. **模型、Adapter、会话**：完整公开模型/异步Adapter生命周期、InitialAccessToken真实模型、findByUid/userCode/consume/revoke/TTL等；会话稳定UID与浏览器标识轮换、touch、客户端授权关联未完全对齐。现Store/JSON snapshot不能替代完整Adapter等价接口。
-5. **CIBA完整结果与上下文**：nonce/claims/RAR/认证绑定、Grant式结果、事件参数/顺序和全部错误路径。已有实际通知流程不代表整个CIBA完成。
-6. **宿主边界**：fetch连接后实际地址策略、请求上下文与响应流限额；异步账户查找/claims的完整等价边界；全部事件及失败处理。
+3. **FAPI与全部功能开关（工作包E核心已落地）**：支持 `fapi.profile` 的 `1.0 Final`/`2.0` 校验与配置解析，统一 Provider/fapiProfile；2.0禁止公共客户端与省略redirect_uri、客户端断言audience必须为issuer；1.0 Final要求nonce/state、PAR需PKCE、拒绝非JWT响应模式、请求对象nbf/exp≤3600；`Features::all_enabled()`和demo显式关闭fapi，演示OIDC不被迫成为受限部署；新增`fapi_profile_wbtest.mbt` 4项。仍待OIDF计划与更多profile细节，不宣传已认证。
+4. **模型、Adapter、会话（工作包C核心分片已落地）**：新增真实`InitialAccessToken`模型与policies校验、查找/过期/撤销、snapshot恢复、注册入口静态/Adapter-backed门禁与策略执行/事件，保留`MOON_OIDC_INITIAL_ACCESS_TOKEN`等价部署；Session拆分稳定`uid`与可轮换浏览器标识，支持`reset_session_identifier`/`touch_session`、客户端`authorizations`（sid/grantId）、transient与退出关联、uid/alias索引恢复与单客户端退出轮换；新增按model-name分隔的异步Adapter契约、内存TTL/索引/原子consume/revokeByGrantId/snapshot及会挂起的测试Adapter，Session/AuthorizationCode/RefreshToken/AccessToken已由宿主授权/登录/换码/刷新路径调用。**仍未完成**：其余模型（Device/CIBA/Interaction/Client/InitialAccessToken异步等）尚未全部通过异步Adapter路径接入，宿主CLI配置注入Adapter仍仅Provider API。
+5. **CIBA完整结果与上下文（工作包D核心已落地）**：nonce/claims/RAR贯穿保存、审批、轮询、ID Token与Access Token；审批可按真实授权缩小scope/resources，拒绝扩大（显式rar结果选项保留上游`backchannelResult`语义）；拒绝未获openid；acr/amr/authTime/sessionUid/sid映射及3项上下文回归。仍待Grant对象式结果、全部事件参数/顺序与所有错误路径。
+6. **宿主边界**：原生注册/元数据/fetch回退路径改为`get_stream`读取时执行字节限额（不再返回后检查），保留FetchAdapter超时/状态/重定向约束；新增InitialAccessToken与注册/管理令牌生命周期事件。仍待异步账户查找/claims的完整等价边界、fetch连接后实际地址策略与全部事件。
 7. **实验功能与一致性**：逐项固定OID4VCI/attestation/RAR等草案版本、完成回调/模型及错误场景；在相同显式配置下完整双边验证，运行适用OIDF计划。尚未做OIDF认证，不能宣传已认证或完整兼容。
 
 ## 本地验证与推送

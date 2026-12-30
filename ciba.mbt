@@ -57,6 +57,10 @@ priv struct CibaRequest {
   amr : Array[String]
   session_uid : String?
   rar : Array[Json]
+  nonce : String?
+  claims : String?
+  approved_scopes : Array[String]
+  approved_resources : Array[String]
 }
 
 ///|
@@ -101,6 +105,22 @@ fn ciba_entry(request : CibaRequest) -> Json {
   }
   if !request.rar.is_empty() {
     fields["rar"] = Json::array(request.rar)
+  }
+  if request.nonce is Some(nonce) {
+    fields["nonce"] = Json::string(nonce)
+  }
+  if request.claims is Some(claims) {
+    fields["claims"] = Json::string(claims)
+  }
+  if !request.approved_scopes.is_empty() {
+    fields["approved_scopes"] = Json::array(
+      request.approved_scopes.map(Json::string),
+    )
+  }
+  if !request.approved_resources.is_empty() {
+    fields["approved_resources"] = Json::array(
+      request.approved_resources.map(Json::string),
+    )
   }
   write_resources(fields, request.resources)
   Json::object(fields)
@@ -169,6 +189,34 @@ fn ciba_restore(json : Json) -> CibaRequest? {
     { "rar": Array(items), .. } => items
     _ => []
   }
+  let nonce = match json {
+    { "nonce": String(value), .. } => Some(value)
+    _ => None
+  }
+  let claims = match json {
+    { "claims": String(value), .. } => Some(value)
+    _ => None
+  }
+  let string_list = fn(json : Json, name : String) -> Array[String] {
+    match json {
+      Object(fields) =>
+        match fields.get(name) {
+          Some(Array(items)) => {
+            let values : Array[String] = []
+            for item in items {
+              if item is String(value) {
+                values.push(value)
+              }
+            }
+            values
+          }
+          _ => []
+        }
+      _ => []
+    }
+  }
+  let approved_scopes = string_list(json, "approved_scopes")
+  let approved_resources = string_list(json, "approved_resources")
   Some({
     account_id: match json {
       { "account_id": String(id), .. } => Some(id)
@@ -190,6 +238,10 @@ fn ciba_restore(json : Json) -> CibaRequest? {
     amr,
     session_uid,
     rar,
+    nonce,
+    claims,
+    approved_scopes,
+    approved_resources,
   })
 }
 
@@ -223,6 +275,9 @@ pub fn AuthorizationServer::backchannel_authenticate(
   binding_message~ : String? = None,
   requested_expiry~ : Int64? = None,
   client_notification_token~ : String? = None,
+  nonce~ : String? = None,
+  claims~ : String? = None,
+  authorization_details~ : Array[Json] = [],
   resources~ : Array[String] = [],
 ) -> Result[Json, OAuthError] {
   let client = match self.provider.client(client_id) {
@@ -243,6 +298,23 @@ pub fn AuthorizationServer::backchannel_authenticate(
   }
   let scopes = match oauth_scopes(client, scope) {
     Ok(scopes) => scopes
+    Err(error) => return Err(error)
+  }
+  let claims = if self.provider.features().claims_parameter() {
+    match claims {
+      Some(raw) =>
+        match parse_claims_parameter(raw) {
+          Ok(_) => Some(raw)
+          Err(error) => return Err(error)
+        }
+      None => None
+    }
+  } else {
+    None
+  }
+  let rar = match
+    self.provider.validate_authorization_details(authorization_details) {
+    Ok(details) => details
     Err(error) => return Err(error)
   }
   guard login_hint is Some(hint) && !hint.trim().is_empty() else {
@@ -334,7 +406,11 @@ pub fn AuthorizationServer::backchannel_authenticate(
     acr: None,
     amr: [],
     session_uid: None,
-    rar: [],
+    rar,
+    nonce,
+    claims,
+    approved_scopes: [],
+    approved_resources: [],
   }
   (self.store.put)(ciba_key(auth_req_id), ciba_entry(request))
   Ok({
@@ -391,6 +467,8 @@ pub fn AuthorizationServer::ciba_approve(
   amr~ : Array[String] = [],
   session_uid~ : String? = None,
   rar~ : Array[Json] = [],
+  scopes~ : Array[String] = [],
+  resources~ : Array[String] = [],
 ) -> Result[CibaDelivery, OAuthError] {
   let request = match (self.store.get)(ciba_key(auth_req_id)) {
     Some(record) =>
@@ -428,6 +506,47 @@ pub fn AuthorizationServer::ciba_approve(
       ),
     )
   }
+  // The approval result may narrow the requested grant but never expand it.
+  let approved_scopes = if scopes.is_empty() {
+    request.scopes.copy()
+  } else {
+    guard scopes.all(scope => request.scopes.contains(scope)) else {
+      return Err(
+        oauth_error(
+          "invalid_request", "Approved scope cannot expand the request",
+        ),
+      )
+    }
+    scopes.copy()
+  }
+  let approved_resources = if resources.is_empty() {
+    request.resources.copy()
+  } else {
+    guard resources.all(resource => request.resources.contains(resource)) else {
+      return Err(
+        oauth_error(
+          "invalid_request", "Approved resources cannot expand the request",
+        ),
+      )
+    }
+    resources.copy()
+  }
+  let approved_rar = if rar.is_empty() {
+    request.rar.copy()
+  } else if request.rar.is_empty() {
+    // Explicit result option, matching upstream `backchannelResult(..., { rar })`.
+    rar.copy()
+  } else {
+    let requested = request.rar.map(detail => detail.stringify())
+    guard rar.all(detail => requested.contains(detail.stringify())) else {
+      return Err(
+        oauth_error(
+          "invalid_request", "Approved authorization details cannot expand the request",
+        ),
+      )
+    }
+    rar.copy()
+  }
   let updated = if consent {
     {
       ..request,
@@ -437,7 +556,9 @@ pub fn AuthorizationServer::ciba_approve(
       acr,
       amr: amr.copy(),
       session_uid,
-      rar: rar.copy(),
+      rar: approved_rar,
+      approved_scopes,
+      approved_resources,
     }
   } else {
     { ..request, status: "denied", subject: None, auth_time: None, }
@@ -479,11 +600,13 @@ pub fn AuthorizationServer::ciba_approve(
         request.scopes,
         None,
         None,
-        request.resources,
+        approved_resources,
         acr=updated.acr,
         amr=updated.amr,
         sid=updated.session_uid,
         rar=updated.rar,
+        nonce=updated.nonce,
+        requested_claims=updated.claims,
       ) {
       Ok(tokens) => tokens
       Err(error) => return Err(error)
@@ -623,20 +746,44 @@ pub fn AuthorizationServer::ciba_token(
           oauth_error("temporarily_unavailable", "Too many active grants"),
         )
       }
+      let effective_scopes = if current.approved_scopes.is_empty() {
+        current.scopes.copy()
+      } else {
+        current.approved_scopes.copy()
+      }
+      let effective_resources = if current.approved_resources.is_empty() {
+        current.resources.copy()
+      } else {
+        current.approved_resources.copy()
+      }
+      // Upstream grants/ciba.js: if the request asked for openid but the
+      // resulting grant does not include it, the token endpoint answers
+      // access_denied instead of issuing tokens without an ID Token.
+      if current.scopes.contains("openid") &&
+        !effective_scopes.contains("openid") {
+        (self.store.delete)(ciba_key(auth_req_id))
+        return Err(
+          oauth_error(
+            "access_denied", "The granted scope does not include openid",
+          ),
+        )
+      }
       (self.store.delete)(ciba_key(auth_req_id))
       self.issue_grant_tokens(
         client_id,
         subject,
         auth_time,
-        current.scopes,
+        effective_scopes,
         dpop_jkt,
         self.bound_cert(mtls_cert),
-        current.resources,
+        effective_resources,
         requested_resources=resources,
         acr=current.acr,
         amr=current.amr,
         sid=current.session_uid,
         rar=current.rar,
+        nonce=current.nonce,
+        requested_claims=current.claims,
       )
     }
   }

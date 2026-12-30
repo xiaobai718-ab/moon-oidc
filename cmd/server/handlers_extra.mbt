@@ -151,6 +151,23 @@ async fn handle_authorization_branch(
     }
     None => (browser, None)
   }
+  let session = match session {
+    Some(sid) =>
+      match engine.touch_session_adapter(sid) {
+        Ok(Some(session)) => Some(session.sid)
+        Ok(None) => Some(sid)
+        Err(reason) => {
+          send_json_with_headers(
+            conn,
+            500,
+            { "error": "server_error", "error_description": reason },
+            cors_headers,
+          )
+          return
+        }
+      }
+    None => None
+  }
   let pushed = fields.get("request_uri") is Some(_)
   let request_object = fields.get("request") is Some(_)
   match
@@ -163,6 +180,18 @@ async fn handle_authorization_branch(
     Ok(@oidc.Denied(response)) =>
       send_authorization_response(conn, response, provider=Some(provider))
     Ok(@oidc.CodeIssued(response)) => {
+      match engine.mirror_authorization_response(response) {
+        Ok(_) => ()
+        Err(reason) => {
+          send_json_with_headers(
+            conn,
+            500,
+            { "error": "server_error", "error_description": reason },
+            cors_headers,
+          )
+          return
+        }
+      }
       // A code or front-channel token issued without a prompt must be
       // durable before the redirect, for the same reason as /login.
       persist_state(engine, state_path)
@@ -555,6 +584,7 @@ async fn handle_login_branch(
   }
   let logout = logout_requested(fields)
   let mut clear_cookie : String? = None
+  let mut refreshed_cookie : String? = None
   if logout {
     let session_ids : Array[String] = []
     match pending.sid {
@@ -600,6 +630,17 @@ async fn handle_login_branch(
     match subject {
       Some(subject) => {
         ignore(engine.revoke_client_grants(client_id, subject))
+        match session_id {
+          Some(sid) =>
+            match engine.logout_session_client(sid, client_id) {
+              Some(updated) =>
+                refreshed_cookie = Some(
+                  session_cookie_name + "=" + updated.sid + session_cookie_flags,
+                )
+              None => ()
+            }
+          None => ()
+        }
         persist_state(engine, state_path)
       }
       None => ()
@@ -634,6 +675,10 @@ async fn handle_login_branch(
     "Referrer-Policy": "no-referrer",
   }
   match clear_cookie {
+    Some(value) => headers["Set-Cookie"] = value
+    None => ()
+  }
+  match refreshed_cookie {
     Some(value) => headers["Set-Cookie"] = value
     None => ()
   }
@@ -790,7 +835,18 @@ async fn handle_token_branch(
       header_subject,
       attestation~,
     )
-    let ticket = engine.consume(required(fields, "code"))
+    let ticket = match engine.consume_code_adapter(required(fields, "code")) {
+      Ok(ticket) => ticket
+      Err(reason) => {
+        send_json_with_headers(
+          conn,
+          500,
+          { "error": "server_error", "error_description": reason },
+          cors_headers,
+        )
+        return
+      }
+    }
     // The code must be durably gone before any token is issued, so a
     // crash between the two phases loses the code instead of
     // resurrecting it. A failed persist aborts with a 500 and issues
@@ -826,7 +882,16 @@ async fn handle_token_branch(
           ) {
           Ok(tokens) => {
             persist_state(engine, state_path)
-            respond(conn, 200, tokens)
+            match engine.mirror_tokens_adapter(tokens) {
+              Ok(_) => respond(conn, 200, tokens)
+              Err(reason) =>
+                send_json_with_headers(
+                  conn,
+                  500,
+                  { "error": "server_error", "error_description": reason },
+                  cors_headers,
+                )
+            }
           }
           Err(e) =>
             respond_error_with_event(
@@ -853,8 +918,28 @@ async fn handle_token_branch(
       header_subject,
       attestation~,
     )
+    let refresh_token = required(fields, "refresh_token")
+    match engine.check_refresh_adapter(refresh_token) {
+      Ok(true) => ()
+      Ok(false) => {
+        respond(conn, 400, {
+          "error": "invalid_grant",
+          "error_description": "Invalid, expired or already consumed refresh token",
+        })
+        return
+      }
+      Err(reason) => {
+        send_json_with_headers(
+          conn,
+          500,
+          { "error": "server_error", "error_description": reason },
+          cors_headers,
+        )
+        return
+      }
+    }
     let result = engine.refresh(
-      required(fields, "refresh_token"),
+      refresh_token,
       client_id,
       client_secret~,
       client_assertion~,
@@ -873,7 +958,17 @@ async fn handle_token_branch(
     // replay revokes the family), so persist either way.
     persist_state(engine, state_path)
     match result {
-      Ok(tokens) => respond(conn, 200, tokens)
+      Ok(tokens) =>
+        match engine.mirror_tokens_adapter(tokens) {
+          Ok(_) => respond(conn, 200, tokens)
+          Err(reason) =>
+            send_json_with_headers(
+              conn,
+              500,
+              { "error": "server_error", "error_description": reason },
+              cors_headers,
+            )
+        }
       Err(e) =>
         respond_error_with_event(
           provider,

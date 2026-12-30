@@ -10,6 +10,36 @@ import {
 // Values
 pub fn active_key(Array[KeyRecord]) -> KeyRecord?
 
+pub let adapter_model_access_token : String
+
+pub let adapter_model_authorization_code : String
+
+pub let adapter_model_backchannel_authentication_request : String
+
+pub let adapter_model_client : String
+
+pub let adapter_model_client_credentials : String
+
+pub let adapter_model_device_code : String
+
+pub let adapter_model_grant : String
+
+pub let adapter_model_initial_access_token : String
+
+pub let adapter_model_interaction : String
+
+pub let adapter_model_pre_authorized_code : String
+
+pub let adapter_model_pushed_authorization_request : String
+
+pub let adapter_model_refresh_token : String
+
+pub let adapter_model_registration_access_token : String
+
+pub let adapter_model_replay_detection : String
+
+pub let adapter_model_session : String
+
 pub let agreement_curve : String
 
 pub fn apply_journal(Store, Array[JournalOp]) -> Unit
@@ -18,7 +48,7 @@ pub fn attestation_subject(String) -> String?
 
 pub fn authorization_details_grant(Array[@json.Json], String) -> Bool
 
-pub fn authorization_request_from_request_object(Client, String, String, Int64, allowed_algs? : Array[String], extra_params? : Array[String], clock_tolerance? : Int64) -> Result[AuthorizationRequest, OAuthError]
+pub fn authorization_request_from_request_object(Client, String, String, Int64, allowed_algs? : Array[String], extra_params? : Array[String], clock_tolerance? : Int64, fapi_profile? : String?) -> Result[AuthorizationRequest, OAuthError]
 
 pub fn cached_store(Store, Store) -> Store
 
@@ -59,6 +89,8 @@ pub let client_auth_secret_jwt : String
 pub let client_auth_tls : String
 
 pub fn client_metadata_needs_secret(@json.Json, String) -> Bool
+
+pub fn constant_time_string_equal(String, String) -> Bool
 
 pub let credential_format_jwt_vc : String
 
@@ -117,6 +149,8 @@ pub let grant_type_pre_authorized_code : String
 pub let grant_type_token_exchange : String
 
 pub fn hash_password(String, Bytes, iterations? : Int32) -> String
+
+pub let initial_access_token_lifetime : Int64
 
 pub fn introspection_signing_alg_values() -> Array[String]
 
@@ -333,6 +367,14 @@ pub fn AccountStore::new(Array[Account]) -> Result[Self, ConfigError]
 pub fn AccountStore::resolve_claims(Self, AccountClaimsContext) -> Map[String, @json.Json]?
 pub fn AccountStore::resolve_login_hint(Self, String) -> Account?
 
+pub struct AdapterSpace {
+  // private fields
+}
+pub fn AdapterSpace::factory(Self, () -> Int64) -> (String) -> AsyncAdapter
+pub fn AdapterSpace::new() -> Self
+pub fn AdapterSpace::restore(Self, @json.Json) -> Result[Unit, String]
+pub fn AdapterSpace::snapshot(Self) -> @json.Json
+
 pub(all) struct AgreementKey {
   kid : String
   curve : String
@@ -352,6 +394,17 @@ pub struct AppConfig {
 }
 pub fn AppConfig::accounts(Self) -> AccountStore
 pub fn AppConfig::provider(Self) -> Provider
+
+pub(all) struct AsyncAdapter {
+  model : String
+  upsert : async (String, @json.Json, Int32?) -> Result[Unit, String]
+  find : async (String) -> Result[@json.Json?, String]
+  find_by_uid : async (String) -> Result[@json.Json?, String]
+  find_by_user_code : async (String) -> Result[@json.Json?, String]
+  consume : async (String) -> Result[Unit, String]
+  destroy : async (String) -> Result[Unit, String]
+  revoke_by_grant_id : async (String) -> Result[Unit, String]
+}
 
 pub(all) struct AuthorizationCodeEntity {
   code : String
@@ -420,18 +473,20 @@ pub fn AuthorizationServer::abort_interaction(Self, String, String) -> Result[Au
 pub fn AuthorizationServer::access_token_client_id(Self, String) -> String?
 pub fn AuthorizationServer::approve(Self, String, String, consent~ : Bool, acr? : String?, amr? : Array[String]) -> Result[AuthorizationResponse, OAuthError]
 pub fn AuthorizationServer::authorize(Self, AuthorizationRequest, String, String?, claims? : String?, pushed? : Bool, request_object? : Bool) -> Result[AuthorizationOutcome, AuthorizationFailure]
-pub fn AuthorizationServer::backchannel_authenticate(Self, String, String?, login_hint? : String?, binding_message? : String?, requested_expiry? : Int64?, client_notification_token? : String?, resources? : Array[String]) -> Result[@json.Json, OAuthError]
-pub async fn AuthorizationServer::backchannel_authenticate_async(Self, String, String?, login_hint? : String?, login_hint_token? : String?, id_token_hint? : String?, binding_message? : String?, requested_expiry? : Int64?, client_notification_token? : String?, request_context? : String?, user_code? : String?, resources? : Array[String]) -> Result[@json.Json, OAuthError]
+pub fn AuthorizationServer::backchannel_authenticate(Self, String, String?, login_hint? : String?, binding_message? : String?, requested_expiry? : Int64?, client_notification_token? : String?, nonce? : String?, claims? : String?, authorization_details? : Array[@json.Json], resources? : Array[String]) -> Result[@json.Json, OAuthError]
+pub async fn AuthorizationServer::backchannel_authenticate_async(Self, String, String?, login_hint? : String?, login_hint_token? : String?, id_token_hint? : String?, binding_message? : String?, requested_expiry? : Int64?, client_notification_token? : String?, request_context? : String?, user_code? : String?, nonce? : String?, claims? : String?, authorization_details? : Array[@json.Json], resources? : Array[String]) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::begin(Self, AuthorizationRequest, String, claims? : String?) -> Result[String, OAuthError]
 pub fn AuthorizationServer::begin_session(Self, AuthorizationRequest, String, String?, claims? : String?) -> Result[AuthorizationOutcome, OAuthError]
-pub fn AuthorizationServer::ciba_approve(Self, String, String, Int64, consent~ : Bool, acr? : String?, amr? : Array[String], session_uid? : String?, rar? : Array[@json.Json]) -> Result[CibaDelivery, OAuthError]
-pub async fn AuthorizationServer::ciba_approve_async(Self, String, String, Int64, consent~ : Bool, acr? : String?, amr? : Array[String], session_uid? : String?) -> Result[CibaDelivery, OAuthError]
+pub async fn AuthorizationServer::check_refresh_adapter(Self, String) -> Result[Bool, String]
+pub fn AuthorizationServer::ciba_approve(Self, String, String, Int64, consent~ : Bool, acr? : String?, amr? : Array[String], session_uid? : String?, rar? : Array[@json.Json], scopes? : Array[String], resources? : Array[String]) -> Result[CibaDelivery, OAuthError]
+pub async fn AuthorizationServer::ciba_approve_async(Self, String, String, Int64, consent~ : Bool, acr? : String?, amr? : Array[String], session_uid? : String?, rar? : Array[@json.Json], scopes? : Array[String], resources? : Array[String]) -> Result[CibaDelivery, OAuthError]
 pub fn AuthorizationServer::ciba_info(Self, String) -> @json.Json?
 pub fn AuthorizationServer::ciba_token(Self, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, tls_context? : MtlsContext?, attestation? : String?, attestation_pop? : String?, dpop_proof? : String?, dpop_jkt? : String?, mtls_cert? : String?, resources? : Array[String]) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::client_credentials(Self, String, String?, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, tls_context? : MtlsContext?, attestation? : String?, attestation_pop? : String?, dpop_proof? : String?, dpop_jkt? : String?, mtls_cert? : String?, resources? : Array[String]) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::close_session(Self, String) -> Unit
 pub fn AuthorizationServer::consent_grant(Self, String) -> ConsentGrant?
 pub fn AuthorizationServer::consume(Self, String) -> CodeTicket?
+pub async fn AuthorizationServer::consume_code_adapter(Self, String) -> Result[CodeTicket?, String]
 pub fn AuthorizationServer::consume_pushed_authorization(Self, String, String?) -> Result[AuthorizationRequest, OAuthError]
 pub fn AuthorizationServer::credential_offer(Self, String, String, expires? : Int64) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::credential_offer_at(Self, String) -> Result[@json.Json, OAuthError]
@@ -439,14 +494,17 @@ pub fn AuthorizationServer::credential_offer_uri(Self, String, String, expires? 
 pub fn AuthorizationServer::defer_credential(Self, String, @json.Json, dpop_jkt? : String?, mtls_cert? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::deferred_credential(Self, String, String, dpop_jkt? : String?, mtls_cert? : String?) -> Result[DeferredOutcome, OAuthError]
 pub async fn AuthorizationServer::deliver_ciba_notification(Self, String) -> Result[Bool, OAuthError]
+pub fn AuthorizationServer::destroy_initial_access_token(Self, String) -> Bool
 pub fn AuthorizationServer::device_approve(Self, String, String, Int64, consent~ : Bool) -> Result[Unit, OAuthError]
 pub fn AuthorizationServer::device_authorize(Self, String, String?, resources? : Array[String]) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::device_info(Self, String) -> DeviceAuthorization?
 pub fn AuthorizationServer::device_token(Self, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, tls_context? : MtlsContext?, attestation? : String?, attestation_pop? : String?, dpop_proof? : String?, dpop_jkt? : String?, mtls_cert? : String?, resources? : Array[String]) -> Result[@json.Json, OAuthError]
+pub fn AuthorizationServer::ensure_session_authorization(Self, String, String, grant_id? : String?) -> SessionAuthorization?
 pub fn AuthorizationServer::exchange(Self, String, String, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, tls_context? : MtlsContext?, attestation? : String?, attestation_pop? : String?, dpop_proof? : String?, dpop_jkt? : String?, mtls_cert? : String?, resources? : Array[String]) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::find_access_token(Self, String) -> AccessTokenEntity?
 pub fn AuthorizationServer::find_authorization_code(Self, String) -> AuthorizationCodeEntity?
 pub fn AuthorizationServer::find_grant(Self, String) -> GrantEntity?
+pub fn AuthorizationServer::find_initial_access_token(Self, String, ignore_expiration? : Bool) -> Result[InitialAccessToken?, String]
 pub fn AuthorizationServer::find_refresh_token(Self, String) -> RefreshTokenEntity?
 pub fn AuthorizationServer::interaction_details(Self, String, String) -> Result[InteractionDetails, OAuthError]
 pub fn AuthorizationServer::interaction_finished(Self, String, String, InteractionResult, merge_with_last_submission? : Bool, session_id? : String?) -> Result[AuthorizationResponse, OAuthError]
@@ -460,8 +518,15 @@ pub fn AuthorizationServer::introspect_response(Self, String, String, accept_jwt
 pub fn AuthorizationServer::issue_credential(Self, String, @json.Json, dpop_jkt? : String?, mtls_cert? : String?, holder? : Map[String, @json.Json]?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::issue_vci_nonce(Self) -> String
 pub fn AuthorizationServer::list_grants(Self) -> Array[GrantEntity]
+pub fn AuthorizationServer::list_initial_access_tokens(Self) -> Array[InitialAccessToken]
 pub fn AuthorizationServer::login(Self, String, String, String?, consent~ : Bool, session_id? : String?, acr? : String?, amr? : Array[String], auth_time? : Int64?) -> Result[AuthorizationResponse, OAuthError]
+pub fn AuthorizationServer::logout_session_client(Self, String, String) -> Session?
 pub fn AuthorizationServer::logout_token(Self, String, String, String) -> Result[String, OAuthError]
+pub async fn AuthorizationServer::mirror_access_token(Self, String) -> Result[Unit, String]
+pub async fn AuthorizationServer::mirror_authorization_code(Self, String) -> Result[Unit, String]
+pub async fn AuthorizationServer::mirror_authorization_response(Self, AuthorizationResponse) -> Result[Unit, String]
+pub async fn AuthorizationServer::mirror_refresh_token(Self, String) -> Result[Unit, String]
+pub async fn AuthorizationServer::mirror_tokens_adapter(Self, @json.Json) -> Result[Unit, String]
 pub fn AuthorizationServer::new(Provider, accounts~ : AccountStore, clock~ : () -> Int64, random~ : () -> String, sign~ : (@json.Json) -> String, store? : Store, request_decrypt? : ((String) -> Result[String, String])?, observe? : ((String) -> Unit)?, mdoc_sign? : ((Bytes) -> Bytes)?, interaction_checks? : Array[InteractionCheck], interaction_policy? : Array[InteractionPrompt]) -> Self
 pub fn AuthorizationServer::new_grant(Self, String, String) -> Result[ConsentGrant, OAuthError]
 pub fn AuthorizationServer::open_request_object(Self, String, client_id? : String?) -> Result[String, OAuthError]
@@ -471,13 +536,18 @@ pub fn AuthorizationServer::push_authorization(Self, AuthorizationRequest, Strin
 pub fn AuthorizationServer::redeem(Self, CodeTicket, String, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, tls_context? : MtlsContext?, attestation? : String?, attestation_pop? : String?, dpop_proof? : String?, dpop_jkt? : String?, mtls_cert? : String?, resources? : Array[String]) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::refresh(Self, String, String, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, tls_context? : MtlsContext?, attestation? : String?, attestation_pop? : String?, dpop_proof? : String?, dpop_jkt? : String?, mtls_cert? : String?, resources? : Array[String], scope? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::release_deferred(Self, String) -> Bool
+pub fn AuthorizationServer::reset_session_identifier(Self, String) -> Session?
 pub fn AuthorizationServer::restore(Self, @json.Json) -> Result[Unit, String]
 pub async fn AuthorizationServer::retry_ciba_notifications(Self, limit? : Int32) -> Int32
 pub fn AuthorizationServer::revoke(Self, String, String) -> Unit
 pub fn AuthorizationServer::revoke_client_grants(Self, String, String) -> Bool
 pub fn AuthorizationServer::revoke_grant(Self, String) -> Bool
 pub fn AuthorizationServer::save_grant(Self, ConsentGrant) -> Result[String, OAuthError]
+pub fn AuthorizationServer::save_initial_access_token(Self, policies? : Array[String]?, ttl? : Int64?) -> Result[InitialAccessToken, String]
+pub async fn AuthorizationServer::save_session_adapter(Self, String) -> Result[Unit, String]
 pub fn AuthorizationServer::session(Self, String) -> Session?
+pub fn AuthorizationServer::session_authorization(Self, String, String) -> SessionAuthorization?
+pub fn AuthorizationServer::session_by_uid(Self, String) -> Session?
 pub fn AuthorizationServer::set_access_token_signer(Self, (@json.Json) -> String) -> Unit
 pub fn AuthorizationServer::set_ciba_hooks(Self, CibaHooks) -> Unit
 pub fn AuthorizationServer::set_interaction_checks(Self, Array[InteractionCheck]) -> Unit
@@ -487,6 +557,8 @@ pub fn AuthorizationServer::set_jose_signer(Self, (@json.Json, String, String?) 
 pub fn AuthorizationServer::set_response_signer(Self, (@json.Json) -> String) -> Unit
 pub fn AuthorizationServer::snapshot(Self) -> @json.Json
 pub fn AuthorizationServer::token_exchange(Self, String, String, String, requested_token_type? : String?, scope? : String?, audience? : String?, actor_token? : String?, actor_token_type? : String?, client_secret? : String?, client_assertion? : String?, client_assertion_type? : String?, tls_client_subject? : String?, tls_context? : MtlsContext?, attestation? : String?, attestation_pop? : String?, dpop_proof? : String?, dpop_jkt? : String?, mtls_cert? : String?) -> Result[@json.Json, OAuthError]
+pub fn AuthorizationServer::touch_session(Self, String) -> Session?
+pub async fn AuthorizationServer::touch_session_adapter(Self, String) -> Result[Session?, String]
 pub fn AuthorizationServer::userinfo(Self, String, dpop_jkt? : String?, mtls_cert? : String?, scope? : String?, claims? : String?) -> Result[@json.Json, OAuthError]
 pub fn AuthorizationServer::userinfo_response(Self, String, dpop_jkt? : String?, mtls_cert? : String?, scope? : String?, claims? : String?) -> Result[UserInfoResponse, OAuthError]
 
@@ -812,15 +884,18 @@ pub fn Features::dpop(Self) -> Bool
 pub fn Features::encryption(Self) -> Bool
 pub fn Features::external_signing_support(Self) -> Bool
 pub fn Features::fapi(Self) -> Bool
+pub fn Features::fapi_profile(Self) -> String?
 pub fn Features::introspection(Self) -> Bool
 pub fn Features::jwt_introspection(Self) -> Bool
 pub fn Features::jwt_response_modes(Self) -> Bool
 pub fn Features::jwt_userinfo(Self) -> Bool
-pub fn Features::new(userinfo? : Bool?, introspection? : Bool?, revocation? : Bool?, device_flow? : Bool?, ciba? : Bool?, pushed_authorization_requests? : Bool?, registration? : Bool?, registration_management? : Bool?, registration_rotate_access_token? : Bool?, rp_initiated_logout? : Bool?, backchannel_logout? : Bool?, jwt_userinfo? : Bool?, jwt_introspection? : Bool?, web_message_response_mode? : Bool?, attest_client_auth? : Bool?, client_id_metadata_document? : Bool?, openid4vci? : Bool?, claims_parameter? : Bool?, client_credentials? : Bool?, dev_interactions? : Bool?, dpop? : Bool?, encryption? : Bool?, fapi? : Bool?, jwt_response_modes? : Bool?, request_objects? : Bool?, require_signed_request_object? : Bool?, require_pushed_authorization_requests? : Bool?, resource_indicators? : Bool?, rich_authorization_requests? : Bool?, rp_metadata_choices? : Bool?, external_signing_support? : Bool?, token_exchange? : Bool?, attest_additional_security_signal? : String?, base? : Self) -> Result[Self, String]
+pub fn Features::new(userinfo? : Bool?, introspection? : Bool?, revocation? : Bool?, device_flow? : Bool?, ciba? : Bool?, pushed_authorization_requests? : Bool?, registration? : Bool?, registration_management? : Bool?, registration_rotate_access_token? : Bool?, registration_initial_access_token? : RegistrationInitialAccessMode?, registration_policies? : Array[String]?, rp_initiated_logout? : Bool?, backchannel_logout? : Bool?, jwt_userinfo? : Bool?, jwt_introspection? : Bool?, web_message_response_mode? : Bool?, attest_client_auth? : Bool?, client_id_metadata_document? : Bool?, openid4vci? : Bool?, claims_parameter? : Bool?, client_credentials? : Bool?, dev_interactions? : Bool?, dpop? : Bool?, encryption? : Bool?, fapi? : Bool?, fapi_profile? : String?, jwt_response_modes? : Bool?, request_objects? : Bool?, require_signed_request_object? : Bool?, require_pushed_authorization_requests? : Bool?, resource_indicators? : Bool?, rich_authorization_requests? : Bool?, rp_metadata_choices? : Bool?, external_signing_support? : Bool?, token_exchange? : Bool?, attest_additional_security_signal? : String?, base? : Self) -> Result[Self, String]
 pub fn Features::openid4vci(Self) -> Bool
 pub fn Features::pushed_authorization_requests(Self) -> Bool
 pub fn Features::registration(Self) -> Bool
+pub fn Features::registration_initial_access_token(Self) -> RegistrationInitialAccessMode
 pub fn Features::registration_management(Self) -> Bool
+pub fn Features::registration_policies(Self) -> Array[String]
 pub fn Features::registration_rotate_access_token(Self) -> Bool
 pub fn Features::request_objects(Self) -> Bool
 pub fn Features::require_pushed_authorization_requests(Self) -> Bool
@@ -867,6 +942,13 @@ pub(all) struct GrantEntity {
   subject : String
   scopes : Array[String]
   resources : Array[String]
+}
+
+pub(all) struct InitialAccessToken {
+  token : String
+  policies : Array[String]?
+  issued_at : Int64
+  expires : Int64
 }
 
 type Interaction
@@ -1087,6 +1169,8 @@ pub struct Provider {
 pub fn Provider::accept_query_param_access_tokens(Self) -> Bool
 pub fn Provider::accepts_resource(Self, String) -> Bool
 pub fn Provider::acr_values(Self) -> Array[String]
+pub fn Provider::adapter(Self, String) -> AsyncAdapter?
+pub fn Provider::adapter_factory(Self) -> ((String) -> AsyncAdapter)?
 pub fn Provider::allow_omitting_single_registered_redirect_uri(Self) -> Bool
 pub fn Provider::allows_authorization_detail(Self, String, @json.Json) -> Bool
 pub fn Provider::allows_cors_origin(Self, String, Client) -> Bool
@@ -1103,6 +1187,7 @@ pub fn Provider::client_auth_methods(Self) -> Array[String]
 pub fn Provider::client_defaults(Self) -> ClientDefaults
 pub fn Provider::client_ids(Self) -> Array[String]
 pub fn Provider::clock_tolerance(Self) -> Int64
+pub fn Provider::configure_registration_policy(Self, RegistrationPolicy) -> Result[Unit, String]
 pub fn Provider::conform_id_token_claims(Self) -> Bool
 pub fn Provider::cookie_name(Self, String) -> String?
 pub fn Provider::cookies(Self) -> Cookies
@@ -1121,6 +1206,7 @@ pub fn Provider::enabled_jwa(Self) -> EnabledJwa
 pub fn Provider::extra_client_metadata(Self) -> ExtraClientMetadata
 pub fn Provider::extra_params(Self) -> Array[String]
 pub fn Provider::fapi(Self) -> Bool
+pub fn Provider::fapi_profile(Self) -> String?
 pub fn Provider::features(Self) -> Features
 pub fn Provider::fetch_adapter(Self) -> (async (FetchRequest) -> Result[FetchResponse, String])?
 pub fn Provider::fetch_response_body_limit(Self, String) -> Int32
@@ -1133,18 +1219,21 @@ pub fn Provider::issuer_jwks(Self) -> IssuerJwks?
 pub fn Provider::metadata(Self) -> @json.Json
 pub fn Provider::metadata_document_fetch_allowed(Self, String) -> Bool
 pub fn Provider::mtls_options(Self) -> MtlsOptions?
-pub fn Provider::new(String, Array[Client], allow_loopback_http? : Bool, trust_proxy_client_cert? : Bool, mtls? : MtlsOptions?, certificate_bound_access_tokens? : Bool, require_dpop_nonce? : Bool, session_bound_tokens? : Bool, fapi? : Bool, request_object_encryption? : Bool, ciba_delivery_modes? : Array[String], credentials? : Array[CredentialConfiguration], resources? : Array[String], resource_server_resolver? : ((String, Client) -> Result[ResourceServerInfo, OAuthError])?, extra_token_claims? : ((AccessTokenContext) -> Result[Map[String, @json.Json], OAuthError])?, default_resource? : ((Client, Array[String]?) -> Result[String?, OAuthError])?, use_granted_resource? : ((Client, Array[String], Array[String]) -> Bool)?, registration_rules? : Array[RegistrationRule], pkce_required? : ((Client) -> Bool)?, ttl? : Ttl, ttl_callback? : ((String, Ttl) -> Int64?)?, rotate_refresh_token? : ((RefreshTokenFacts) -> Bool)?, issue_refresh_token? : ((IssueRefreshTokenFacts) -> Bool)?, routes? : Routes, features? : Features, acr_values? : Array[String], response_types? : Array[String], subject_types? : Array[String], pairwise_identifier? : ((String, Client) -> String)?, discovery? : Map[String, @json.Json], allow_omitting_single_registered_redirect_uri? : Bool, accept_query_param_access_tokens? : Bool, conform_id_token_claims? : Bool, cookies? : Cookies, enable_http_post_methods? : Bool, extra_client_metadata? : ExtraClientMetadata, formats? : Formats, enabled_jwa? : EnabledJwa, extra_params? : Array[String], extra_param_validators? : Map[String, (AuthorizationRequest, @json.Json?, Client) -> Result[Unit, OAuthError]], attestation_key_resolver? : ((@json.Json, @json.Json, Client) -> Result[Array[Jwk], String])?, attestation_validator? : ((Client, @json.Json, @json.Json) -> Result[Unit, OAuthError])?, challenge_secret? : Bytes?, metadata_document_policy? : MetadataDocumentPolicy, clock_tolerance? : Int64, client_based_cors? : ((String, Client) -> Bool)?, client_auth_methods? : Array[String]?, scopes? : Array[String]?, claims? : Map[String, Array[String]]?, global_claims? : Array[String]?, client_defaults? : ClientDefaults, fetch_response_body_limits? : Map[String, Int32]?, fetch_adapter? : (async (FetchRequest) -> Result[FetchResponse, String])?, rar_types? : Array[String], rar_validator? : ((String, @json.Json) -> Bool)?, issuer_jwks? : @json.Json?, external_signing_keys? : Array[ExternalIssuerKey]) -> Result[Self, ConfigError]
+pub fn Provider::new(String, Array[Client], allow_loopback_http? : Bool, trust_proxy_client_cert? : Bool, mtls? : MtlsOptions?, certificate_bound_access_tokens? : Bool, require_dpop_nonce? : Bool, session_bound_tokens? : Bool, fapi? : Bool, fapi_profile? : String?, request_object_encryption? : Bool, ciba_delivery_modes? : Array[String], credentials? : Array[CredentialConfiguration], resources? : Array[String], resource_server_resolver? : ((String, Client) -> Result[ResourceServerInfo, OAuthError])?, extra_token_claims? : ((AccessTokenContext) -> Result[Map[String, @json.Json], OAuthError])?, default_resource? : ((Client, Array[String]?) -> Result[String?, OAuthError])?, use_granted_resource? : ((Client, Array[String], Array[String]) -> Bool)?, registration_rules? : Array[RegistrationRule], registration_policies? : Array[RegistrationPolicy], pkce_required? : ((Client) -> Bool)?, ttl? : Ttl, ttl_callback? : ((String, Ttl) -> Int64?)?, rotate_refresh_token? : ((RefreshTokenFacts) -> Bool)?, issue_refresh_token? : ((IssueRefreshTokenFacts) -> Bool)?, routes? : Routes, features? : Features, acr_values? : Array[String], response_types? : Array[String], subject_types? : Array[String], pairwise_identifier? : ((String, Client) -> String)?, discovery? : Map[String, @json.Json], allow_omitting_single_registered_redirect_uri? : Bool, accept_query_param_access_tokens? : Bool, conform_id_token_claims? : Bool, cookies? : Cookies, enable_http_post_methods? : Bool, extra_client_metadata? : ExtraClientMetadata, formats? : Formats, enabled_jwa? : EnabledJwa, extra_params? : Array[String], extra_param_validators? : Map[String, (AuthorizationRequest, @json.Json?, Client) -> Result[Unit, OAuthError]], attestation_key_resolver? : ((@json.Json, @json.Json, Client) -> Result[Array[Jwk], String])?, attestation_validator? : ((Client, @json.Json, @json.Json) -> Result[Unit, OAuthError])?, challenge_secret? : Bytes?, metadata_document_policy? : MetadataDocumentPolicy, clock_tolerance? : Int64, client_based_cors? : ((String, Client) -> Bool)?, client_auth_methods? : Array[String]?, scopes? : Array[String]?, claims? : Map[String, Array[String]]?, global_claims? : Array[String]?, client_defaults? : ClientDefaults, fetch_response_body_limits? : Map[String, Int32]?, fetch_adapter? : (async (FetchRequest) -> Result[FetchResponse, String])?, adapter_factory? : ((String) -> AsyncAdapter)?, rar_types? : Array[String], rar_validator? : ((String, @json.Json) -> Bool)?, issuer_jwks? : @json.Json?, external_signing_keys? : Array[ExternalIssuerKey]) -> Result[Self, ConfigError]
 pub fn Provider::off(Self, String) -> Unit
 pub fn Provider::on(Self, String, (@json.Json) -> Unit) -> Self
 pub fn Provider::pairwise_identifier(Self) -> ((String, Client) -> String)?
 pub fn Provider::path_for(Self, String, uid? : String?) -> String?
 pub fn Provider::rar_types(Self) -> Array[String]
-pub fn Provider::register_dynamic_client(Self, ClientRegistration, String) -> Result[Unit, ConfigError]
+pub fn Provider::register_dynamic_client(Self, ClientRegistration, String, policies? : Array[String]) -> Result[Unit, ConfigError]
 pub fn Provider::register_grant_type(Self, String, (AuthorizationServer, Client, Map[String, String]) -> Result[@json.Json, OAuthError], parameters? : Array[String]) -> Self
 pub fn Provider::register_response_mode(Self, String, (String, Array[(String, String)]) -> CustomResponseModeResult) -> Self
+pub fn Provider::registration_client_policies(Self, String) -> Array[String]
 pub fn Provider::registration_metadata(Self, String) -> @json.Json?
+pub fn Provider::registration_policy(Self, String) -> RegistrationPolicy?
+pub fn Provider::registration_policy_names(Self) -> Array[String]
 pub fn Provider::require_dpop_nonce(Self) -> Bool
-pub fn Provider::requires_pkce(Self, Client) -> Bool
+pub fn Provider::requires_pkce(Self, Client, pushed? : Bool) -> Bool
 pub fn Provider::resolve_client_metadata_choices(Self, @json.Json, cimd? : Bool) -> Result[@json.Json, String]
 pub fn Provider::resource_server_info(Self, String, String) -> Result[ResourceServerInfo, OAuthError]
 pub fn Provider::response_types(Self) -> Array[String]
@@ -1162,6 +1251,7 @@ pub fn Provider::update_dynamic_client(Self, String, ClientRegistration) -> Resu
 pub fn Provider::url_for(Self, String, uid? : String?) -> String?
 pub fn Provider::validate_authorization(Self, AuthorizationRequest, pushed? : Bool, request_object? : Bool) -> Result[ValidatedAuthorization, OAuthError]
 pub fn Provider::validate_client(Self, Client) -> Result[Unit, String]
+pub fn Provider::validate_registration_policies(Self, Array[String]) -> Result[Unit, String]
 pub fn Provider::verify_registration_token(Self, String, String) -> Bool
 
 pub(all) struct RefreshTokenEntity {
@@ -1196,6 +1286,24 @@ pub(all) struct RegistrationContext {
   client_id : String
   metadata : @json.Json
   updating : Bool
+}
+
+pub(all) enum RegistrationInitialAccessMode {
+  RegistrationInitialAccessDisabled
+  RegistrationInitialAccessStatic(String)
+  RegistrationInitialAccessAdapterBacked
+}
+
+pub(all) struct RegistrationPolicy {
+  name : String
+  apply : (RegistrationPolicyContext, Map[String, @json.Json]) -> Result[Unit, String]
+}
+
+pub(all) struct RegistrationPolicyContext {
+  issuer : String
+  client_id : String
+  token : String?
+  mut registration_access_token_policies : Array[String]?
 }
 
 pub(all) struct RegistrationRule {
@@ -1261,12 +1369,20 @@ pub fn ServerChallenge::next_challenge(Self, Int64) -> String
 
 pub(all) struct Session {
   sid : String
+  uid : String
   subject : String
   auth_time : Int64
   acr : String?
   amr : Array[String]
   expires : Int64
   transient : Bool
+  authorizations : Map[String, SessionAuthorization]
+  touched : Bool
+}
+
+pub(all) struct SessionAuthorization {
+  sid : String
+  grant_id : String?
 }
 
 pub(all) enum SessionStatus {
@@ -1330,6 +1446,8 @@ pub(all) struct ValidatedAuthorization {
 }
 
 // Type aliases
+pub type AdapterFactory = (String) -> AsyncAdapter
+
 pub type AttestationKeyResolver = (@json.Json, @json.Json, Client) -> Result[Array[Jwk], String]
 
 pub type AttestationValidator = (Client, @json.Json, @json.Json) -> Result[Unit, OAuthError]

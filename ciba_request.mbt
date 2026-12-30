@@ -36,6 +36,7 @@ pub fn Provider::ciba_request_object(
       allowed_algs~,
       clock_tolerance=self.clock_tolerance,
       check_issued=false,
+      fapi_profile=self.fapi_profile,
     ) {
     Ok(payload) => payload
     Err(error) => return Err(error)

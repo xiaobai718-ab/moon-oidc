@@ -417,16 +417,30 @@ pub fn AuthorizationServer::set_access_token_signer(
 }
 
 ///|
+/// The per-client authorization recorded inside a browser session (upstream
+/// `session.authorizations[clientId]`): the client's stable token `sid` and
+/// the grant it belongs to, which logout uses to revoke only what it should.
+pub(all) struct SessionAuthorization {
+  sid : String
+  grant_id : String?
+}
+
+///|
 /// A browser login session: the user signed in once and can approve further
-/// authorization requests without retyping a password.
+/// authorization requests without retyping a password. `uid` is the stable
+/// internal identifier; `sid` is the rotatable browser identifier stored in the
+/// cookie and adapter.
 pub(all) struct Session {
   sid : String
+  uid : String
   subject : String
   auth_time : Int64
   acr : String?
   amr : Array[String]
   expires : Int64
   transient : Bool
+  authorizations : Map[String, SessionAuthorization]
+  touched : Bool
 }
 
 ///|
@@ -1302,6 +1316,19 @@ fn AuthorizationServer::authorization_response(
   amr~ : Array[String] = [],
   grant_id~ : String? = None,
 ) -> Result[AuthorizationResponse, OAuthError] {
+  // Bind the authorization to the session's per-client container: the client
+  // keeps its token `sid` across identifier rotations, and the container records
+  // the grant logout must revoke when the session ends.
+  let opbs = sid
+  let sid = match sid {
+    Some(current) =>
+      match
+        self.ensure_session_authorization(current, request.client_id, grant_id~) {
+        Some(authorization) => Some(authorization.sid)
+        None => Some(current)
+      }
+    None => None
+  }
   // Implicit (`id_token`) and `none` responses carry no code; issue one only when the
   // response type asks for it.
   let code = if request.has_response_type("code") {
@@ -1322,7 +1349,7 @@ fn AuthorizationServer::authorization_response(
   }
   // OIDC Session Management 1.0: the RP stores this next to its own session cookie and the
   // iframe notices when this browser's session is no longer the one it remembers.
-  if sid is Some(opbs) {
+  if opbs is Some(opbs) {
     parameters.push(
       (
         "session_state",
@@ -1775,7 +1802,7 @@ pub fn AuthorizationServer::login(
           }
           if acr is Some(_) || !amr.is_empty() {
             let updated = { ..current, acr: next_acr, amr: next_amr.copy(), }
-            (self.store.put)(store_key("session", sid), session_entry(updated))
+            self.session_save(updated)
           }
           (next_acr, next_amr)
         }
@@ -1818,20 +1845,25 @@ pub fn AuthorizationServer::open_session(
   auth_time~ : Int64? = None,
 ) -> Session {
   let now = (self.clock)()
+  let uid = (self.random)()
   let sid = (self.random)()
-  let session = {
+  let session : Session = {
     sid,
+    uid,
     subject,
     auth_time: auth_time.unwrap_or(now),
     acr,
     amr: amr.copy(),
     expires: now + self.ttl_of("Session"),
     transient: !remember,
+    authorizations: Map([]),
+    touched: false,
   }
-  (self.store.put)(store_key("session", sid), session_entry(session))
+  self.session_save(session)
   self.tell("session.saved", data={
     "subject": Json::string(subject),
     "sid": Json::string(sid),
+    "uid": Json::string(uid),
   })
   session
 }
@@ -1911,7 +1943,7 @@ fn AuthorizationServer::session_alive(
   guard self.provider.session_bound_tokens else { return true }
   match sid {
     None => true
-    Some(sid) => self.session(sid) is Some(_)
+    Some(sid) => self.session_for_token(sid) is Some(_)
   }
 }
 

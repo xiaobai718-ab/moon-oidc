@@ -13,6 +13,7 @@ priv struct DynamicClientRecord {
   client : Client
   metadata : Json
   token_hash : String
+  policies : Array[String]
 }
 
 ///|
@@ -406,6 +407,7 @@ fn dynamic_client_record(record : DynamicClientRecord) -> Json {
     "client": client_entry(record.client),
     "metadata": record.metadata,
     "token_hash": Json::string(record.token_hash),
+    "policies": Json::array(record.policies.map(Json::string)),
   }
 }
 
@@ -432,7 +434,16 @@ fn dynamic_client_restore(json : Json) -> DynamicClientRecord? {
     { "metadata": metadata, .. } => metadata
     _ => return None
   }
-  Some({ client, metadata, token_hash, })
+  let policies = match json {
+    { "policies": Array(items), .. } =>
+      match string_array(items) {
+        Some(names) => names
+        None => return None
+      }
+    { "policies": _, .. } => return None
+    _ => []
+  }
+  Some({ client, metadata, token_hash, policies, })
 }
 
 ///|
@@ -506,6 +517,7 @@ pub fn Provider::register_dynamic_client(
   self : Provider,
   registration : ClientRegistration,
   token_hash : String,
+  policies~ : Array[String] = [],
 ) -> Result[Unit, ConfigError] {
   let client = registration.client
   guard !self.clients.contains(client.client_id) &&
@@ -567,6 +579,7 @@ pub fn Provider::register_dynamic_client(
       client,
       metadata: registration.metadata,
       token_hash,
+      policies: policies.copy(),
     }),
   )
   Ok(())
@@ -633,6 +646,7 @@ pub fn Provider::update_dynamic_client(
       client: registration.client,
       metadata: registration.metadata,
       token_hash: existing.token_hash,
+      policies: existing.policies.copy(),
     }),
   )
   Ok(())
@@ -657,6 +671,17 @@ pub fn Provider::registration_metadata(
   match self.dynamic_record(client_id) {
     Some(record) => Some(record.metadata)
     None => None
+  }
+}
+
+///|
+pub fn Provider::registration_client_policies(
+  self : Provider,
+  client_id : String,
+) -> Array[String] {
+  match self.dynamic_record(client_id) {
+    Some(record) => record.policies.copy()
+    None => []
   }
 }
 

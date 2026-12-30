@@ -168,6 +168,7 @@ pub struct Provider {
   priv require_dpop_nonce : Bool
   priv session_bound_tokens : Bool
   priv fapi : Bool
+  priv fapi_profile : String?
   priv request_object_encryption : Bool
   priv ciba_delivery_modes : Array[String]
   priv credentials : Array[CredentialConfiguration]
@@ -178,6 +179,8 @@ pub struct Provider {
   priv use_granted_resource : UseGrantedResource?
   /// Rules a dynamic registration has to pass before the client is stored.
   priv registration_rules : Array[RegistrationRule]
+  /// Host-supplied registration policy implementations referenced by name.
+  priv registration_policies : Map[String, RegistrationPolicy]
   /// RFC 7636 / RFC 9700 2.1.1: when a deployment wants a different PKCE policy it
   /// supplies one; the default requires PKCE for public clients and for FAPI.
   priv pkce_required : ((Client) -> Bool)?
@@ -273,6 +276,8 @@ pub struct Provider {
   /// `fetchResponseBodyLimits`). `-1` means unlimited.
   priv fetch_response_body_limits : Map[String, Int32]
   priv fetch_adapter : FetchAdapter?
+  /// Model-name separated async adapter factory (upstream `Adapter`).
+  priv adapter_factory : AdapterFactory?
   /// Additional authorization_details type names (upstream
   /// `features.richAuthorizationRequests.types`).
   priv rar_types : Array[String]
@@ -356,6 +361,7 @@ pub fn Provider::new(
   require_dpop_nonce~ : Bool = false,
   session_bound_tokens~ : Bool = false,
   fapi~ : Bool = false,
+  fapi_profile~ : String? = None,
   request_object_encryption~ : Bool = false,
   ciba_delivery_modes~ : Array[String] = ["poll"],
   credentials~ : Array[CredentialConfiguration] = [],
@@ -365,6 +371,7 @@ pub fn Provider::new(
   default_resource~ : DefaultResource? = None,
   use_granted_resource~ : UseGrantedResource? = None,
   registration_rules~ : Array[RegistrationRule] = [],
+  registration_policies~ : Array[RegistrationPolicy] = [],
   pkce_required~ : ((Client) -> Bool)? = None,
   ttl~ : Ttl = Ttl::default(),
   ttl_callback~ : ((String, Ttl) -> Int64?)? = None,
@@ -402,6 +409,7 @@ pub fn Provider::new(
   client_defaults~ : ClientDefaults = ClientDefaults::default(),
   fetch_response_body_limits~ : Map[String, Int32]? = None,
   fetch_adapter~ : FetchAdapter? = None,
+  adapter_factory~ : AdapterFactory? = None,
   rar_types~ : Array[String] = [],
   rar_validator~ : ((String, Json) -> Bool)? = None,
   issuer_jwks~ : Json? = None,
@@ -500,6 +508,24 @@ pub fn Provider::new(
       }
     None => enabled_jwa
   }
+  let fapi_profile = match fapi_profile {
+    Some(profile) =>
+      if profile == "1.0 Final" || profile == "2.0" {
+        Some(profile)
+      } else {
+        return Err(InvalidConfig("'profile' must be '1.0 Final' or '2.0'"))
+      }
+    None if features.fapi() =>
+      match features.fapi_profile() {
+        Some(profile) => Some(profile)
+        None =>
+          return Err(InvalidConfig("'profile' must be '1.0 Final' or '2.0'"))
+      }
+    None if fapi => Some("2.0")
+    None => None
+  }
+  // Provider.fapi and features.fapi are one switch: either selects the profile.
+  let fapi = fapi_profile is Some(_)
   let supported_client_auth_methods = default_client_auth_methods(
     trust_proxy_client_cert,
     features.attest_client_auth(),
@@ -931,6 +957,16 @@ pub fn Provider::new(
       extra_metadata,
     }
   }
+  let registration_policy_map : Map[String, RegistrationPolicy] = Map([])
+  for policy in registration_policies {
+    guard !policy.name.is_empty() else {
+      return Err(InvalidConfig("registration policy name must not be empty"))
+    }
+    guard !registration_policy_map.contains(policy.name) else {
+      return Err(InvalidConfig("duplicate registration policy: " + policy.name))
+    }
+    registration_policy_map[policy.name] = policy
+  }
   Ok({
     issuer,
     clients: registry,
@@ -941,6 +977,7 @@ pub fn Provider::new(
     require_dpop_nonce,
     session_bound_tokens,
     fapi,
+    fapi_profile,
     request_object_encryption,
     ciba_delivery_modes: ciba_delivery_modes.copy(),
     credentials: credentials.copy(),
@@ -950,6 +987,7 @@ pub fn Provider::new(
     default_resource,
     use_granted_resource,
     registration_rules: registration_rules.copy(),
+    registration_policies: registration_policy_map,
     pkce_required,
     ttl,
     ttl_callback,
@@ -1013,6 +1051,7 @@ pub fn Provider::new(
     client_defaults,
     fetch_response_body_limits: normalized_fetch_limits,
     fetch_adapter,
+    adapter_factory,
     rar_types: normalized_rar_types,
     rar_validator,
   })
@@ -1129,10 +1168,17 @@ pub fn Provider::acr_values(self : Provider) -> Array[String] {
 /// RFC 7636 with RFC 9700 §2.1.1: PKCE protects public clients in particular, so the
 /// default policy requires it for them and for FAPI deployments, while a confidential
 /// client may skip it. A deployment can replace the whole policy.
-pub fn Provider::requires_pkce(self : Provider, client : Client) -> Bool {
+pub fn Provider::requires_pkce(
+  self : Provider,
+  client : Client,
+  pushed~ : Bool = false,
+) -> Bool {
   match self.pkce_required {
     Some(policy) => policy(client)
-    None => client.auth_method == client_auth_none || self.fapi
+    None =>
+      client.auth_method == client_auth_none ||
+      self.fapi_profile == Some("2.0") ||
+      (self.fapi_profile == Some("1.0 Final") && pushed)
   }
 }
 

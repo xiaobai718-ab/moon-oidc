@@ -475,15 +475,41 @@ async fn main {
                   ) {
                   Err(e) => respond(conn, 400, @json.ToJson::to_json(e))
                   Ok(completed) => {
+                    match
+                      engine.mirror_authorization_response(completed.response) {
+                      Ok(_) => ()
+                      Err(reason) => {
+                        respond(conn, 500, {
+                          "error": "server_error",
+                          "error_description": reason,
+                        })
+                        return
+                      }
+                    }
                     persist_state(engine, state_path)
-                    let cookie = completed.session.map(session => {
-                      session_cookie_name +
-                      "=" +
-                      browser +
-                      ":" +
-                      session.sid +
-                      session_cookie_flags
-                    })
+                    let cookie = match completed.session {
+                      Some(session) => {
+                        match engine.save_session_adapter(session.sid) {
+                          Ok(_) => ()
+                          Err(reason) => {
+                            respond(conn, 500, {
+                              "error": "server_error",
+                              "error_description": reason,
+                            })
+                            return
+                          }
+                        }
+                        Some(
+                          session_cookie_name +
+                          "=" +
+                          browser +
+                          ":" +
+                          session.sid +
+                          session_cookie_flags,
+                        )
+                      }
+                      None => None
+                    }
                     send_authorization_response(
                       conn,
                       completed.response,
@@ -632,12 +658,20 @@ async fn main {
               }
               if subject is Some(value) {
                 if decision {
-                  opened_session = Some(
-                    engine.open_session(
-                      value,
-                      remember=fields.get("remember") != Some("false"),
-                    ).sid,
+                  let session = engine.open_session(
+                    value,
+                    remember=fields.get("remember") != Some("false"),
                   )
+                  match engine.save_session_adapter(session.sid) {
+                    Ok(_) => opened_session = Some(session.sid)
+                    Err(reason) => {
+                      respond(conn, 500, {
+                        "error": "server_error",
+                        "error_description": reason,
+                      })
+                      return
+                    }
+                  }
                 }
               }
               engine.login(
@@ -651,6 +685,16 @@ async fn main {
             match result {
               Err(e) => respond(conn, 400, @json.ToJson::to_json(e))
               Ok(response) => {
+                match engine.mirror_authorization_response(response) {
+                  Ok(_) => ()
+                  Err(reason) => {
+                    respond(conn, 500, {
+                      "error": "server_error",
+                      "error_description": reason,
+                    })
+                    return
+                  }
+                }
                 // A code or front-channel token that was just issued must be
                 // durable before the client is redirected, or a restart could
                 // lose it after the redirect.
@@ -860,6 +904,9 @@ async fn main {
                         client_notification_token=fields.get(
                           "client_notification_token",
                         ),
+                        nonce=fields.get("nonce"),
+                        claims=fields.get("claims"),
+                        authorization_details=ciba_authorization_details(fields),
                         resources=fields.resources,
                       ) {
                       Ok(document) => {

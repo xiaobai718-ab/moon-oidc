@@ -95,7 +95,7 @@
     "devInteractions": true,
     "dPoP": true,
     "encryption": true,
-    "fapi": true,
+    "fapi": false,
     "jwtResponseModes": true,
     "requestObjects": true,
     "resourceIndicators": true,

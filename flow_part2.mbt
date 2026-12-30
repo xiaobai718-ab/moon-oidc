@@ -5,8 +5,42 @@ pub fn AuthorizationServer::close_session(
   self : AuthorizationServer,
   sid : String,
 ) -> Unit {
-  (self.store.delete)(store_key("session", sid))
-  self.tell("session.destroyed", data={ "sid": Json::string(sid) })
+  let session = self.session(sid)
+  let resolved = match session {
+    Some(session) => Some(session)
+    None =>
+      // A token sid persists across browser identifier rotation; resolve it to
+      // the live session so logout still cleans up what it must.
+      match (self.store.get)(store_key("session_alias", sid)) {
+        Some(String(uid)) => self.session_by_uid(uid)
+        _ => None
+      }
+  }
+  let target_sid = match resolved {
+    Some(session) => session.sid
+    None => sid
+  }
+  (self.store.delete)(store_key("session", target_sid))
+  match resolved {
+    Some(session) => {
+      self.session_remove_indexes(session.uid)
+      if self.provider.session_bound_tokens {
+        for client_id, authorization in session.authorizations {
+          let _ = client_id
+          match authorization.grant_id {
+            Some(grant_id) => ignore(self.revoke_grant(grant_id))
+            None => ()
+          }
+        }
+      }
+      self.tell("session.destroyed", data={
+        "sid": Json::string(target_sid),
+        "uid": Json::string(session.uid),
+      })
+    }
+    None =>
+      self.tell("session.destroyed", data={ "sid": Json::string(target_sid) })
+  }
 }
 
 ///|
@@ -93,7 +127,7 @@ pub fn AuthorizationServer::approve(
   }
   if acr is Some(_) || !amr.is_empty() {
     let updated = { ..session, acr: effective_acr, amr: effective_amr.copy(), }
-    (self.store.put)(store_key("session", session.sid), session_entry(updated))
+    self.session_save(updated)
   }
   let response = match
     self.authorization_response(
@@ -343,8 +377,27 @@ fn session_restore(json : Json) -> Session? {
     Ok(None) => []
     Err(_) => return None
   }
+  let uid = match json {
+    { "uid": String(value), .. } => value
+    _ => sid
+  }
+  let authorizations : Map[String, SessionAuthorization] = Map([])
+  match json {
+    { "authorizations": Object(entries), .. } =>
+      for client_id, value in entries {
+        guard value is { "sid": String(auth_sid), .. } else { return None }
+        let grant_id = match value {
+          { "grant_id": String(id), .. } => Some(id)
+          _ => None
+        }
+        authorizations[client_id] = { sid: auth_sid, grant_id, }
+      }
+    { "authorizations": _, .. } => return None
+    _ => ()
+  }
   Some({
     sid,
+    uid,
     subject,
     auth_time: auth_time.to_int64(),
     acr,
@@ -354,6 +407,8 @@ fn session_restore(json : Json) -> Session? {
       { "transient": True, .. } => true
       _ => false
     },
+    authorizations,
+    touched: false,
   })
 }
 
@@ -459,6 +514,7 @@ fn refresh_restore(json : Json) -> RefreshGrant? {
 fn session_entry(session : Session) -> Json {
   let fields : Map[String, Json] = {
     "sid": Json::string(session.sid),
+    "uid": Json::string(session.uid),
     "subject": Json::string(session.subject),
     "auth_time": Json::number(session.auth_time.to_double()),
     "expires": Json::number(session.expires.to_double()),
@@ -469,6 +525,18 @@ fn session_entry(session : Session) -> Json {
   }
   if !session.amr.is_empty() {
     fields["amr"] = Json::array(session.amr.map(Json::string))
+  }
+  if !session.authorizations.is_empty() {
+    let entries : Map[String, Json] = Map([])
+    for client_id, authorization in session.authorizations {
+      let entry : Map[String, Json] = { "sid": Json::string(authorization.sid) }
+      match authorization.grant_id {
+        Some(grant_id) => entry["grant_id"] = Json::string(grant_id)
+        None => ()
+      }
+      entries[client_id] = Json::object(entry)
+    }
+    fields["authorizations"] = Json::object(entries)
   }
   Json::object(fields)
 }
@@ -581,6 +649,13 @@ pub fn AuthorizationServer::snapshot(self : AuthorizationServer) -> Json {
       None => ()
     }
   }
+  let initial_access : Array[Json] = []
+  for key in (self.store.list)("initial_access") {
+    match (self.store.get)(key) {
+      Some(record) => initial_access.push(record)
+      None => ()
+    }
+  }
   let consents : Array[Json] = []
   for key in (self.store.list)("consent") {
     match (self.store.get)(key) {
@@ -628,6 +703,7 @@ pub fn AuthorizationServer::snapshot(self : AuthorizationServer) -> Json {
     "refresh": Json::array(refresh),
     "access_family": Json::array(access_family),
     "sessions": Json::array(sessions),
+    "initial_access": Json::array(initial_access),
     "consents": Json::array(consents),
     "grants": Json::array(grants),
     "grant_refs": Json::array(grant_refs),
@@ -652,8 +728,9 @@ pub fn AuthorizationServer::restore(
     Ok(_) => {
       for
         kind in [
-          "codes", "access", "used", "refresh", "family", "session", "consent", "grant",
-          "grant_ref", "interaction", "ciba", "ciba_notification",
+          "codes", "access", "used", "refresh", "family", "session", "session_uid",
+          "session_alias", "initial_access", "consent", "grant", "grant_ref", "interaction",
+          "ciba", "ciba_notification",
         ] {
         for key in (staged.store.list)(kind) {
           if (staged.store.get)(key) is Some(record) {
@@ -853,6 +930,31 @@ fn AuthorizationServer::restore_records(
       return Err("malformed session entry")
     }
     (self.store.put)(store_key("session", session.sid), item)
+    (self.store.put)(
+      store_key("session_uid", session.uid),
+      Json::string(session.sid),
+    )
+    for client_id, authorization in session.authorizations {
+      let _ = client_id
+      (self.store.put)(
+        store_key("session_alias", authorization.sid),
+        Json::string(session.uid),
+      )
+    }
+  }
+  let initial_access_items = match json {
+    { "initial_access": Array(items), .. } => items
+    _ => []
+  }
+  for item in initial_access_items {
+    guard valid_initial_access_token_record(item) else {
+      return Err("malformed initial access token entry")
+    }
+    let token = match item {
+      { "jti": String(value), .. } => value
+      _ => return Err("malformed initial access token entry")
+    }
+    (self.store.put)(store_key("initial_access", token), item)
   }
   let consent_items = match json {
     { "consents": Array(items), .. } => items

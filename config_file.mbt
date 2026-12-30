@@ -267,6 +267,53 @@ fn parse_features(fields : Map[String, Json]) -> Result[Features, ConfigError] {
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  let (registration_initial_access_token, registration_policies) = match
+    table.get("registration") {
+    Some(Object(entry)) => {
+      let mode = match entry.get("initialAccessToken") {
+        None | Some(False) => RegistrationInitialAccessDisabled
+        Some(True) => RegistrationInitialAccessAdapterBacked
+        Some(String(value)) if !value.is_empty() =>
+          RegistrationInitialAccessStatic(value)
+        Some(String(_)) =>
+          return Err(
+            InvalidConfig(
+              "features.registration.initialAccessToken must be a non-empty string or boolean",
+            ),
+          )
+        Some(_) =>
+          return Err(
+            InvalidConfig(
+              "features.registration.initialAccessToken must be a string or boolean",
+            ),
+          )
+      }
+      let policies = match entry.get("policies") {
+        None => []
+        Some(Object(policy_table)) => {
+          let names : Array[String] = []
+          for name, _ in policy_table {
+            guard !name.is_empty() else {
+              return Err(
+                InvalidConfig(
+                  "features.registration.policies names must not be empty",
+                ),
+              )
+            }
+            names.push(name)
+          }
+          names.sort()
+          names
+        }
+        Some(_) =>
+          return Err(
+            InvalidConfig("features.registration.policies must be an object"),
+          )
+      }
+      (mode, policies)
+    }
+    _ => (RegistrationInitialAccessDisabled, [])
+  }
   let registration_management = match read("registrationManagement") {
     Ok(value) => value
     Err(error) => return Err(error)
@@ -358,6 +405,17 @@ fn parse_features(fields : Map[String, Json]) -> Result[Features, ConfigError] {
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  let fapi_profile = match table.get("fapi") {
+    Some(Object(entry)) =>
+      match entry.get("profile") {
+        None => None
+        Some(String(profile)) if profile == "1.0 Final" || profile == "2.0" =>
+          Some(profile)
+        Some(_) =>
+          return Err(InvalidConfig("'profile' must be '1.0 Final' or '2.0'"))
+      }
+    _ => None
+  }
   let jwt_response_modes = match read("jwtResponseModes") {
     Ok(value) => value
     Err(error) => return Err(error)
@@ -414,6 +472,8 @@ fn parse_features(fields : Map[String, Json]) -> Result[Features, ConfigError] {
       registration~,
       registration_management~,
       registration_rotate_access_token=Some(registration_rotate_access_token),
+      registration_initial_access_token=Some(registration_initial_access_token),
+      registration_policies=Some(registration_policies),
       rp_initiated_logout~,
       backchannel_logout~,
       jwt_userinfo~,
@@ -429,6 +489,7 @@ fn parse_features(fields : Map[String, Json]) -> Result[Features, ConfigError] {
       dpop~,
       encryption~,
       fapi~,
+      fapi_profile~,
       jwt_response_modes~,
       request_objects~,
       require_signed_request_object=Some(require_signed_request_object),
@@ -1349,6 +1410,10 @@ pub fn load_config(
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  let fapi_profile = match optional_string(fields, "fapi_profile") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
   // Request objects may be encrypted to this deployment (RFC 9101 §5.3), which
   // needs an encryption key the host publishes.
   let request_object_encryption = match
@@ -1820,6 +1885,7 @@ pub fn load_config(
       require_dpop_nonce~,
       session_bound_tokens~,
       fapi~,
+      fapi_profile~,
       request_object_encryption~,
       ciba_delivery_modes~,
       credentials~,

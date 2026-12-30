@@ -400,6 +400,8 @@ fn AuthorizationServer::issue_grant_tokens(
   sid~ : String? = None,
   rar~ : Array[Json] = [],
   requested_resources~ : Array[String] = [],
+  nonce~ : String? = None,
+  requested_claims~ : String? = None,
 ) -> Result[Json, OAuthError] {
   guard self.store.count("access") < 4096 else {
     return Err(oauth_error("temporarily_unavailable", "Too many active grants"))
@@ -416,11 +418,11 @@ fn AuthorizationServer::issue_grant_tokens(
     Ok(_) => ()
     Err(error) => return Err(error)
   }
-  let request = synthetic_authorization(
-    client_id,
-    scopes.copy(),
-    selected_resources,
-  )
+  let request = {
+    ..synthetic_authorization(client_id, scopes.copy(), selected_resources),
+    nonce,
+    claims: requested_claims,
+  }
   let access_token = match
     self.issue_access_token(request, subject, auth_time, sid, jkt, cert~) {
     Ok(token) => token
@@ -461,8 +463,8 @@ fn AuthorizationServer::issue_grant_tokens(
     resources: resources.copy(),
     act: None,
     details: rar.copy(),
-    claims: None,
-    nonce: None,
+    claims: requested_claims,
+    nonce,
     used: false,
   }
   (self.store.put)(store_key("family", access_token), Json::string(family))
@@ -515,6 +517,47 @@ fn AuthorizationServer::issue_grant_tokens(
     }
     if !amr.is_empty() {
       claims["amr"] = Json::array(amr.map(Json::string))
+    }
+    if nonce is Some(nonce) {
+      claims["nonce"] = Json::string(nonce)
+    }
+    if requested_claims is Some(raw) {
+      let requested = match parse_claims_parameter(raw) {
+        Ok(parsed) => parsed
+        Err(error) => return Err(error)
+      }
+      if !requested.id_token.is_empty() {
+        let available = match
+          self.available_claims(subject, scopes, client_id=Some(client_id)) {
+          Some(values) => values
+          None => Map([])
+        }
+        let session_available : Map[String, Json] = Map([])
+        for name, value in available {
+          session_available[name] = value
+        }
+        if acr is Some(acr) {
+          session_available["acr"] = Json::string(acr)
+        }
+        if !amr.is_empty() {
+          session_available["amr"] = Json::array(amr.map(Json::string))
+        }
+        match
+          merge_id_token_claims(claims, session_available, requested.id_token) {
+          Ok(_) => ()
+          Err(error) => return Err(error)
+        }
+      }
+    }
+    let include_sid = match self.provider.client(client_id) {
+      Some(client) => client.include_sid()
+      None => false
+    }
+    if include_sid {
+      match sid {
+        Some(sid) => claims["sid"] = Json::string(sid)
+        None => ()
+      }
     }
     let include_scope_claims = !self.provider.conform_id_token_claims() ||
       !self.provider.features().userinfo() ||

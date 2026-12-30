@@ -480,6 +480,7 @@ fn request_from_par_fields(
             .request_object_signing_alg_values(),
           extra_params=provider.extra_params(),
           clock_tolerance=provider.clock_tolerance(),
+          fapi_profile=provider.fapi_profile(),
         ) {
         Ok(request) => request
         Err(error) => raise BadInput(error.error_description)
@@ -568,6 +569,7 @@ fn resolve_authorization_request(
                 .request_object_signing_alg_values(),
               extra_params=provider.extra_params(),
               clock_tolerance=provider.clock_tolerance(),
+              fapi_profile=provider.fapi_profile(),
             ) {
             Ok(request) => request
             Err(error) => raise BadInput(error.error_description)

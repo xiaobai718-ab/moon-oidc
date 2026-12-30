@@ -57,6 +57,7 @@ fn verify_client_assertion(
   now : Int64,
   allowed_algs~ : Array[String] = jwa_supported_client_auth_signing(),
   clock_tolerance~ : Int64 = 0,
+  require_issuer_audience~ : Bool = false,
 ) -> AssertionClaims? {
   guard assertion.length() <= 8192 else { return None }
   let parts = assertion.split(".").collect()
@@ -102,6 +103,9 @@ fn verify_client_assertion(
   guard audience_matches(claims.get("aud"), audience) ||
     audience_matches(claims.get("aud"), issuer) ||
     audience_matches(claims.get("aud"), issuer + "/token") else {
+    return None
+  }
+  if require_issuer_audience && !audience_matches(claims.get("aud"), issuer) {
     return None
   }
   let expires = match json_time_field(claims, "exp") {

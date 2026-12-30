@@ -1,4 +1,13 @@
 ///|
+/// Upstream `features.registration.initialAccessToken`: disabled, a static
+/// deployment credential, or adapter-backed tokens stored in the provider.
+pub(all) enum RegistrationInitialAccessMode {
+  RegistrationInitialAccessDisabled
+  RegistrationInitialAccessStatic(String)
+  RegistrationInitialAccessAdapterBacked
+}
+
+///|
 /// Upstream v9.16.1 feature defaults. Optional extensions are opt-in.
 pub struct Features {
   priv userinfo : Bool
@@ -13,6 +22,8 @@ pub struct Features {
   priv registration : Bool
   priv registration_management : Bool
   priv registration_rotate_access_token : Bool
+  priv registration_initial_access_token : RegistrationInitialAccessMode
+  priv registration_policies : Array[String]
   priv rp_initiated_logout : Bool
   priv backchannel_logout : Bool
   priv jwt_userinfo : Bool
@@ -27,6 +38,8 @@ pub struct Features {
   priv dpop : Bool
   priv encryption : Bool
   priv fapi : Bool
+  /// Selected FAPI profile when fapi is enabled (upstream `features.fapi.profile`).
+  priv fapi_profile : String?
   priv jwt_response_modes : Bool
   priv request_objects : Bool
   /// Upstream `features.requestObjects.requireSignedRequestObject`: every
@@ -53,6 +66,8 @@ pub fn Features::default() -> Features {
     registration: false,
     registration_management: false,
     registration_rotate_access_token: true,
+    registration_initial_access_token: RegistrationInitialAccessDisabled,
+    registration_policies: [],
     rp_initiated_logout: true,
     backchannel_logout: false,
     jwt_userinfo: false,
@@ -67,6 +82,7 @@ pub fn Features::default() -> Features {
     dpop: true,
     encryption: false,
     fapi: false,
+    fapi_profile: None,
     jwt_response_modes: false,
     request_objects: false,
     require_signed_request_object: false,
@@ -99,7 +115,10 @@ pub fn Features::all_enabled() -> Features {
     claims_parameter: true,
     client_credentials: true,
     encryption: true,
-    fapi: true,
+    // FAPI is a separately configured profile, not an extension switch: enabling
+    // it requires a profile and asymmetric clients, so the fixture leaves it off.
+    fapi: false,
+    fapi_profile: None,
     jwt_response_modes: true,
     request_objects: true,
     rich_authorization_requests: true,
@@ -120,6 +139,8 @@ pub fn Features::new(
   registration~ : Bool? = None,
   registration_management~ : Bool? = None,
   registration_rotate_access_token~ : Bool? = None,
+  registration_initial_access_token~ : RegistrationInitialAccessMode? = None,
+  registration_policies~ : Array[String]? = None,
   rp_initiated_logout~ : Bool? = None,
   backchannel_logout~ : Bool? = None,
   jwt_userinfo~ : Bool? = None,
@@ -134,6 +155,7 @@ pub fn Features::new(
   dpop~ : Bool? = None,
   encryption~ : Bool? = None,
   fapi~ : Bool? = None,
+  fapi_profile~ : String? = None,
   jwt_response_modes~ : Bool? = None,
   request_objects~ : Bool? = None,
   require_signed_request_object~ : Bool? = None,
@@ -165,6 +187,14 @@ pub fn Features::new(
     registration_rotate_access_token: registration_rotate_access_token.unwrap_or(
       base.registration_rotate_access_token,
     ),
+    registration_initial_access_token: match registration_initial_access_token {
+      Some(mode) => mode
+      None => base.registration_initial_access_token
+    },
+    registration_policies: match registration_policies {
+      Some(names) => names.copy()
+      None => base.registration_policies.copy()
+    },
     rp_initiated_logout: rp_initiated_logout.unwrap_or(base.rp_initiated_logout),
     backchannel_logout: backchannel_logout.unwrap_or(base.backchannel_logout),
     jwt_userinfo: jwt_userinfo.unwrap_or(
@@ -187,6 +217,10 @@ pub fn Features::new(
     dpop: dpop.unwrap_or(base.dpop),
     encryption: encryption.unwrap_or(base.encryption),
     fapi: fapi.unwrap_or(base.fapi),
+    fapi_profile: match fapi_profile {
+      Some(profile) => Some(profile)
+      None => base.fapi_profile
+    },
     jwt_response_modes: jwt_response_modes.unwrap_or(base.jwt_response_modes),
     request_objects: request_objects.unwrap_or(base.request_objects),
     require_signed_request_object: require_signed_request_object.unwrap_or(
@@ -215,6 +249,13 @@ pub fn Features::new(
   guard !table.registration_management || table.registration else {
     return Err("registrationManagement requires registration")
   }
+  guard !(table.registration &&
+    !table.registration_policies.is_empty() &&
+    table.registration_initial_access_token is RegistrationInitialAccessDisabled) else {
+    return Err(
+      "registration policies are only available in conjunction with adapter-backed initial access tokens",
+    )
+  }
   guard !table.jwt_userinfo || table.userinfo else {
     return Err("jwtUserinfo is only available in conjunction with userinfo")
   }
@@ -222,6 +263,13 @@ pub fn Features::new(
     return Err(
       "jwtIntrospection is only available in conjunction with introspection",
     )
+  }
+  let profile_valid = match table.fapi_profile {
+    None => true
+    Some(profile) => profile == "1.0 Final" || profile == "2.0"
+  }
+  guard profile_valid && (!table.fapi || table.fapi_profile is Some(_)) else {
+    return Err("'profile' must be '1.0 Final' or '2.0'")
   }
   Ok(table)
 }
@@ -269,6 +317,18 @@ pub fn Features::registration_management(self : Features) -> Bool {
 ///|
 pub fn Features::registration_rotate_access_token(self : Features) -> Bool {
   self.registration_rotate_access_token
+}
+
+///|
+pub fn Features::registration_initial_access_token(
+  self : Features,
+) -> RegistrationInitialAccessMode {
+  self.registration_initial_access_token
+}
+
+///|
+pub fn Features::registration_policies(self : Features) -> Array[String] {
+  self.registration_policies.copy()
 }
 
 ///|
@@ -342,6 +402,11 @@ pub fn Features::fapi(self : Features) -> Bool {
 }
 
 ///|
+pub fn Features::fapi_profile(self : Features) -> String? {
+  self.fapi_profile
+}
+
+///|
 pub fn Features::jwt_response_modes(self : Features) -> Bool {
   self.jwt_response_modes
 }
@@ -407,6 +472,15 @@ pub fn Features::to_json(self : Features) -> Json {
     "rotateRegistrationAccessToken": Json::boolean(
       self.registration_rotate_access_token,
     ),
+    "registrationInitialAccessToken": match
+      self.registration_initial_access_token {
+      RegistrationInitialAccessDisabled => Json::boolean(false)
+      RegistrationInitialAccessStatic(token) => Json::string(token)
+      RegistrationInitialAccessAdapterBacked => Json::boolean(true)
+    },
+    "registrationPolicies": Json::array(
+      self.registration_policies.map(Json::string),
+    ),
     "rpInitiatedLogout": Json::boolean(self.rp_initiated_logout),
     "backchannelLogout": Json::boolean(self.backchannel_logout),
     "jwtUserinfo": Json::boolean(self.jwt_userinfo),
@@ -421,6 +495,10 @@ pub fn Features::to_json(self : Features) -> Json {
     "dPoP": Json::boolean(self.dpop),
     "encryption": Json::boolean(self.encryption),
     "fapi": Json::boolean(self.fapi),
+    "fapiProfile": match self.fapi_profile {
+      Some(profile) => Json::string(profile)
+      None => Json::null()
+    },
     "jwtResponseModes": Json::boolean(self.jwt_response_modes),
     "requestObjects": Json::boolean(self.request_objects),
     "resourceIndicators": Json::boolean(self.resource_indicators),

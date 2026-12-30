@@ -133,6 +133,7 @@ fn verify_request_object(
   allowed_algs~ : Array[String] = jwa_supported_request_object_signing(),
   clock_tolerance~ : Int64 = 0,
   check_issued~ : Bool = true,
+  fapi_profile~ : String? = None,
 ) -> Result[Json, OAuthError] {
   guard jwt.length() <= 16384 else { return Err(request_object_error()) }
   let parts = jwt.split(".").collect()
@@ -190,6 +191,16 @@ fn verify_request_object(
       }
     None => ()
   }
+  if fapi_profile is Some(_) {
+    let not_before = match json_time_field(claims, "nbf") {
+      Some(value) => value
+      None => return Err(request_object_error())
+    }
+    let difference = expires - not_before
+    guard difference > 0L && difference <= 3600L else {
+      return Err(request_object_error())
+    }
+  }
   Ok(payload)
 }
 
@@ -216,6 +227,7 @@ pub fn authorization_request_from_request_object(
   allowed_algs~ : Array[String] = jwa_supported_request_object_signing(),
   extra_params~ : Array[String] = [],
   clock_tolerance~ : Int64 = 0,
+  fapi_profile~ : String? = None,
 ) -> Result[AuthorizationRequest, OAuthError] {
   let payload = match
     verify_request_object(
@@ -225,6 +237,7 @@ pub fn authorization_request_from_request_object(
       now,
       allowed_algs~,
       clock_tolerance~,
+      fapi_profile~,
     ) {
     Ok(payload) => payload
     Err(error) => return Err(error)

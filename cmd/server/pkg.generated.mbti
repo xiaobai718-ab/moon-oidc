@@ -1,7 +1,12 @@
 // Generated using `moon info`, DON'T EDIT IT
 package "xiaobai718-ab/moon-oidc/cmd/server"
 
+import {
+  "moonbitlang/core/async/http",
+}
+
 // Values
+pub fn registration_initial_access_ok(@http.RequestHeader) -> Bool
 
 // Errors
 type BadClient
@@ -16,6 +21,11 @@ type Form
 type MetadataDocumentFetch
 
 type PendingLogout
+
+pub(all) enum RegistrationPolicyOutcome {
+  RegistrationPolicyApplied(Array[String]?)
+  RegistrationPolicyRejected(String)
+}
 
 type UserInfoParameters
 

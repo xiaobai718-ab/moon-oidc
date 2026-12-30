@@ -84,6 +84,12 @@ pub fn Provider::fapi(self : Provider) -> Bool {
 }
 
 ///|
+/// The active FAPI profile ("1.0 Final" or "2.0"), or None when FAPI is off.
+pub fn Provider::fapi_profile(self : Provider) -> String? {
+  self.fapi_profile
+}
+
+///|
 /// A confidential client must carry exactly the credential record its method
 /// uses; a public client must carry none. Anything else is a configuration error
 /// rather than a client that silently falls back to no authentication.
@@ -186,6 +192,7 @@ pub fn Provider::authenticate_client(
               now,
               allowed_algs=self.enabled_jwa.client_auth_signing_alg_values(),
               clock_tolerance=self.clock_tolerance,
+              require_issuer_audience=self.fapi_profile == Some("2.0"),
             ) {
             Some(claims) =>
               if remember {

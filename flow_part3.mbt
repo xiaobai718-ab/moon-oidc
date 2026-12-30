@@ -393,10 +393,29 @@ fn AuthorizationServer::cleanup(self : AuthorizationServer) -> Unit {
           Some(session) =>
             if session.expires <= now {
               (self.store.delete)(key)
+              self.session_remove_indexes(session.uid)
             }
           None => (self.store.delete)(key)
         }
       None => ()
+    }
+  }
+  for key in (self.store.list)("session_uid") {
+    match (self.store.get)(key) {
+      Some(String(sid)) =>
+        if self.session(sid) is None {
+          (self.store.delete)(key)
+        }
+      _ => (self.store.delete)(key)
+    }
+  }
+  for key in (self.store.list)("session_alias") {
+    match (self.store.get)(key) {
+      Some(String(uid)) =>
+        if (self.store.get)(store_key("session_uid", uid)) is None {
+          (self.store.delete)(key)
+        }
+      _ => (self.store.delete)(key)
     }
   }
   self.cleanup_device()

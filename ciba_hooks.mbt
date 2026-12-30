@@ -83,6 +83,9 @@ pub async fn AuthorizationServer::backchannel_authenticate_async(
   client_notification_token~ : String? = None,
   request_context~ : String? = None,
   user_code~ : String? = None,
+  nonce~ : String? = None,
+  claims~ : String? = None,
+  authorization_details~ : Array[Json] = [],
   resources~ : Array[String] = [],
 ) -> Result[Json, OAuthError] {
   let client = match self.provider.client(client_id) {
@@ -128,10 +131,15 @@ pub async fn AuthorizationServer::backchannel_authenticate_async(
       ("binding_message", binding_message),
       ("request_context", request_context),
       ("user_code", user_code),
+      ("nonce", nonce),
+      ("claims", claims),
     ] {
     if value is Some(value) {
       parameters[name] = Json::string(value)
     }
+  }
+  if !authorization_details.is_empty() {
+    parameters["authorization_details"] = Json::array(authorization_details)
   }
   parameters[hints[0].0] = Json::string(hints[0].1)
   let context : CibaContext = {
@@ -214,6 +222,9 @@ pub async fn AuthorizationServer::backchannel_authenticate_async(
       binding_message~,
       requested_expiry~,
       client_notification_token~,
+      nonce~,
+      claims~,
+      authorization_details~,
       resources~,
     ) {
     Ok(document) => document
@@ -350,6 +361,9 @@ pub async fn AuthorizationServer::ciba_approve_async(
   acr~ : String? = None,
   amr~ : Array[String] = [],
   session_uid~ : String? = None,
+  rar~ : Array[Json] = [],
+  scopes~ : Array[String] = [],
+  resources~ : Array[String] = [],
 ) -> Result[CibaDelivery, OAuthError] {
   let expires = match (self.store.get)(ciba_key(auth_req_id)) {
     Some({ "expires": Number(expires, ..), .. }) => expires
@@ -364,6 +378,9 @@ pub async fn AuthorizationServer::ciba_approve_async(
       acr~,
       amr~,
       session_uid~,
+      rar~,
+      scopes~,
+      resources~,
     ) {
     Ok(delivery) => delivery
     Err(error) => return Err(error)

@@ -177,6 +177,7 @@ fn Provider::validate_client_and_redirect(
   let redirect_uri = if !request.redirect_uri.is_blank() {
     request.redirect_uri
   } else if self.allow_omitting_single_registered_redirect_uri() &&
+    self.fapi_profile != Some("2.0") &&
     client.redirect_uris.length() == 1 {
     // Configuration.allowOmittingSingleRegisteredRedirectUri: a client with one
     // registered redirect URI may omit it from the authorization request.
@@ -233,6 +234,21 @@ fn Provider::validate_authorization_params(
   guard !request.scope.is_blank() else {
     return Err(oauth_error("invalid_request", "scope is required"))
   }
+  if self.fapi_profile == Some("1.0 Final") {
+    let scope_openid = request.scope
+      .split(" ")
+      .collect()
+      .any(part => part.to_owned() == "openid")
+    if scope_openid {
+      guard request.nonce is Some(nonce) && !nonce.is_empty() else {
+        return Err(oauth_error("invalid_request", "nonce is required"))
+      }
+    } else {
+      guard request.state is Some(state) && !state.is_empty() else {
+        return Err(oauth_error("invalid_request", "state is required"))
+      }
+    }
+  }
   // RFC 6749 3.1.1 / OIDC Core 3.1.2.1: parse the response type set first, because PKCE,
   // nonce and FAPI requirements all depend on which components it asks for.
   let response_type = match parse_response_type(request.response_type) {
@@ -264,7 +280,7 @@ fn Provider::validate_authorization_params(
   // is requested; a public client must send a challenge, a confidential client may omit
   // PKCE entirely unless the deployment's policy says otherwise. A challenge that *is*
   // present is always validated below, required or not.
-  let pkce_required = self.requires_pkce(client)
+  let pkce_required = self.requires_pkce(client, pushed~)
   if response_type.code && pkce_required {
     guard !request.code_challenge.is_blank() else {
       return Err(oauth_error("invalid_request", "code_challenge is required"))
@@ -344,6 +360,15 @@ fn Provider::validate_authorization_params(
     return Err(
       oauth_error(
         "invalid_request", "response_mode is not allowed for this client",
+      ),
+    )
+  }
+  if self.fapi_profile == Some("1.0 Final") &&
+    !response_type.id_token &&
+    !response_mode.has_suffix(".jwt") {
+    return Err(
+      oauth_error(
+        "invalid_request", "requested response_mode is not allowed for this client or request",
       ),
     )
   }

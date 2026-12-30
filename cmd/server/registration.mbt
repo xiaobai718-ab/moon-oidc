@@ -170,11 +170,165 @@ fn initial_access_ok(expected : String?, authorization : String) -> Bool {
 }
 
 ///|
-fn registration_initial_access_ok(req : @http.RequestHeader) -> Bool {
+pub fn registration_initial_access_ok(req : @http.RequestHeader) -> Bool {
   initial_access_ok(
     @env.get_env_var("MOON_OIDC_INITIAL_ACCESS_TOKEN"),
     req.headers.get("Authorization").unwrap_or(""),
   )
+}
+
+///|
+/// How dynamic registration authorized this request: the initial access token's
+/// policy names and the bearer credential presented, if any.
+fn registration_authorization(
+  provider : @oidc.Provider,
+  engine : @oidc.AuthorizationServer,
+  req : @http.RequestHeader,
+) -> Result[(Array[String], String?), (Int32, String)] {
+  registration_authorization_header(
+    provider,
+    engine,
+    req.headers.get("Authorization").unwrap_or(""),
+  )
+}
+
+///|
+fn registration_authorization_header(
+  provider : @oidc.Provider,
+  engine : @oidc.AuthorizationServer,
+  authorization : String,
+) -> Result[(Array[String], String?), (Int32, String)] {
+  match provider.features().registration_initial_access_token() {
+    @oidc.RegistrationInitialAccessAdapterBacked => {
+      let token = match bearer_of(authorization) {
+        Some(token) => token
+        None => return Err((401, "initial access token not found"))
+      }
+      match engine.find_initial_access_token(token) {
+        Ok(Some(token_record)) => {
+          let policies = match token_record.policies {
+            Some(names) => names
+            None => []
+          }
+          Ok((policies, Some(token)))
+        }
+        Ok(None) => Err((401, "initial access token not found"))
+        Err(reason) => Err((500, reason))
+      }
+    }
+    @oidc.RegistrationInitialAccessStatic(expected) => {
+      let presented = match bearer_of(authorization) {
+        Some(token) => token
+        None => ""
+      }
+      if @oidc.constant_time_string_equal(expected, presented) {
+        Ok(([], Some(presented)))
+      } else {
+        Err((401, "invalid initial access token value"))
+      }
+    }
+    @oidc.RegistrationInitialAccessDisabled =>
+      if initial_access_ok(
+          @env.get_env_var("MOON_OIDC_INITIAL_ACCESS_TOKEN"),
+          authorization,
+        ) {
+        Ok(([], bearer_of(authorization)))
+      } else {
+        Err((401, "Initial access token required"))
+      }
+  }
+}
+
+///|
+async fn registration_gate_failure(
+  conn : @http.ServerConnection,
+  status : Int32,
+  description : String,
+) -> Unit {
+  if status == 401 {
+    registration_unauthorized(conn, description)
+  } else {
+    registration_server_error(conn, description)
+  }
+}
+
+///|
+async fn registration_server_error(
+  conn : @http.ServerConnection,
+  description : String,
+) -> Unit {
+  send_host_response(conn, 500, "Internal Server Error", extra_headers={
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Connection": "close",
+  })
+  let error : Json = {
+    "error": "server_error",
+    "error_description": description,
+  }
+  conn.write(@utf8.encode(error.stringify()))
+  conn.end_response()
+}
+
+///|
+/// Outcome of running the initial access / registration access token policies.
+pub(all) enum RegistrationPolicyOutcome {
+  RegistrationPolicyApplied(Array[String]?)
+  RegistrationPolicyRejected(String)
+}
+
+///|
+/// Upstream runs each named policy over the client properties before the schema
+/// validates them. A policy may rewrite the map, reject with an
+/// `invalid_client_metadata` reason, or replace the registration access
+/// token's policies through the context. `Err` is a deployment configuration
+/// problem (missing implementation), not a client error.
+fn run_registration_policies(
+  provider : @oidc.Provider,
+  issuer : String,
+  client_id : String,
+  token : String?,
+  policies : Array[String],
+  fields : Map[String, Json],
+) -> Result[RegistrationPolicyOutcome, String] {
+  if policies.is_empty() {
+    return Ok(RegistrationPolicyApplied(None))
+  }
+  let context : @oidc.RegistrationPolicyContext = {
+    issuer,
+    client_id,
+    token,
+    registration_access_token_policies: None,
+  }
+  for name in policies {
+    let policy = match provider.registration_policy(name) {
+      Some(policy) => policy
+      None => return Err("policy " + name + " not configured")
+    }
+    match (policy.apply)(context, fields) {
+      Ok(_) => ()
+      Err(reason) => return Ok(RegistrationPolicyRejected(reason))
+    }
+  }
+  Ok(RegistrationPolicyApplied(context.registration_access_token_policies))
+}
+
+///|
+fn registration_event(event : String, client_id : String) -> Json {
+  { "event": Json::string(event), "client_id": Json::string(client_id) }
+}
+
+///|
+fn registration_access_token_event(
+  client_id : String,
+  policies : Array[String],
+) -> Json {
+  {
+    "event": Json::string("registration_access_token.saved"),
+    "kind": Json::string("RegistrationAccessToken"),
+    "client_id": Json::string(client_id),
+    "policies": Json::array(policies.map(Json::string)),
+  }
 }
 
 ///|
@@ -247,15 +401,34 @@ async fn fetch_registration_response(
     None => ()
   }
   @async.with_timeout(2500, () => {
-    let (header, body) = @http.get(url, headers={ "Accept": "application/json" }) catch {
+    let (header, stream) = @http.get_stream(url, headers={
+      "Accept": "application/json",
+    }) catch {
       _ => return Err("could not be reached")
     }
+    defer stream.close()
     if header.code != 200 {
       return Err("answered " + header.code.to_string())
     }
-    let text = body.text() catch { _ => return Err("could not be read") }
-    guard max_bytes <= 0 || @utf8.encode(text).length() <= max_bytes else {
-      return Err("is larger than the allowed limit")
+    // Enforce the response body limit while streaming instead of buffering first.
+    let collected : Array[Byte] = []
+    while true {
+      let chunk = stream.read() catch { _ => return Err("could not be read") }
+      match chunk {
+        None => break
+        Some(bytes) => {
+          guard max_bytes <= 0 ||
+            collected.length() + bytes.length() <= max_bytes else {
+            return Err("is larger than the allowed limit")
+          }
+          for byte in bytes {
+            collected.push(byte)
+          }
+        }
+      }
+    }
+    let text = @utf8.decode(Bytes::from_array(collected)) catch {
+      _ => return Err("could not be read")
     }
     guard !text.is_empty() else { return Err("was empty") }
     Ok((text, header.headers))
@@ -376,9 +549,13 @@ async fn handle_register(
   engine : @oidc.AuthorizationServer,
   state_path : String,
 ) -> Unit {
-  guard registration_initial_access_ok(req) else {
-    registration_unauthorized(conn, "Initial access token required")
-    return
+  let (initial_policies, initial_token) = match
+    registration_authorization(provider, engine, req) {
+    Ok(result) => result
+    Err((status, description)) => {
+      registration_gate_failure(conn, status, description)
+      return
+    }
   }
   let json = registration_body(conn) catch {
     _ => {
@@ -441,6 +618,46 @@ async fn handle_register(
   let (secret_hash, client_secret, _) = registration_credentials(
     json, auth_method,
   )
+  let mut rat_policies = initial_policies.copy()
+  let json = if !initial_policies.is_empty() {
+    let fields = copy_registration_fields(json)
+    match
+      run_registration_policies(
+        provider,
+        provider.issuer(),
+        client_id,
+        initial_token,
+        initial_policies,
+        fields,
+      ) {
+      Err(reason) => {
+        registration_server_error(conn, reason)
+        return
+      }
+      Ok(RegistrationPolicyRejected(reason)) => {
+        registration_bad_metadata(conn, reason)
+        return
+      }
+      Ok(RegistrationPolicyApplied(replacement_policies)) => {
+        match replacement_policies {
+          Some(policies) => rat_policies = policies
+          None => ()
+        }
+        Json::object(fields)
+      }
+    }
+  } else {
+    json
+  }
+  if !rat_policies.is_empty() {
+    match provider.validate_registration_policies(rat_policies) {
+      Ok(_) => ()
+      Err(reason) => {
+        registration_server_error(conn, reason)
+        return
+      }
+    }
+  }
   let parsed = match
     @oidc.parse_client_registration(
       json,
@@ -481,9 +698,18 @@ async fn handle_register(
     provider.register_dynamic_client(
       registration,
       registration_secret_hash(access_token),
+      policies=rat_policies,
     ) {
     Err(error) => registration_bad_metadata(conn, error.message())
     Ok(_) => {
+      provider.emit(
+        "registration_access_token.saved",
+        registration_access_token_event(client_id, rat_policies),
+      )
+      provider.emit(
+        "registration_create.success",
+        registration_event("registration_create.success", client_id),
+      )
       persist_state(engine, state_path)
       respond(
         conn,
@@ -563,6 +789,31 @@ async fn handle_registration_put(
     auth_method,
     existing=Some(existing),
   )
+  let stored_policies = provider.registration_client_policies(client_id)
+  let json = if !stored_policies.is_empty() {
+    let fields = copy_registration_fields(json)
+    match
+      run_registration_policies(
+        provider,
+        provider.issuer(),
+        client_id,
+        None,
+        stored_policies,
+        fields,
+      ) {
+      Err(reason) => {
+        registration_server_error(conn, reason)
+        return
+      }
+      Ok(RegistrationPolicyRejected(reason)) => {
+        registration_bad_metadata(conn, reason)
+        return
+      }
+      Ok(RegistrationPolicyApplied(_)) => Json::object(fields)
+    }
+  } else {
+    json
+  }
   let parsed = match
     @oidc.parse_client_registration(
       json,
@@ -619,6 +870,21 @@ async fn handle_registration_put(
       } else {
         None
       }
+      match rotated_token {
+        Some(_) =>
+          provider.emit(
+            "registration_access_token.saved",
+            registration_access_token_event(
+              client_id,
+              provider.registration_client_policies(client_id),
+            ),
+          )
+        None => ()
+      }
+      provider.emit(
+        "registration_update.success",
+        registration_event("registration_update.success", client_id),
+      )
       persist_state(engine, state_path)
       respond(
         conn,
@@ -645,6 +911,10 @@ async fn handle_registration_delete(
   state_path : String,
 ) -> Unit {
   if provider.delete_dynamic_client(client_id) {
+    provider.emit(
+      "registration_delete.success",
+      registration_event("registration_delete.success", client_id),
+    )
     persist_state(engine, state_path)
     send_host_response(conn, 204, "No Content", extra_headers={
       "Cache-Control": "no-store",
@@ -676,6 +946,16 @@ async fn handle_registration_manage(
   guard provider.verify_registration_token(client_id, token) else {
     registration_unauthorized(conn, "Invalid registration access token")
     return
+  }
+  let stored_policies = provider.registration_client_policies(client_id)
+  if !stored_policies.is_empty() {
+    match provider.validate_registration_policies(stored_policies) {
+      Ok(_) => ()
+      Err(reason) => {
+        registration_server_error(conn, reason)
+        return
+      }
+    }
   }
   match req.meth {
     Get => handle_registration_get(conn, provider, client_id)
