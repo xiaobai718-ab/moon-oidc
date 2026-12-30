@@ -21,6 +21,11 @@
   "clients": [
     {
       "client_id": "diff-web",
+      "token_endpoint_auth_method": "none",
+      "response_types": [
+        "code",
+        "code id_token"
+      ],
       "redirect_uris": [
         "http://127.0.0.1:8099/callback"
       ],
@@ -42,6 +47,10 @@
     },
     {
       "client_id": "diff-pairwise",
+      "token_endpoint_auth_method": "none",
+      "response_types": [
+        "code"
+      ],
       "redirect_uris": [
         "http://127.0.0.1:8099/pairwise"
       ],
@@ -53,6 +62,8 @@
     },
     {
       "client_id": "diff-ciba",
+      "token_endpoint_auth_method": "none",
+      "response_types": [],
       "redirect_uris": [
         "http://127.0.0.1:8099/ciba-cb"
       ],

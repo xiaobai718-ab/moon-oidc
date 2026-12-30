@@ -6,7 +6,7 @@
 
 **31日验收接手优先读[独立交接书](DEADLINE_HANDOFF_2026-12-31.md)**：包含全部剩余工作包、源码入口、建议顺序、逐项完成标准、环境与最终验证命令。`3315eae`的[双平台CI已通过](https://github.com/xiaobai718-ab/moon-oidc/actions/runs/52552100841)，该提交修复Windows日志编码，不改变协议实现。
 
-历史完整验证（代码`0dd1429`）：fmt/check/build通过，Native **545/545**通过；全部11个签名/HTTP/第三方客户端验证脚本通过，另有126组合请求加密矩阵通过。真实双边为**75/77**观测一致，两项为JWKS密钥数量和类型库存。见[验证摘要](parity/latest-verification.json)及[双边差异摘要](parity/latest-bilateral-summary.json)。这些是已执行测试的范围，不代表完整上游或OIDF认证。**本轮工作包C/D/E/F本地分片**（未推送）已通过fmt/check/build/能力报告检查及Native **587/587**，并重跑client_demo 28/28、CIBA真实HTTP、metadata_choices 5项、restart 4项、cookie 6项通过；详见[PORTING_WORKLOG.md](PORTING_WORKLOG.md)尾部。其余HTTP脚本（JWE/请求加密矩阵/mTLS/Authlib/RP演示等）、双边差分与远端CI尚未在本轮重跑。
+历史完整验证（代码`0dd1429`）：fmt/check/build通过，Native **545/545**通过；全部11个签名/HTTP/第三方客户端验证脚本通过，另有126组合请求加密矩阵通过。真实双边为**75/77**观测一致，两项为JWKS密钥数量和类型库存。见[验证摘要](parity/latest-verification.json)及[双边差异摘要](parity/latest-bilateral-summary.json)。这些是已执行测试的范围，不代表完整上游或OIDF认证。**本轮工作包C/D/E/F本地分片**（未推送）已通过fmt/check/build/能力报告检查及Native **587/587**，并重跑client_demo 28/28、CIBA真实HTTP、metadata_choices 5项、restart 4项、cookie 6项通过；详见[PORTING_WORKLOG.md](PORTING_WORKLOG.md)尾部。全部14个HTTP/互操作脚本均已复跑通过；双边75/77观测一致，保留2项JWKS库存差异（未删除观测）。远端双平台CI待推送后验证。
 
 ## 本批补齐的实现
 
