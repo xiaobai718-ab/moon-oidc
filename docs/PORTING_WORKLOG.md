@@ -167,3 +167,5 @@
 - 代码`ae600aa`干净工作树上rc3全量验证通过：597/597、全部18步、28项客户端、重启4、Cookie6、RP4、14签名算法、11算法44签名、78组合156响应、mTLS/CIBA/注册、126请求加密组合及对称PAR、Authlib6项。包内容和解包check、发布dry-run通过。正式发布及CI状态统一见RELEASE_VERIFICATION，不把历史结果冒充新结果。
 
 - **发布与独立安装。** `moon publish`返回200 OK，0.4.0已发布；独立消费模块从Mooncakes实际下载精确版本并Native check/run通过，输出`/token`与`opaque`，无本地path override。此前一次消费脚本的`moon run`遗漏包路径，修正为`moon run . --target native`后运行成功，不涉及库代码修复。
+
+- **最终CI。** `995a998`对应[52745175738](https://github.com/xiaobai718-ab/moon-oidc/actions/runs/52745175738)已完成且success，Ubuntu/Windows的core与interop全部成功。后续只提交结果文档，源码/接口/依赖/CI/验收脚本无变化，以`[skip ci]`避免重复耗时验证。

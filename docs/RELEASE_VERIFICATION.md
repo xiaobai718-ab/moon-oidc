@@ -32,8 +32,8 @@
 - **正式发布成功**：`moon publish` 返回 `200 OK`；发布代码为 `1b7eb76`（相对已测 `ae600aa` 只更新验证文档）。
 - **独立注册表安装通过**：新消费模块执行 `moon add xiaobai718-ab/moon-oidc@0.4.0`，实际下载该版本，没有本地 path override；Native 严格检查和 `moon run . --target native` 均通过，输出 `/token`、`opaque`。
 - [Mooncakes 包](https://mooncakes.io/docs/xiaobai718-ab/moon-oidc) 可用；ZIP SHA-256 和独立消费结果记录在结构化摘要。
-- 远端 rc3 双平台 CI 待本批集中推送后收取；不把本地结果写成远端已通过。
+- **远端 rc3 双平台 CI 全部成功**：[52745175738](https://github.com/xiaobai718-ab/moon-oidc/actions/runs/52745175738)，核查提交 `995a998348ad60deb2a4fb4a0aa177249f1b46bf`；Ubuntu、Windows 均完成 core 与 interop。后续仅补文档记录，使用 `[skip ci]` 避免重复整套测试，协议源码、构建配置与验收脚本未再变动。
 
 ## 验证边界
 
-本次未重新运行上游完整套件、双边差分或 OIDF 认证。历史 75/77 不是本次新结果，也不是完整兼容率。长期缺口见 [ROADMAP.md](ROADMAP.md)。本地通过不代替远端同提交 CI。
+本次未重新运行上游完整套件、双边差分或 OIDF 认证。历史 75/77 不是本次新结果，也不是完整兼容率。长期缺口见 [ROADMAP.md](ROADMAP.md)。本地验证与远端结果已分别记录，不将历史基线当作新版本结果。
