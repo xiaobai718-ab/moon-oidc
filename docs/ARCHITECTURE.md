@@ -17,7 +17,7 @@ cmd/server (Native HTTP host) -> AuthorizationServer (protocol engine)
 | 根包 `config*.mbt`、`features.mbt`、`routes.mbt` | 类型化配置、客户端元数据、功能开关和路由 |
 | `authorization.mbt`、`flow*.mbt`、`interaction*.mbt` | 请求验证、授权状态机、登录/同意与结果恢复 |
 | `account*.mbt`、`claims.mbt` | 同步/异步账户、身份声明上下文和过滤 |
-| `store.mbt`、`adapter*.mbt`、`session_model.mbt`、`persistence*.mbt` | 状态存储、模型桥接、Adapter 权威读取和快照恢复 |
+| `store.mbt`、`adapter*.mbt`、`session_model.mbt`、`flow_part2.mbt` | 状态存储、模型桥接、Adapter 权威读取和快照恢复 |
 | `signing*.mbt`、`client_jose.mbt`、`issuer_jwks.mbt`、`jwe.mbt` | JOSE、客户端/发行方密钥与算法选择 |
 | `ciba*.mbt`、`device.mbt`、`par.mbt`、`registration*.mbt` | 可选协议扩展 |
 | `cmd/server/` | HTTP、表单、Cookie、网络读取、状态文件和示例交互宿主 |

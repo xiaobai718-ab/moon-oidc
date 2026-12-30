@@ -13,6 +13,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from server_test_env import server_environment
 from client_demo import Client
 from interaction_client import resume_interaction
 
@@ -58,7 +59,7 @@ def main():
             config_path.write_text(json.dumps(config), encoding='utf-8')
             log = open(directory / ('server-' + keys[0] + '.log'), 'wb')
             proc = subprocess.Popen([str(executable)], cwd=root,
-                env=dict(os.environ, MOON_OIDC_CONFIG=str(config_path),
+                env=server_environment(root, MOON_OIDC_CONFIG=str(config_path),
                     MOON_OIDC_DATA=str(directory / 'data'), MOON_OIDC_PORT=str(port),
                     MOON_OIDC_ISSUER=base), stdout=log, stderr=subprocess.STDOUT,
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)

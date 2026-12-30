@@ -13,7 +13,8 @@ pub let grant_type_client_credentials : String = "client_credentials"
 
 ///|
 /// A pending device authorization. Device grants are short-lived browser-facing
-/// state and, like login interactions, are not written into the snapshot.
+/// state and are not written into the CLI file snapshot. Hosts needing device
+/// approval continuity across restarts must supply the asynchronous Adapter.
 priv struct DeviceGrant {
   client_id : String
   user_code : String
@@ -313,12 +314,14 @@ pub fn AuthorizationServer::device_authorize(
   // Upstream lib/actions/authorization/device.js#deviceAuthorizationResponse answers
   // exactly these members: no `interval` and no `scope`. The polling interval is an
   // internal throttle, and the granted scope is not echoed here.
+  let verification_uri = self.provider.issuer() +
+    self.provider.routes().code_verification()
   Ok({
     "device_code": Json::string(device_code),
     "user_code": Json::string(user_code),
-    "verification_uri": Json::string(self.provider.issuer() + "/device"),
+    "verification_uri": Json::string(verification_uri),
     "verification_uri_complete": Json::string(
-      self.provider.issuer() + "/device?user_code=" + form_encode(user_code),
+      verification_uri + "?user_code=" + form_encode(user_code),
     ),
     "expires_in": Json::number(self.ttl_of("DeviceCode").to_double()),
   })

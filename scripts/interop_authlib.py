@@ -23,6 +23,7 @@ import urllib.request
 from authlib.integrations.requests_client import OAuth2Session
 from authlib.jose import JsonWebKey, JsonWebToken
 
+from server_test_env import server_environment
 from interaction_client import follow_interaction, interaction_form, resume_interaction
 
 
@@ -100,7 +101,7 @@ def main():
     checks = []
     with tempfile.TemporaryFile() as log:
         server = subprocess.Popen([str(binary(root))], cwd=root,
-            env=dict(os.environ, MOON_OIDC_PORT=str(port),
+            env=server_environment(root, MOON_OIDC_PORT=str(port),
                      MOON_OIDC_DATA=str(data_dir)),
             stdout=log, stderr=subprocess.STDOUT,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)

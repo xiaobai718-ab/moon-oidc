@@ -4,7 +4,7 @@
 
 本期交付完整可复现的核心授权服务器；完整 node-oidc-provider 功能与行为对齐继续作为后续目标。验收取 **2026-12-31 23:59** 的仓库快照，2027 年一月第一周执行；不要理解成一月仍可补入本期快照。
 
-先读 README、[CURRENT_IMPLEMENTATION](CURRENT_IMPLEMENTATION.md)、[RELEASE_VERIFICATION](RELEASE_VERIFICATION.md)、[ROADMAP](ROADMAP.md)，再检查当前 Git 状态和对应 CI。不要沿用历史阶段文档中的测试数、待办和“未推送”状态。
+先读 README、[CURRENT_IMPLEMENTATION](CURRENT_IMPLEMENTATION.md)、[RELEASE_VERIFICATION](RELEASE_VERIFICATION.md)、[ROADMAP](ROADMAP.md)，以及 [FEATURE_STATUS](FEATURE_STATUS.md)，再检查当前 Git 状态和对应 CI。不要沿用历史阶段文档中的测试数、待办和“未推送”状态。
 
 ## 环境与入口
 

@@ -18,6 +18,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from server_test_env import server_environment
 from interaction_client import follow_interaction, interaction_form, interaction_id, resume_interaction
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -30,7 +31,7 @@ def b64(data):
 def unb64(value):
     return base64.urlsafe_b64decode(value + '=' * (-len(value) % 4))
 
-def verify_id_token(token, jwks, issuer, nonce):
+def verify_id_token(token, jwks, issuer, nonce, client_id='demo-web'):
     head, body, signature = token.split('.')
     header, claims = json.loads(unb64(head)), json.loads(unb64(body))
     assert header['alg'] == 'RS256' and 'typ' not in header, header
@@ -43,8 +44,8 @@ def verify_id_token(token, jwks, issuer, nonce):
     digest = bytes.fromhex('3031300d060960864801650304020105000420') + hashlib.sha256((head + '.' + body).encode()).digest()
     expected = b'\x00\x01' + b'\xff' * (width - len(digest) - 3) + b'\x00' + digest
     assert encoded == expected, 'RS256 signature mismatch'
-    assert claims['iss'] == issuer and claims['aud'] == 'demo-web'
-    assert claims['nonce'] == nonce and claims['sub'] == 'demo-user'
+    assert claims['iss'] == issuer and claims['aud'] == client_id
+    assert claims.get('nonce') == nonce and claims['sub'] == 'demo-user'
     assert claims['iat'] <= time.time() + 5 < claims['exp']
     return claims
 
@@ -324,14 +325,16 @@ def scenario(base, password):
         note='Captured from a real local run. Access token was revoked by replay test; signing key is ephemeral. Not reusable credentials.')
 
 def main():
+    if not __debug__:
+        raise SystemExit('Python assertions are disabled; remove -O / PYTHONOPTIMIZE before running this check.')
     parser = argparse.ArgumentParser()
     parser.add_argument('--base', help='Use an already-running loopback server')
     parser.add_argument('--report', help='Write actual run evidence JSON')
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
-    password = os.environ.get('MOON_OIDC_DEMO_PASSWORD', 'demo-password')
+    password = os.environ.get('MOON_OIDC_DEMO_PASSWORD', 'demo-password') if args.base else 'demo-password'
     process = None
-    with tempfile.TemporaryFile() as log:
+    with tempfile.TemporaryDirectory(prefix='moon-oidc-demo-') as data_dir, tempfile.TemporaryFile() as log:
         try:
             base = args.base
             if base is None:
@@ -345,7 +348,8 @@ def main():
                 if binary is None:
                     raise SystemExit('Run moon build --target native first')
                 process = subprocess.Popen([str(binary)], cwd=root,
-                    env=dict(os.environ, MOON_OIDC_PORT=str(port)), stdout=log, stderr=subprocess.STDOUT,
+                    env=server_environment(root, MOON_OIDC_PORT=port,
+                        MOON_OIDC_DATA=data_dir), stdout=log, stderr=subprocess.STDOUT,
                     creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
                 deadline = time.monotonic() + 90
                 while True:
@@ -358,6 +362,9 @@ def main():
                     time.sleep(0.2)
             assert re.fullmatch(r'http://127\.0\.0\.1:[0-9]+', base), 'Use loopback demo only'
             report = scenario(base, password)
+            if args.base:
+                report['note'] = ('Captured from the explicitly selected existing server. '
+                    'Replay and revocation tests change its test credentials; its keys are not temporary.')
             if args.report:
                 Path(args.report).parent.mkdir(parents=True, exist_ok=True)
                 Path(args.report).write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding='utf-8')

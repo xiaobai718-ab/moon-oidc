@@ -12,6 +12,7 @@ import time
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+from server_test_env import server_environment
 from client_demo import Client, b64
 from restart_check import binary_path, free_port, stop, wait_healthy
 
@@ -70,7 +71,7 @@ def main():
         base = f'http://127.0.0.1:{port}'
         with open(directory / 'server.log', 'w+b') as log:
             proc = subprocess.Popen([str(binary_path(root))], cwd=root,
-                env=dict(os.environ, MOON_OIDC_CONFIG=str(path), MOON_OIDC_DATA=str(directory / 'data'), MOON_OIDC_PORT=str(port)),
+                env=server_environment(root, MOON_OIDC_CONFIG=str(path), MOON_OIDC_DATA=str(directory / 'data'), MOON_OIDC_PORT=str(port)),
                 stdout=log, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
             try:
                 wait_healthy(base, proc, log)
@@ -107,7 +108,7 @@ def main():
                 assert status == 400 and json.loads(body)['error'] == 'temporarily_unavailable', (status, body)
                 stop(proc)
                 proc = subprocess.Popen([str(binary_path(root))], cwd=root,
-                    env=dict(os.environ, MOON_OIDC_CONFIG=str(path), MOON_OIDC_DATA=str(directory / 'data'), MOON_OIDC_PORT=str(port)),
+                    env=server_environment(root, MOON_OIDC_CONFIG=str(path), MOON_OIDC_DATA=str(directory / 'data'), MOON_OIDC_PORT=str(port)),
                     stdout=log, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
                 wait_healthy(base, proc, log)
                 deadline = time.monotonic() + 10

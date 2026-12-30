@@ -4,7 +4,7 @@
 
 使用 MoonBit 实现的 Native OAuth 2.0 / OpenID Connect 授权服务器。参考 [node-oidc-provider 9.16.1](https://github.com/panva/node-oidc-provider/tree/v9.16.1)，提供真实可运行的登录、授权码 + PKCE、身份和访问凭据签发、刷新、UserInfo 与会话管理。
 
-本期交付以核心流程完整、可测试、可复现为目标。完整上游功能与行为对齐仍在推进；不声明完整移植或 OIDF 认证。已实现范围、待对齐项目与历史差分分别见 [当前实现](docs/CURRENT_IMPLEMENTATION.md)、[后续计划](docs/ROADMAP.md) 和 [历史协议测试映射](docs/CONFORMANCE.md)。
+本期交付以核心流程完整、可测试、可复现为目标。完整上游功能与行为对齐仍在推进；不声明完整移植或 OIDF 认证。已实现范围、待对齐项目与历史差分分别见 [当前实现](docs/CURRENT_IMPLEMENTATION.md)、[后续计划](docs/ROADMAP.md)、[逐项功能状态](docs/FEATURE_STATUS.md) 和 [历史协议测试映射](docs/CONFORMANCE.md)。
 
 ## 安装
 
@@ -23,7 +23,7 @@ moon build --target native --deny-warn
 moon add xiaobai718-ab/moon-oidc
 ```
 
-公开导入路径为 `xiaobai718-ab/moon-oidc`，目标为 Native。**[0.4.0 已发布](https://mooncakes.io/docs/xiaobai718-ab/moon-oidc)**，已从注册表独立安装、检查和运行；实际结果见 [验收记录](docs/RELEASE_VERIFICATION.md)。
+公开导入路径为 `xiaobai718-ab/moon-oidc`，目标为 Native。[Mooncakes 发布与独立安装](https://mooncakes.io/docs/xiaobai718-ab/moon-oidc)的实际版本和结果见 [验收记录](docs/RELEASE_VERIFICATION.md)。
 
 ## 运行与示例
 
@@ -54,12 +54,12 @@ moon run examples/basic --target native
 | 范围 | 内容 |
 | --- | --- |
 | 核心授权 | 登录与同意、Authorization Code + PKCE S256、Discovery/JWKS、ID Token、Access Token、UserInfo |
-| 账户与客户端 | 多账户/多客户端、公共与机密客户端、密码记录、可注入同步/异步账户 |
-| 生命周期 | 刷新、撤销、内省、会话复用、RP 退出、文件持久化与重启；库侧提供异步 Adapter |
-| 扩展 | PAR/JAR、动态注册、Device、CIBA poll/ping、DPoP、mTLS、JOSE/JWE、JARM 等已有实现和针对性测试 |
+| 账户与客户端 | 多账户/多客户端、公共与机密客户端、密码记录；核心代码流和 UserInfo 可接同步/异步账户，隐式/混合流的异步 claims 待补 |
+| 生命周期 | 刷新、撤销、内省、会话复用、RP 退出；核心凭据和会话的文件恢复。Device/PAR 待授权状态不在 CLI 快照中；AsyncAdapter 需由库使用者接入 |
+| 部分移植的扩展 | PAR/JAR、动态注册、Device、CIBA poll/ping、DPoP、mTLS、JOSE/JWE、JARM 已有实现和针对性测试；各自限制及证据见 [功能状态表](docs/FEATURE_STATUS.md)，不声明完整等价 |
 | 继续对齐 | 全客户端 schema、全模型/事件语义、授权端点异步 claims、FAPI 一致性及实验草案等，见 [ROADMAP](docs/ROADMAP.md) |
 
-扩展按功能开关和部署配置启用，代表性测试不表示整份规范完全兼容。默认 Access Token 为 opaque；演示 JWT 是显式配置。`tokenExchange` 是 MoonOIDC 的可选扩展。当前提供本地 loopback 演示，未完成生产安全审计或多实例部署验证。
+扩展按功能开关和部署配置启用，代表性测试不表示整份规范完全兼容。默认 Access Token 为 opaque；演示 JWT 是显式配置。`tokenExchange` 是 MoonOIDC 的可选扩展。当前提供本地 loopback HTTP 演示，mTLS 需可信 TLS 终止代理；未内置 HTTPS 服务器，未完成生产安全审计或多实例部署验证。默认退出结束浏览器会话，已签发凭据按撤销端点或部署策略处理。
 
 ## 检查与测试
 
@@ -77,7 +77,7 @@ python -m pip install -r scripts/requirements-interop.txt
 python scripts/acceptance_check.py
 ```
 
-建议使用隔离 Python 环境，详见 [USAGE](docs/USAGE.md)。`--group core` 执行上述检查及核心 HTTP 示例，`--group interop` 执行全部外部互操作脚本。实际命令、工具链、提交、工作树状态、日志和结果写入 `_build/acceptance/`；失败即停止。CI 保留同类报告和日志作为 artifact。
+建议使用隔离 Python 环境，详见 [USAGE](docs/USAGE.md)。自动示例服务使用隔离数据目录，不复用手动运行的 `data/`；`rp_flow_check.py` 需要本机 8080/8081 端口空闲。`--group core` 执行上述检查及核心 HTTP 示例，`--group interop` 执行全部外部互操作脚本。实际命令、工具链、提交、工作树状态、日志和结果写入 `_build/acceptance/`；失败即停止。CI 保留同类报告和日志作为 artifact。
 
 独立脚本分别验证重启、Cookie、两个真实回调应用、Authlib、签名、响应/请求加密、mTLS、CIBA 和注册恢复。上游双边对照另见 `tests/differential/`；它不是完整上游套件或认证。
 

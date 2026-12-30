@@ -18,6 +18,7 @@ import urllib.parse
 import urllib.request
 import http.cookiejar
 
+from server_test_env import server_environment
 from interaction_client import follow_interaction, interaction_form, resume_interaction
 
 
@@ -137,7 +138,7 @@ def main():
     checks = []
     with tempfile.TemporaryFile() as log, tempfile.TemporaryFile() as rp_log:
         server = subprocess.Popen([str(provider_bin)], cwd=root,
-            env=dict(os.environ, MOON_OIDC_PORT=str(provider_port),
+            env=server_environment(root, MOON_OIDC_PORT=str(provider_port),
                      MOON_OIDC_DATA=str(data_dir)),
             stdout=log, stderr=subprocess.STDOUT,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)

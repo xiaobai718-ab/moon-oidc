@@ -14,6 +14,7 @@ import tempfile
 import time
 import urllib.parse
 
+from server_test_env import server_environment
 from client_demo import Client
 
 
@@ -49,7 +50,7 @@ def wait_healthy(base, process, log, deadline=120):
 
 def start(binary, root, port, data_dir, log):
     process = subprocess.Popen([str(binary)], cwd=root,
-        env=dict(os.environ, MOON_OIDC_PORT=str(port), MOON_OIDC_DATA=str(data_dir)),
+        env=server_environment(root, MOON_OIDC_PORT=str(port), MOON_OIDC_DATA=str(data_dir)),
         stdout=log, stderr=subprocess.STDOUT,
         creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
     wait_healthy(f'http://127.0.0.1:{port}', process, log)

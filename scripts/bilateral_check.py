@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import time
 
+from server_test_env import server_environment
 from client_demo import Client
 from restart_check import binary_path, free_port, stop, wait_healthy
 
@@ -23,7 +24,7 @@ def main():
         with open(output / 'native.log', 'w+b') as native_log, open(output / 'upstream.log', 'w+b') as upstream_log:
             try:
                 native = subprocess.Popen([str(binary_path(root))], cwd=root,
-                    env=dict(os.environ, MOON_OIDC_PORT=str(native_port), MOON_OIDC_ISSUER=native_base,
+                    env=server_environment(root, MOON_OIDC_PORT=str(native_port), MOON_OIDC_ISSUER=native_base,
                         MOON_OIDC_CONFIG=str(root / 'tests/differential/upstream/moonoidc.json'), MOON_OIDC_DATA=temporary),
                     stdout=native_log, stderr=subprocess.STDOUT,
                     creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)

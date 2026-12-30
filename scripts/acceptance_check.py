@@ -18,9 +18,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def capture(command):
-    result = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, text=True, encoding='utf-8',
-                            errors='replace', check=False)
+    try:
+        result = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, encoding='utf-8',
+                                errors='replace', check=False)
+    except OSError as error:
+        return 127, str(error)
     return result.returncode, result.stdout.strip()
 
 
@@ -36,7 +39,9 @@ def main():
     args = parser.parse_args()
     output = (ROOT / args.output).resolve()
     output.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, PYTHONUTF8='1', PYTHONIOENCODING='utf-8')
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith('MOON_OIDC_')}
+    env.update(PYTHONUTF8='1', PYTHONIOENCODING='utf-8', PYTHONUNBUFFERED='1')
     moon = 'moon.exe' if os.name == 'nt' else 'moon'
     compiler = 'moonc.exe' if os.name == 'nt' else 'moonc'
     _, commit = capture(['git', 'rev-parse', 'HEAD'])
@@ -54,6 +59,17 @@ def main():
 
     def save():
         path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+
+    if not __debug__:
+        report['error'] = 'Python assertions are disabled; remove -O / PYTHONOPTIMIZE before verification.'
+        save()
+        print(report['error'], file=sys.stderr)
+        return 1
+    if args.group != 'core' and node_code != 0:
+        report['error'] = 'Node.js is required for the interop group: ' + node_version
+        save()
+        print(report['error'], file=sys.stderr)
+        return 1
 
     match = re.search(r'(?<![\d.])(\d+)\.(\d+)\.(\d+)(?:-rc(\d+))?', compiler_version)
     acceptable = False
@@ -75,6 +91,7 @@ def main():
         ('library-example', [moon, 'run', 'examples/basic', '--target', 'native']),
         ('demo-config', [moon, 'run', 'cmd/admin', '--target', 'native', '--', 'check-config', 'config/demo.json']),
         ('client-demo', [sys.executable, 'scripts/client_demo.py', '--report', str(output / 'mvp-example.json')]),
+        ('readme-http', [sys.executable, 'scripts/readme_http_check.py', '--report', str(output / 'readme-http.json')]),
         ('restart', [sys.executable, 'scripts/restart_check.py']),
         ('cookies', [sys.executable, 'scripts/cookie_check.py']),
         ('relying-parties', [sys.executable, 'scripts/rp_flow_check.py']),
