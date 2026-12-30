@@ -178,3 +178,5 @@
 - 新增README HTTP10项检查默认opaque、内省/刷新/撤销、Device自定义路由审批换取可用凭据及原数据保护，纳入core；代码11fe049干净工作树上rc3完整598/598、19/19及全部互操作通过。原始记录_build/readme-review，仓库记录docs/acceptance/readme-review.json。发布与新CI仅以RELEASE_VERIFICATION实际收取状态为准。
 
 - **0.4.1发布复验。** 发布预检/解包check通过，正式发布200 OK；独立消费模块实际下载0.4.1并Native check/run成功。239个实现/接口/脚本文件与仓库一致，包内容排除本地构建/数据/凭据并保留新回归脚本、隔离模块、示例和许可证。新CI仍以52753301848实际结果为准。
+
+- **0.4.1最终远端验证。** 9457f92对应[52753301848](https://github.com/xiaobai718-ab/moon-oidc/actions/runs/52753301848)completed/success，Ubuntu和Windows的core/interop全部通过。其源码与本地完整通过的11fe049相同；后续均为文档结果提交，跳过重复CI。

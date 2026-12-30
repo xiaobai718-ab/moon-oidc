@@ -25,3 +25,7 @@
 - 全schema、全模型并发/事件、FAPI/OIDF和实验草案等仍是后续任务，不声明完整上游移植或认证。
 
 完整说明及证据入口见 [FEATURE_STATUS.md](FEATURE_STATUS.md)。默认退出结束浏览器会话，不宣称自动撤销全部已签发Token。显式 `client_demo.py --base` 要使用专用的demo兼容实例，会改变其中的测试凭据。
+
+## 本批最终结果
+
+0.4.1已发布并经注册表独立安装、Native检查和运行；239个实现/接口/脚本文件与仓库一致。本地598/598、19步及README HTTP10项通过；[新双平台CI](https://github.com/xiaobai718-ab/moon-oidc/actions/runs/52753301848)全部成功。实际结果和提交绑定见RELEASE_VERIFICATION，不宣称完整上游或认证。

@@ -30,7 +30,7 @@
 - **Mooncakes 0.4.1已发布**：发布预检通过，`moon publish` 返回200 OK。
 - **独立注册表消费通过**：实际下载0.4.1，Native严格检查和运行均成功，输出`/token`、`opaque`，没有本地path override。
 - **发布内容核对通过**：239个实现/接口/脚本文件与仓库一致（仅归一化CRLF/LF）；ZIP不含构建、运行数据、参考checkout或凭据目录，包含新隔离模块、README HTTP脚本、示例和许可证。源提交及ZIP SHA-256见结构化记录。
-- 新CI：[52753301848](https://github.com/xiaobai718-ab/moon-oidc/actions/runs/52753301848)，受测提交 `9457f928d087d4ebdafd67807859aad9c9262573` 与本地已测源码相同，执行core/interop。当前仍在运行；完成后记录实际结果。
+- 新CI：[52753301848](https://github.com/xiaobai718-ab/moon-oidc/actions/runs/52753301848)，受测提交 `9457f928d087d4ebdafd67807859aad9c9262573` 与本地已测源码相同，执行core/interop。**Ubuntu、Windows的core/interop全部完成，运行状态completed、结论success**。之后只补结果文档并跳过重复CI，源码/接口/依赖/脚本及CI配置均未变动。
 
 ### 明确边界
 

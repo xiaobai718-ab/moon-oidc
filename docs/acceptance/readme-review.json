@@ -162,8 +162,12 @@
   "ci": {
     "run_id": 52753301848,
     "head_sha": "9457f928d087d4ebdafd67807859aad9c9262573",
-    "status": "in_progress",
-    "url": "https://github.com/xiaobai718-ab/moon-oidc/actions/runs/52753301848"
+    "status": "success",
+    "url": "https://github.com/xiaobai718-ab/moon-oidc/actions/runs/52753301848",
+    "jobs": {
+      "ubuntu-latest": "success",
+      "windows-latest": "success"
+    }
   },
   "limits": [
     "Full upstream suite and OIDF certification not executed.",
