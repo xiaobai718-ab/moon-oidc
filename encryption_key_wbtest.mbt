@@ -78,3 +78,52 @@ test "EC client encryption selects an enc key and generates a fresh ephemeral ke
     }
   }
 }
+
+///|
+test "short EC JWK coordinates are padded to the RFC 7518 fixed length" {
+  // P-256 public key whose x coordinate lost its leading zero octet.
+  let short : Json = {
+    "kty": Json::string("EC"),
+    "crv": Json::string("P-256"),
+    "x": Json::string("-0oitW1p2iEmBbetocml8vnhK7AdICk665p9shJZNA"),
+    "y": Json::string("WYg-MGGXvQps0ewEUgkkar6Nf8c84unf7d2L7lVot4M"),
+    "kid": Json::string("short-ec"),
+    "use": Json::string("enc"),
+  }
+  let normalized = normalized_public_jwk(short).unwrap()
+  guard normalized is Object(fields) else { fail("expected object") }
+  let x = match fields.get("x") {
+    Some(String(value)) => value
+    _ => fail("missing x")
+  }
+  let y = match fields.get("y") {
+    Some(String(value)) => value
+    _ => fail("missing y")
+  }
+  assert_eq(decode_b64url(x).length(), 32)
+  assert_eq(decode_b64url(y).length(), 32)
+  let keys = match fields.get("kty") {
+    Some(String("EC")) => [normalized]
+    _ => fail("expected EC")
+  }
+  let client = {
+    ..demo_client(),
+    jose: ClientJose::new(keys~).unwrap(),
+    id_token_encrypted_response_alg: Some("ECDH-ES"),
+    id_token_encrypted_response_enc: Some("A128GCM"),
+  }
+  assert_true(client.encryption_key("ECDH-ES", "A128GCM") is Ok(_))
+  // Configuration validation also accepts a client with such a key.
+  let provider = Provider::new("https://id.example.com", [client]).unwrap()
+  let engine = AuthorizationServer::new(
+    provider,
+    accounts=test_accounts(),
+    clock=() => 1000L,
+    random=() => "unused",
+    sign=claims => claims.stringify(),
+  )
+  assert_true(
+    engine.encrypt_for_client(client, "nested-jwt", "ECDH-ES", "A128GCM", {})
+    is Ok(_),
+  )
+}

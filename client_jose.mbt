@@ -15,6 +15,38 @@ pub fn ClientJose::default() -> ClientJose {
 }
 
 ///|
+
+///|
+/// RFC 7518 JWK EC coordinates are fixed-length octet strings. Some producers
+/// trim leading zero octets (emitting a shorter base64url value), which the
+/// curve point parser rejects; pad them back to the curve size.
+fn normalized_ec_coordinate(
+  value : String,
+  size : Int32,
+) -> Result[String, String] {
+  let bytes = decode_b64url(value) catch {
+    _ => return Err("Invalid EC coordinate")
+  }
+  if bytes.length() == size {
+    return Ok(value)
+  }
+  if bytes.length() == 0 || bytes.length() > size {
+    return Err("Invalid EC coordinate")
+  }
+  let padded : Array[Byte] = []
+  let pad = size - bytes.length()
+  let mut index = 0
+  while index < pad {
+    padded.push((0).to_byte())
+    index += 1
+  }
+  for byte in bytes {
+    padded.push(byte)
+  }
+  Ok(@base64.encode(Bytes::from_array(padded), url_safe=true, padding=false))
+}
+
+///|
 fn normalized_public_jwk(json : Json) -> Result[Json, String] {
   guard json is Object(fields) else {
     return Err("Client JWK must be an object")
@@ -30,6 +62,41 @@ fn normalized_public_jwk(json : Json) -> Result[Json, String] {
     copy.contains(name)
   }) else {
     return Err("Client JWKS must contain only public keys")
+  }
+  match copy.get("kty") {
+    Some(String("EC")) =>
+      match copy.get("crv") {
+        Some(String(crv)) => {
+          let size = match crv {
+            "P-256" => 32
+            "P-384" => 48
+            "P-521" => 66
+            _ => 0
+          }
+          if size > 0 {
+            let x = match copy.get("x") {
+              Some(String(value)) =>
+                match normalized_ec_coordinate(value, size) {
+                  Ok(padded) => padded
+                  Err(reason) => return Err(reason)
+                }
+              _ => return Err("Client JWK is missing x")
+            }
+            let y = match copy.get("y") {
+              Some(String(value)) =>
+                match normalized_ec_coordinate(value, size) {
+                  Ok(padded) => padded
+                  Err(reason) => return Err(reason)
+                }
+              _ => return Err("Client JWK is missing y")
+            }
+            copy["x"] = Json::string(x)
+            copy["y"] = Json::string(y)
+          }
+        }
+        _ => ()
+      }
+    _ => ()
   }
   match JoseKey::new(Json::object(copy)) {
     Ok(_) => Ok(Json::object(copy))
