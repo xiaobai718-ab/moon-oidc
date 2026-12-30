@@ -1,0 +1,124 @@
+{
+  "schema": "moonoidc.acceptance-summary/1",
+  "tested_commit": "ae600aa34ec6ab67cee7565beb1d309824709a09",
+  "clean_tested_checkout": true,
+  "moonc": "v1.0.0-rc3+59b6157b9 (2026-12-22)",
+  "moon": "0.1.20261218",
+  "platform": "Windows Native",
+  "python": "3.10.9",
+  "node": "v24.15.0",
+  "started_at": "2026-12-30T11:44:00.642329+00:00",
+  "finished_at": "2026-12-30T11:54:38.277327+00:00",
+  "all_local_checks_passed": true,
+  "steps": [
+    {
+      "name": "format",
+      "exit_code": 0,
+      "seconds": 0.81
+    },
+    {
+      "name": "native-check",
+      "exit_code": 0,
+      "seconds": 0.58
+    },
+    {
+      "name": "native-tests",
+      "exit_code": 0,
+      "seconds": 205.75,
+      "tests": {
+        "total": 597,
+        "passed": 597,
+        "failed": 0
+      }
+    },
+    {
+      "name": "native-build",
+      "exit_code": 0,
+      "seconds": 3.72
+    },
+    {
+      "name": "library-example",
+      "exit_code": 0,
+      "seconds": 1.39
+    },
+    {
+      "name": "demo-config",
+      "exit_code": 0,
+      "seconds": 1.02
+    },
+    {
+      "name": "client-demo",
+      "exit_code": 0,
+      "seconds": 32.38
+    },
+    {
+      "name": "restart",
+      "exit_code": 0,
+      "seconds": 17.44
+    },
+    {
+      "name": "cookies",
+      "exit_code": 0,
+      "seconds": 13.38
+    },
+    {
+      "name": "relying-parties",
+      "exit_code": 0,
+      "seconds": 7.41
+    },
+    {
+      "name": "jose",
+      "exit_code": 0,
+      "seconds": 2.03
+    },
+    {
+      "name": "signing",
+      "exit_code": 0,
+      "seconds": 28.66
+    },
+    {
+      "name": "encryption",
+      "exit_code": 0,
+      "seconds": 12.7
+    },
+    {
+      "name": "mtls",
+      "exit_code": 0,
+      "seconds": 13.95
+    },
+    {
+      "name": "ciba",
+      "exit_code": 0,
+      "seconds": 12.31
+    },
+    {
+      "name": "metadata",
+      "exit_code": 0,
+      "seconds": 25.14
+    },
+    {
+      "name": "request-encryption",
+      "exit_code": 0,
+      "seconds": 252.81
+    },
+    {
+      "name": "authlib",
+      "exit_code": 0,
+      "seconds": 6.16
+    }
+  ],
+  "package": {
+    "version": "0.4.0",
+    "archive_content_check_passed": true,
+    "extracted_package_check_passed": true,
+    "publish_dry_run_exit_code": 0,
+    "published": false
+  },
+  "ci": {
+    "status": "not_pushed_yet"
+  },
+  "limitations": [
+    "No complete upstream or OIDF certification run in this batch.",
+    "Previous bilateral comparison was not rerun; no new compatibility percentage is claimed."
+  ]
+}

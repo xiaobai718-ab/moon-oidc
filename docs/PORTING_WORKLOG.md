@@ -157,3 +157,11 @@
 - **回归与验证。** 新增`adapter_authority_wbtest.mbt` 9项回归：跨引擎授权码、Session外部删除/touch/单客户端登出、AccessToken UserInfo、RefreshToken、PAR、Device、CIBA、Grant、Client、InitialAccessToken、纯异步账户CIBA成功及错误传播。`moon fmt`、`moon check --target native --deny-warn`、`moon build --target native --deny-warn`、`moon run tools/parity_report.mbtx --check`通过；完整Native **597/597通过**；真实HTTP复跑`ciba_check.py` 4组、`client_demo.py` 28项、`cookie_check.py` 6项、`restart_check.py` 4项、`rp_flow_check.py` 4项、`metadata_choices_check.py` 5项全部通过。
 - **CI暴露的EC JWK定长修复。** 首次推送`b12fdaf`的Windows CI在`encryption_http_check.py`启动时偶发`Invalid client configuration: enc-24`：Authlib随机生成的P-256公钥坐标约0.75%会省略1字节前导零，JWK为变长base64url，而曲线点解析要求RFC 7518定长坐标。`normalized_public_jwk`现按曲线长度（P-256 32/P-384 48/P-521 66字节）左侧补零后再校验和保存，并新增短坐标EC JWK回归（ClientJose、Provider配置和ECDH-ES加密均通过）。
 - **边界说明。** 宿主CLI当前不注入AdapterFactory，以上Adapter权威/跨引擎行为通过库API及回归验证；FetchAdapter自管传输仍只做字面量地址检查，隐式/混合响应的异步ID Token claims与实验草案完整对照仍属后续工作。
+
+
+### 月度验收收尾：rc3、交付与文档清理
+
+- 依据最新通知调整本期目标为可复现核心功能；完整上游对齐保留在 ROADMAP，不再要求在本期交齐所有扩展。快照截止为2026-12-31 23:59，一月第一周执行验收。
+- 在独立验收分支保留原工作树修改；固定rc3并按E0102迁移21个全私有字段类型，保留公开函数和封装，未关闭警告。新增最小MoonBit公开API示例、统一18步验收入口及CI分组，保留全部既有HTTP/互操作检查。
+- 合并当前实现与交接入口，删除六份过期阶段/初审说明；保留开发历史和协议断言记录，补使用指南、结构、验收要求与后续清单。补固定上游MIT原文、第三方声明与发布排除规则。
+- 代码`ae600aa`干净工作树上rc3全量验证通过：597/597、全部18步、28项客户端、重启4、Cookie6、RP4、14签名算法、11算法44签名、78组合156响应、mTLS/CIBA/注册、126请求加密组合及对称PAR、Authlib6项。包内容和解包check、发布dry-run通过。正式发布及CI状态统一见RELEASE_VERIFICATION，不把历史结果冒充新结果。
