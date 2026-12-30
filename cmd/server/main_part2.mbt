@@ -338,12 +338,22 @@ async fn complete_device_approval(
     None => {
       let username = fields.get("username").unwrap_or("")
       let password = fields.get("password").unwrap_or("")
-      match accounts.authenticate(username, password) {
-        Some(account) => {
+      match accounts.authenticate_async(username, password) {
+        Ok(Some(account)) => {
           let opened = engine.open_session(account.subject)
           (opened.subject, opened.auth_time, Some(opened.sid))
         }
-        None => {
+        Err(reason) => {
+          send_html_page(
+            conn,
+            device_code_page(
+              "账户服务不可用: " + reason,
+              action=device_path,
+            ),
+          )
+          return
+        }
+        Ok(None) => {
           send_html_page(
             conn,
             device_consent_page(
@@ -359,7 +369,12 @@ async fn complete_device_approval(
     }
   }
   match
-    engine.device_approve(info.user_code, subject, auth_time, consent=decision) {
+    engine.device_approve_adapter(
+      info.user_code,
+      subject,
+      auth_time,
+      consent=decision,
+    ) {
     Ok(_) => {
       let cookie = match opened_sid {
         Some(sid) =>
@@ -500,7 +515,7 @@ fn request_from_par_fields(
 }
 
 ///|
-fn resolve_authorization_request(
+async fn resolve_authorization_request(
   engine : @oidc.AuthorizationServer,
   provider : @oidc.Provider,
   fields : Form,
@@ -511,11 +526,13 @@ fn resolve_authorization_request(
       guard fields.get("request") is None else {
         raise BadInput("request and request_uri cannot be combined")
       }
-      match
-        engine.consume_pushed_authorization(
-          request_uri,
-          fields.get("client_id"),
-        ) {
+      let consumed = engine.consume_pushed_authorization_adapter(
+        request_uri,
+        fields.get("client_id"),
+      ) catch {
+        _ => raise BadInput("Pushed authorization request failed")
+      }
+      match consumed {
         Ok(request) => request
         Err(error) => raise BadInput(error.error_description)
       }

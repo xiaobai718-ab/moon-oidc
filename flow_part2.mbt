@@ -1415,6 +1415,7 @@ pub fn AuthorizationServer::redeem(
     )
   }
   self.tell("token.issued", data={ "client_id": Json::string(client_id) })
+  self.tell("grant.success", data={ "client_id": Json::string(client_id) })
   Ok(Json::object(response))
 }
 
@@ -1918,6 +1919,7 @@ pub fn AuthorizationServer::refresh(
     response["authorization_details"] = Json::array(grant.details)
   }
   self.tell("refresh.issued", data={ "client_id": Json::string(client_id) })
+  self.tell("grant.success", data={ "client_id": Json::string(client_id) })
   Ok(Json::object(response))
 }
 

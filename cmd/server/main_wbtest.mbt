@@ -108,7 +108,7 @@ test "device pages escape client and user-supplied values" {
 }
 
 ///|
-test "request_uri parameters cannot be tampered with at authorize" {
+async test "request_uri parameters cannot be tampered with at authorize" {
   let client : @oidc.Client = {
     client_id: "demo-web",
     application_type: "web",

@@ -203,6 +203,18 @@ async fn handle_authorization_branch(
         @oidc.NeedsConsent(id) => id
         _ => raise BadInput("Unexpected authorization outcome")
       }
+      match engine.mirror_interaction(id) {
+        Ok(_) => ()
+        Err(reason) => {
+          send_json_with_headers(
+            conn,
+            500,
+            { "error": "server_error", "error_description": reason },
+            cors_headers,
+          )
+          return
+        }
+      }
       let _needs_consent = id_or_consent is @oidc.NeedsConsent(_)
       persist_state(engine, state_path)
       // Upstream lib/actions/authorization/interactions.js: when an interaction is
@@ -286,6 +298,16 @@ async fn handle_interaction_branch(
   if is_abort {
     match engine.abort_interaction(uid, browser) {
       Ok(response) => {
+        match engine.mirror_interaction(uid) {
+          Ok(_) => ()
+          Err(reason) => {
+            respond(conn, 500, {
+              "error": "server_error",
+              "error_description": reason,
+            })
+            return
+          }
+        }
         persist_state(engine, state_path)
         send_authorization_response(
           conn,
@@ -333,9 +355,17 @@ async fn handle_interaction_branch(
           } else {
             let username = fields.get("username").unwrap_or("")
             let password = fields.get("password").unwrap_or("")
-            let account = match accounts.authenticate(username, password) {
-              Some(account) => account
-              None => {
+            let account = match
+              accounts.authenticate_async(username, password) {
+              Ok(Some(account)) => account
+              Err(reason) => {
+                respond(conn, 500, {
+                  "error": "server_error",
+                  "error_description": reason,
+                })
+                return
+              }
+              Ok(None) => {
                 // Reuse the engine's browser binding, expiry and attempt counter.
                 match engine.login(uid, browser, None, consent=true) {
                   Err(error) => respond(conn, 400, @json.ToJson::to_json(error))
@@ -356,6 +386,16 @@ async fn handle_interaction_branch(
           match engine.interaction_result(uid, browser, result) {
             Err(error) => respond(conn, 400, @json.ToJson::to_json(error))
             Ok(return_to) => {
+              match engine.mirror_interaction(uid) {
+                Ok(_) => ()
+                Err(reason) => {
+                  respond(conn, 500, {
+                    "error": "server_error",
+                    "error_description": reason,
+                  })
+                  return
+                }
+              }
               persist_state(engine, state_path)
               send_host_response(conn, 303, "See Other", extra_headers={
                 "Location": return_to,
@@ -602,7 +642,18 @@ async fn handle_login_branch(
           Some(session) => Some(session.subject)
           None => None
         }
-        engine.close_session(session_id)
+        match engine.close_session_adapter(session_id) {
+          Ok(_) => ()
+          Err(reason) => {
+            send_json_with_headers(
+              conn,
+              500,
+              { "error": "server_error", "error_description": reason },
+              cors_headers,
+            )
+            return
+          }
+        }
         match subject {
           Some(subject) =>
             send_backchannel_logouts(provider, engine, session_id, subject)
@@ -632,12 +683,21 @@ async fn handle_login_branch(
         ignore(engine.revoke_client_grants(client_id, subject))
         match session_id {
           Some(sid) =>
-            match engine.logout_session_client(sid, client_id) {
-              Some(updated) =>
+            match engine.logout_session_client_adapter(sid, client_id) {
+              Ok(Some(updated)) =>
                 refreshed_cookie = Some(
                   session_cookie_name + "=" + updated.sid + session_cookie_flags,
                 )
-              None => ()
+              Ok(None) => ()
+              Err(reason) => {
+                send_json_with_headers(
+                  conn,
+                  500,
+                  { "error": "server_error", "error_description": reason },
+                  cors_headers,
+                )
+                return
+              }
             }
           None => ()
         }
@@ -682,6 +742,16 @@ async fn handle_login_branch(
     Some(value) => headers["Set-Cookie"] = value
     None => ()
   }
+  provider.emit(
+    "end_session.success",
+    Json::object({
+      "event": Json::string("end_session.success"),
+      "client_id": match pending.client_id {
+        Some(client_id) => Json::string(client_id)
+        None => Json::null()
+      },
+    }),
+  )
   send_host_response(conn, 303, "See Other", extra_headers=headers)
   conn.end_response()
 }
@@ -861,25 +931,38 @@ async fn handle_token_branch(
           "error": "invalid_grant",
           "error_description": "Invalid, expired or already used authorization code",
         })
-      Some(ticket) =>
-        match
-          engine.redeem(
-            ticket,
-            client_id,
-            redirect_uri,
-            verifier,
-            client_secret~,
-            client_assertion~,
-            client_assertion_type~,
-            tls_client_subject~,
-            tls_context=mtls_request_context(provider, req.headers),
-            attestation~,
-            attestation_pop~,
-            dpop_proof~,
-            dpop_jkt~,
-            mtls_cert~,
-            resources=fields.resources,
-          ) {
+      Some(ticket) => {
+        match engine.prefetch_code_claims_async(ticket) {
+          Ok(_) => ()
+          Err(reason) => {
+            send_json_with_headers(
+              conn,
+              500,
+              { "error": "server_error", "error_description": reason },
+              cors_headers,
+            )
+            return
+          }
+        }
+        let redeem_result = engine.redeem(
+          ticket,
+          client_id,
+          redirect_uri,
+          verifier,
+          client_secret~,
+          client_assertion~,
+          client_assertion_type~,
+          tls_client_subject~,
+          tls_context=mtls_request_context(provider, req.headers),
+          attestation~,
+          attestation_pop~,
+          dpop_proof~,
+          dpop_jkt~,
+          mtls_cert~,
+          resources=fields.resources,
+        )
+        engine.clear_account_claims_cache()
+        match redeem_result {
           Ok(tokens) => {
             persist_state(engine, state_path)
             match engine.mirror_tokens_adapter(tokens) {
@@ -903,6 +986,7 @@ async fn handle_token_branch(
               basic=req.headers.get("Authorization") is Some(_),
             )
         }
+      }
     }
   } else if grant_type == "refresh_token" {
     let header_subject = req.headers.get("X-Client-Cert-Subject")
@@ -938,6 +1022,18 @@ async fn handle_token_branch(
         return
       }
     }
+    match engine.prefetch_refresh_claims_async(refresh_token) {
+      Ok(_) => ()
+      Err(reason) => {
+        send_json_with_headers(
+          conn,
+          500,
+          { "error": "server_error", "error_description": reason },
+          cors_headers,
+        )
+        return
+      }
+    }
     let result = engine.refresh(
       refresh_token,
       client_id,
@@ -956,6 +1052,7 @@ async fn handle_token_branch(
     )
     // Rotation changed durable state whether or not it succeeded (a
     // replay revokes the family), so persist either way.
+    engine.clear_account_claims_cache()
     persist_state(engine, state_path)
     match result {
       Ok(tokens) =>
@@ -993,8 +1090,21 @@ async fn handle_token_branch(
       header_subject,
       attestation~,
     )
+    let device_code = required(fields, "device_code")
+    match engine.prefetch_device_claims_async(device_code) {
+      Ok(_) => ()
+      Err(reason) => {
+        send_json_with_headers(
+          conn,
+          500,
+          { "error": "server_error", "error_description": reason },
+          cors_headers,
+        )
+        return
+      }
+    }
     let result = engine.device_token(
-      required(fields, "device_code"),
+      device_code,
       client_id,
       client_secret~,
       client_assertion~,
@@ -1009,9 +1119,20 @@ async fn handle_token_branch(
       resources=fields.resources,
     )
     // Approval consumes the device grant and may issue durable tokens.
+    engine.clear_account_claims_cache()
     persist_state(engine, state_path)
     match result {
-      Ok(tokens) => respond(conn, 200, tokens)
+      Ok(tokens) =>
+        match engine.finish_device_token_adapter(device_code, tokens) {
+          Ok(_) => respond(conn, 200, tokens)
+          Err(reason) =>
+            send_json_with_headers(
+              conn,
+              500,
+              { "error": "server_error", "error_description": reason },
+              cors_headers,
+            )
+        }
       Err(e) =>
         respond_error_with_event(
           provider,
@@ -1053,7 +1174,17 @@ async fn handle_token_branch(
     )
     persist_state(engine, state_path)
     match result {
-      Ok(tokens) => respond(conn, 200, tokens)
+      Ok(tokens) =>
+        match engine.mirror_tokens_adapter(tokens) {
+          Ok(_) => respond(conn, 200, tokens)
+          Err(reason) =>
+            send_json_with_headers(
+              conn,
+              500,
+              { "error": "server_error", "error_description": reason },
+              cors_headers,
+            )
+        }
       Err(e) =>
         respond_error_with_event(
           provider,
@@ -1085,6 +1216,18 @@ async fn handle_token_branch(
       Some(value) => value
       None => raise BadInput("Missing auth_req_id")
     }
+    match engine.prefetch_ciba_claims_async(auth_req_id) {
+      Ok(_) => ()
+      Err(reason) => {
+        send_json_with_headers(
+          conn,
+          500,
+          { "error": "server_error", "error_description": reason },
+          cors_headers,
+        )
+        return
+      }
+    }
     let result = engine.ciba_token(
       auth_req_id,
       client_id,
@@ -1101,9 +1244,20 @@ async fn handle_token_branch(
       resources=fields.resources,
     )
     // Approval consumes the backchannel request and may issue durable tokens.
+    engine.clear_account_claims_cache()
     persist_state(engine, state_path)
     match result {
-      Ok(tokens) => respond(conn, 200, tokens)
+      Ok(tokens) =>
+        match engine.finish_ciba_token_adapter(auth_req_id, tokens) {
+          Ok(_) => respond(conn, 200, tokens)
+          Err(reason) =>
+            send_json_with_headers(
+              conn,
+              500,
+              { "error": "server_error", "error_description": reason },
+              cors_headers,
+            )
+        }
       Err(e) =>
         respond_error_with_event(
           provider,
@@ -1150,7 +1304,17 @@ async fn handle_token_branch(
     )
     persist_state(engine, state_path)
     match result {
-      Ok(tokens) => respond(conn, 200, tokens)
+      Ok(tokens) =>
+        match engine.mirror_tokens_adapter(tokens) {
+          Ok(_) => respond(conn, 200, tokens)
+          Err(reason) =>
+            send_json_with_headers(
+              conn,
+              500,
+              { "error": "server_error", "error_description": reason },
+              cors_headers,
+            )
+        }
       Err(e) =>
         respond_error_with_event(
           provider,
@@ -1192,7 +1356,17 @@ async fn handle_token_branch(
     )
     persist_state(engine, state_path)
     match result {
-      Ok(tokens) => respond(conn, 200, tokens)
+      Ok(tokens) =>
+        match engine.mirror_tokens_adapter(tokens) {
+          Ok(_) => respond(conn, 200, tokens)
+          Err(reason) =>
+            send_json_with_headers(
+              conn,
+              500,
+              { "error": "server_error", "error_description": reason },
+              cors_headers,
+            )
+        }
       Err(e) =>
         respond_error_with_event(
           provider,
@@ -1506,7 +1680,7 @@ async fn handle_registration_branch(
       req.headers.get("X-Client-Cert"),
     )
     match
-      engine.userinfo_response(
+      engine.userinfo_response_async(
         token,
         dpop_jkt~,
         mtls_cert~,

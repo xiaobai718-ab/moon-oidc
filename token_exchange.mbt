@@ -210,6 +210,7 @@ pub fn AuthorizationServer::token_exchange(
     Ok(token) => token
     Err(error) => return Err(error)
   }
+  self.tell("grant.success", data={ "client_id": Json::string(client_id) })
   Ok({
     "access_token": Json::string(access_token),
     "issued_token_type": Json::string(token_type_access),

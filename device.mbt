@@ -306,6 +306,10 @@ pub fn AuthorizationServer::device_authorize(
   (self.store.put)(device_key(device_code), device_entry(grant))
   (self.store.put)(user_code_key(user_code), Json::string(device_code))
   self.tell("device_code.saved", data={ "client_id": Json::string(client_id) })
+  self.tell("device_authorization.success", data={
+    "client_id": Json::string(client_id),
+    "user_code": Json::string(user_code),
+  })
   // Upstream lib/actions/authorization/device.js#deviceAuthorizationResponse answers
   // exactly these members: no `interval` and no `scope`. The polling interval is an
   // internal throttle, and the granted scope is not echoed here.
@@ -579,6 +583,10 @@ fn AuthorizationServer::issue_grant_tokens(
     }
     fields["id_token"] = Json::string(id_token)
   }
+  self.tell("grant.success", data={
+    "client_id": Json::string(client_id),
+    "subject": Json::string(subject),
+  })
   Ok(Json::object(fields))
 }
 
@@ -780,6 +788,7 @@ pub fn AuthorizationServer::client_credentials(
     Ok(token) => token
     Err(error) => return Err(error)
   }
+  self.tell("grant.success", data={ "client_id": Json::string(client_id) })
   let token_type = if dpop_jkt is Some(_) { "DPoP" } else { "Bearer" }
   Ok({
     "access_token": Json::string(access_token),

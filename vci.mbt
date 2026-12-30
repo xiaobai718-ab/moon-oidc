@@ -387,6 +387,7 @@ pub fn AuthorizationServer::pre_authorized_code_token(
     Ok(token) => token
     Err(error) => return Err(error)
   }
+  self.tell("grant.success", data={ "client_id": Json::string(client_id) })
   let nonce = self.issue_vci_nonce()
   Ok({
     "access_token": Json::string(access_token),

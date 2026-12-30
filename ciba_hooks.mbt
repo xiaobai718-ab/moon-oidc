@@ -244,7 +244,14 @@ pub async fn AuthorizationServer::backchannel_authenticate_async(
       { ..context, account_id: Some(account.subject), auth_req_id: Some(id), },
       account,
     ) {
-    Ok(_) => ()
+    Ok(_) =>
+      match self.mirror_ciba_request(id) {
+        Ok(_) => ()
+        Err(reason) => {
+          (self.store.delete)(ciba_key(id))
+          return Err(oauth_error("server_error", reason))
+        }
+      }
     Err(error) => {
       (self.store.delete)(ciba_key(id))
       return Err(error)
@@ -384,6 +391,10 @@ pub async fn AuthorizationServer::ciba_approve_async(
     ) {
     Ok(delivery) => delivery
     Err(error) => return Err(error)
+  }
+  match self.mirror_ciba_request(auth_req_id) {
+    Ok(_) => ()
+    Err(reason) => return Err(oauth_error("server_error", reason))
   }
   let (endpoint, token, body) = match delivery {
     PollOnly => return Ok(delivery)

@@ -230,6 +230,18 @@ fn AdapterSpace::upsert_sync(
     return Err("adapter payload must be a JSON object")
   }
   let key = adapter_key(model, id)
+  // ReplayDetection upserts are insert-if-absent while an unexpired entry
+  // exists; a concurrent replay must be rejected atomically, not overwrite.
+  if model == adapter_model_replay_detection {
+    match self.entries.get(key) {
+      Some(previous) =>
+        match previous.expires_at {
+          Some(expires_at) if expires_at > now => return Err("replay detected")
+          _ => ()
+        }
+      None => ()
+    }
+  }
   match self.entries.get(key) {
     Some(previous) => self.adapter_remove_entry(key, previous)
     None => ()

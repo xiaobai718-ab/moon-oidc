@@ -322,3 +322,56 @@ fn adapter_json_field(json : Json, name : String) -> Json? {
     _ => None
   }
 }
+
+///|
+async test "remaining adapter models support dedicated models and atomic replay detection" {
+  let now = Ref(1000L)
+  let space = AdapterSpace::new()
+  let factory = space.factory(() => now.val)
+  let replay = factory(adapter_model_replay_detection)
+  adapter_ok(
+    (replay.upsert)(
+      "jti-1",
+      { "jti": Json::string("jti-1"), "kind": Json::string("ReplayDetection") },
+      Some(10),
+    ),
+  )
+  assert_true(
+    (replay.upsert)(
+      "jti-1",
+      { "jti": Json::string("jti-1"), "kind": Json::string("ReplayDetection") },
+      Some(10),
+    )
+    is Err("replay detected"),
+  )
+  now.val = 1010L
+  adapter_ok(
+    (replay.upsert)(
+      "jti-1",
+      { "jti": Json::string("jti-1"), "kind": Json::string("ReplayDetection") },
+      Some(10),
+    ),
+  )
+  let preauth = factory(adapter_model_pre_authorized_code)
+  adapter_ok(
+    (preauth.upsert)(
+      "code-1",
+      { "jti": Json::string("code-1"), "grantId": Json::string("g-1") },
+      Some(30),
+    ),
+  )
+  assert_true((preauth.find)("code-1") is Ok(Some(_)))
+  adapter_ok((preauth.consume)("code-1"))
+  assert_true((preauth.consume)("code-1") is Err("already consumed"))
+  let cc = factory(adapter_model_client_credentials)
+  adapter_ok(
+    (cc.upsert)(
+      "cc-1",
+      { "jti": Json::string("cc-1"), "grantId": Json::string("g-1") },
+      Some(30),
+    ),
+  )
+  assert_true((cc.find)("cc-1") is Ok(Some(_)))
+  adapter_ok((cc.revoke_by_grant_id)("g-1"))
+  assert_true((cc.find)("cc-1") is Ok(None))
+}

@@ -475,6 +475,16 @@ async fn main {
                   ) {
                   Err(e) => respond(conn, 400, @json.ToJson::to_json(e))
                   Ok(completed) => {
+                    match engine.mirror_interaction(uid) {
+                      Ok(_) => ()
+                      Err(reason) => {
+                        respond(conn, 500, {
+                          "error": "server_error",
+                          "error_description": reason,
+                        })
+                        return
+                      }
+                    }
                     match
                       engine.mirror_authorization_response(completed.response) {
                       Ok(_) => ()
@@ -598,7 +608,7 @@ async fn main {
                 )
                 let request_object = fields.get("request") is Some(_)
                 match
-                  engine.push_authorization(
+                  engine.push_authorization_adapter(
                     request,
                     client.client_id,
                     request_object~,
@@ -652,9 +662,17 @@ async fn main {
             } else {
               let username = fields.get("username").unwrap_or("")
               let submitted = fields.get("password").unwrap_or("")
-              let subject = match accounts.authenticate(username, submitted) {
-                Some(account) => Some(account.subject)
-                None => None
+              let subject = match
+                accounts.authenticate_async(username, submitted) {
+                Ok(Some(account)) => Some(account.subject)
+                Ok(None) => None
+                Err(reason) => {
+                  respond(conn, 500, {
+                    "error": "server_error",
+                    "error_description": reason,
+                  })
+                  return
+                }
               }
               if subject is Some(value) {
                 if decision {
@@ -810,7 +828,7 @@ async fn main {
                   return
                 }
                 match
-                  engine.device_authorize(
+                  engine.device_authorize_adapter(
                     client.client_id,
                     fields.get("scope"),
                     resources=fields.resources,
@@ -959,8 +977,8 @@ async fn main {
             }
             let raw_code = params.get("user_code").unwrap_or("")
             let session = request_session(req, engine, name=session_cookie_name)
-            match engine.device_info(raw_code) {
-              Some(info) =>
+            match engine.device_info_adapter(raw_code) {
+              Ok(Some(info)) =>
                 send_html_page(
                   conn,
                   device_consent_page(
@@ -970,7 +988,7 @@ async fn main {
                     action=routes.code_verification(),
                   ),
                 )
-              None =>
+              Ok(None) =>
                 send_html_page(
                   conn,
                   device_code_page(
@@ -982,6 +1000,11 @@ async fn main {
                     action=routes.code_verification(),
                   ),
                 )
+              Err(reason) =>
+                respond(conn, 500, {
+                  "error": "server_error",
+                  "error_description": reason,
+                })
             }
           } else if req.meth == Post &&
             path == routes.code_verification() &&
@@ -992,8 +1015,8 @@ async fn main {
             let fields = parse_form(read_body(conn))
             let raw_code = required(fields, "user_code")
             let session = request_session(req, engine, name=session_cookie_name)
-            match engine.device_info(raw_code) {
-              Some(info) =>
+            match engine.device_info_adapter(raw_code) {
+              Ok(Some(info)) =>
                 complete_device_approval(
                   conn,
                   engine,
@@ -1005,7 +1028,7 @@ async fn main {
                   cookie_name=session_cookie_name,
                   cookie_flags=session_cookie_flags,
                 )
-              None =>
+              Ok(None) =>
                 send_html_page(
                   conn,
                   device_code_page(
@@ -1013,6 +1036,11 @@ async fn main {
                     action=routes.code_verification(),
                   ),
                 )
+              Err(reason) =>
+                respond(conn, 500, {
+                  "error": "server_error",
+                  "error_description": reason,
+                })
             }
           } else if req.meth == Post &&
             path == routes.registration() &&
@@ -1239,7 +1267,20 @@ async fn main {
                   )
                   return
                 }
-                engine.revoke(fields.get("token").unwrap_or(""), client_id)
+                match
+                  engine.revoke_token_adapter(
+                    fields.get("token").unwrap_or(""),
+                    client_id,
+                  ) {
+                  Ok(_) => ()
+                  Err(reason) => {
+                    respond(conn, 500, {
+                      "error": "server_error",
+                      "error_description": reason,
+                    })
+                    return
+                  }
+                }
                 persist_state(engine, state_path)
                 // RFC 7009: an unknown token is not an error.
                 cors_headers["Cache-Control"] = "no-store"

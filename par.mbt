@@ -190,6 +190,12 @@ pub fn AuthorizationServer::push_authorization(
   let request_uri = par_prefix() + id
   let entry = { client_id, request, expires: (self.clock)() + par_lifetime, }
   (self.store.put)(store_key("par", id), pushed_authorization_entry(entry))
+  self.tell("pushed_authorization_request.saved", data={
+    "client_id": Json::string(client_id),
+  })
+  self.tell("pushed_authorization_request.success", data={
+    "client_id": Json::string(client_id),
+  })
   Ok({
     "request_uri": Json::string(request_uri),
     "expires_in": Json::number(par_lifetime.to_double()),
@@ -232,5 +238,8 @@ pub fn AuthorizationServer::consume_pushed_authorization(
   }
   // One-time consumption: a second lookup can never see this request.
   (self.store.delete)(key)
+  self.tell("pushed_authorization_request.consumed", data={
+    "client_id": Json::string(entry.client_id),
+  })
   Ok(entry.request)
 }

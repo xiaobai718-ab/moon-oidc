@@ -94,3 +94,38 @@ async test "fetch adapter status failures and timeouts do not produce documents"
     is Err("fetch failed or timed out"),
   )
 }
+
+///|
+async test "fetch rejects special-use IP literals and localhost before calling adapter" {
+  let calls = Ref(0)
+  let provider = @oidc.Provider::new(
+    "https://id.example.com",
+    [],
+    fetch_adapter=Some(_ => {
+      calls.val += 1
+      Ok({ status: 200, headers: Map([]), body: b"{}", })
+    }),
+  ).unwrap()
+  for
+    url in [
+      "https://127.0.0.1/client.json", "https://[::1]/client.json", "https://localhost/client.json",
+      "https://dev.localhost/client.json", "https://10.1.2.3/client.json", "https://169.254.169.254/latest/meta-data",
+      "https://192.168.1.1/client.json", "https://198.18.0.1/client.json",
+    ] {
+    assert_true(
+      fetch_registration_response(url, provider=Some(provider))
+      is Err("hostname resolves to a special-use IP address"),
+    )
+  }
+  assert_eq(calls.val, 0)
+  // A normal public hostname still reaches the injected adapter.
+  match
+    fetch_registration_response(
+      "https://metadata.example.com/client.json",
+      provider=Some(provider),
+    ) {
+    Ok(_) => ()
+    Err(reason) => fail(reason)
+  }
+  assert_eq(calls.val, 1)
+}

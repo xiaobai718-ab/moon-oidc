@@ -180,7 +180,7 @@ pub fn registration_initial_access_ok(req : @http.RequestHeader) -> Bool {
 ///|
 /// How dynamic registration authorized this request: the initial access token's
 /// policy names and the bearer credential presented, if any.
-fn registration_authorization(
+async fn registration_authorization(
   provider : @oidc.Provider,
   engine : @oidc.AuthorizationServer,
   req : @http.RequestHeader,
@@ -193,7 +193,7 @@ fn registration_authorization(
 }
 
 ///|
-fn registration_authorization_header(
+async fn registration_authorization_header(
   provider : @oidc.Provider,
   engine : @oidc.AuthorizationServer,
   authorization : String,
@@ -204,7 +204,7 @@ fn registration_authorization_header(
         Some(token) => token
         None => return Err((401, "initial access token not found"))
       }
-      match engine.find_initial_access_token(token) {
+      match engine.find_initial_access_token_async(token) {
         Ok(Some(token_record)) => {
           let policies = match token_record.policies {
             Some(names) => names
@@ -355,6 +355,10 @@ async fn fetch_registration_response(
   purpose~ : String = "",
   max_bytes~ : Int32 = 65536,
 ) -> Result[(String, Map[@http.CaseInsensitiveString, String]), String] noraise {
+  match fetch_literal_destination_error(url) {
+    Some(reason) => return Err(reason)
+    None => ()
+  }
   guard url.has_prefix("https://") && !url.contains("#") else {
     return Err("is not an https URL")
   }
@@ -401,6 +405,17 @@ async fn fetch_registration_response(
     None => ()
   }
   @async.with_timeout(2500, () => {
+    let host = match fetch_url_authority(url) {
+      Some(host) => host
+      None => return Err("could not be reached")
+    }
+    let port : UInt16 = 443
+    let resolved = @socket.Addr::resolve(host, port~) catch {
+      _ => return Err("could not be reached")
+    }
+    if fetch_is_special_use_ip(fetch_resolved_host(resolved.to_string())) {
+      return Err("hostname resolves to a special-use IP address")
+    }
     let (header, stream) = @http.get_stream(url, headers={
       "Accept": "application/json",
     }) catch {
@@ -711,6 +726,18 @@ async fn handle_register(
         registration_event("registration_create.success", client_id),
       )
       persist_state(engine, state_path)
+      match
+        @oidc.mirror_dynamic_client_adapter(
+          provider,
+          client_id,
+          Some(access_token),
+        ) {
+        Ok(_) => ()
+        Err(reason) => {
+          registration_server_error(conn, reason)
+          return
+        }
+      }
       respond(
         conn,
         201,
@@ -756,6 +783,7 @@ async fn handle_registration_put(
   conn : @http.ServerConnection,
   provider : @oidc.Provider,
   client_id : String,
+  token : String,
   now : Int64,
   engine : @oidc.AuthorizationServer,
   state_path : String,
@@ -886,6 +914,42 @@ async fn handle_registration_put(
         registration_event("registration_update.success", client_id),
       )
       persist_state(engine, state_path)
+      match rotated_token {
+        Some(new_token) => {
+          match @oidc.destroy_registration_rat_adapter(provider, token) {
+            Ok(_) => ()
+            Err(reason) => {
+              registration_server_error(conn, reason)
+              return
+            }
+          }
+          match
+            @oidc.mirror_dynamic_client_adapter(
+              provider,
+              client_id,
+              Some(new_token),
+            ) {
+            Ok(_) => ()
+            Err(reason) => {
+              registration_server_error(conn, reason)
+              return
+            }
+          }
+        }
+        None =>
+          match
+            @oidc.mirror_dynamic_client_adapter(
+              provider,
+              client_id,
+              Some(token),
+            ) {
+            Ok(_) => ()
+            Err(reason) => {
+              registration_server_error(conn, reason)
+              return
+            }
+          }
+      }
       respond(
         conn,
         200,
@@ -907,6 +971,7 @@ async fn handle_registration_delete(
   conn : @http.ServerConnection,
   provider : @oidc.Provider,
   client_id : String,
+  token : String,
   engine : @oidc.AuthorizationServer,
   state_path : String,
 ) -> Unit {
@@ -916,6 +981,14 @@ async fn handle_registration_delete(
       registration_event("registration_delete.success", client_id),
     )
     persist_state(engine, state_path)
+    match
+      @oidc.destroy_dynamic_client_adapter(provider, client_id, Some(token)) {
+      Ok(_) => ()
+      Err(reason) => {
+        registration_server_error(conn, reason)
+        return
+      }
+    }
     send_host_response(conn, 204, "No Content", extra_headers={
       "Cache-Control": "no-store",
       "Connection": "close",
@@ -943,6 +1016,17 @@ async fn handle_registration_manage(
       return
     }
   }
+  match @oidc.registration_rat_adapter_verify(provider, client_id, token) {
+    Ok(true) => ()
+    Ok(false) => {
+      registration_unauthorized(conn, "Invalid registration access token")
+      return
+    }
+    Err(reason) => {
+      registration_server_error(conn, reason)
+      return
+    }
+  }
   guard provider.verify_registration_token(client_id, token) else {
     registration_unauthorized(conn, "Invalid registration access token")
     return
@@ -961,10 +1045,235 @@ async fn handle_registration_manage(
     Get => handle_registration_get(conn, provider, client_id)
     Put =>
       handle_registration_put(
-        conn, provider, client_id, now, engine, state_path,
+        conn, provider, client_id, token, now, engine, state_path,
       )
     Delete =>
-      handle_registration_delete(conn, provider, client_id, engine, state_path)
+      handle_registration_delete(
+        conn, provider, client_id, token, engine, state_path,
+      )
     _ => respond(conn, 404, { "error": "not_found" })
+  }
+}
+
+///|
+fn fetch_url_authority(url : String) -> String? {
+  let scheme_end = match url.find("://") {
+    Some(index) => index + 3
+    None => return None
+  }
+  let rest = url[scheme_end:].to_owned()
+  let authority_end = match rest.find("/") {
+    Some(index) => index
+    None => rest.length()
+  }
+  let authority = rest[:authority_end].to_owned()
+  if authority.has_prefix("[") {
+    match authority.find("]") {
+      Some(end) => Some(authority[1:end].to_owned())
+      None => None
+    }
+  } else {
+    match authority.find(":") {
+      Some(index) => Some(authority[:index].to_owned())
+      None => Some(authority)
+    }
+  }
+}
+
+///|
+fn fetch_parse_ipv4(host : String) -> Int64? {
+  let parts = host.split(".").collect()
+  guard parts.length() == 4 else { return None }
+  let mut value = 0L
+  for part in parts {
+    let text = part.to_owned()
+    guard !text.is_empty() && text.length() <= 3 else { return None }
+    let mut octet = 0
+    for ch in text {
+      guard ch >= '0' && ch <= '9' else { return None }
+      octet = octet * 10 + ch.to_int() - 48
+    }
+    guard octet >= 0 && octet <= 255 else { return None }
+    value = value * 256L + octet.to_int64()
+  }
+  Some(value)
+}
+
+///|
+fn fetch_is_special_use_ipv4(value : Int64) -> Bool {
+  let a = value / 16777216L % 256L
+  let b = value / 65536L % 256L
+  let c = value / 256L % 256L
+  if a == 0L || a == 10L || a == 127L || a >= 240L {
+    return true
+  }
+  if a == 100L && b >= 64L && b <= 127L {
+    return true
+  }
+  if a == 169L && b == 254L {
+    return true
+  }
+  if a == 172L && b >= 16L && b <= 31L {
+    return true
+  }
+  if a == 192L {
+    if b == 168L {
+      return true
+    }
+    if (b == 0L && (c == 0L || c == 2L)) ||
+      (b == 31L && c == 196L) ||
+      (b == 52L && c == 193L) ||
+      (b == 88L && c == 99L) ||
+      (b == 175L && c == 48L) {
+      return true
+    }
+  }
+  if a == 198L {
+    if b == 18L || b == 19L {
+      return true
+    }
+    if b == 51L && c == 100L {
+      return true
+    }
+  }
+  if a == 203L && b == 0L && c == 113L {
+    return true
+  }
+  false
+}
+
+///|
+fn fetch_expand_ipv6(host : String) -> String? {
+  let lower = host.to_lower()
+  if lower.contains("%") {
+    return None
+  }
+  let groups : Array[String] = []
+  if lower.contains("::") {
+    let parts = lower.split("::").collect()
+    guard parts.length() == 2 else { return None }
+    let left = parts[0].to_owned()
+    let right = parts[1].to_owned()
+    if !left.is_empty() {
+      for part in left.split(":") {
+        groups.push(part.to_owned())
+      }
+    }
+    let right_groups : Array[String] = []
+    if !right.is_empty() {
+      for part in right.split(":") {
+        right_groups.push(part.to_owned())
+      }
+    }
+    guard groups.length() + right_groups.length() <= 7 else { return None }
+    let missing = 8 - groups.length() - right_groups.length()
+    for _ in 0..<missing {
+      groups.push("0")
+    }
+    for part in right_groups {
+      groups.push(part)
+    }
+  } else {
+    for part in lower.split(":") {
+      groups.push(part.to_owned())
+    }
+  }
+  guard groups.length() == 8 else { return None }
+  let out = StringBuilder()
+  for group in groups {
+    guard !group.is_empty() && group.length() <= 4 else { return None }
+    for _ in 0..<(4 - group.length()) {
+      out.write_char('0')
+    }
+    for ch in group {
+      guard (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') else {
+        return None
+      }
+      out.write_char(ch)
+    }
+  }
+  Some(out.to_string())
+}
+
+///|
+fn fetch_is_special_use_ipv6(host : String) -> Bool {
+  let lower = host.to_lower()
+  if lower.contains(".") {
+    match lower.split("%").collect() {
+      parts if parts.length() > 0 => ()
+      _ => ()
+    }
+    if lower.has_prefix("::ffff:") {
+      let tail = lower[7:].to_owned()
+      if tail.contains(".") {
+        return match fetch_parse_ipv4(tail) {
+          Some(value) => fetch_is_special_use_ipv4(value)
+          None => true
+        }
+      }
+    }
+    return false
+  }
+  match fetch_expand_ipv6(host) {
+    Some(full) => {
+      for
+        prefix in [
+          "00000000000000000000000000000000", "00000000000000000000000000000001",
+          "0064ff9b0000000000000000", "0064ff9b0001", "0100000000000000", "0100000000000001",
+          "200100", "200101", "20010db8", "2002", "2620004f8000", "3fff0", "5f00",
+          "fc", "fd", "fe8", "fe9", "fea", "feb", "ff",
+        ] {
+        if full.has_prefix(prefix) {
+          return true
+        }
+      }
+      false
+    }
+    None => true
+  }
+}
+
+///|
+fn fetch_is_special_use_ip(host : String) -> Bool {
+  if host.contains(":") {
+    return fetch_is_special_use_ipv6(host)
+  }
+  match fetch_parse_ipv4(host) {
+    Some(value) => fetch_is_special_use_ipv4(value)
+    None => false
+  }
+}
+
+///|
+fn fetch_literal_destination_error(url : String) -> String? {
+  match fetch_url_authority(url) {
+    Some(host) => {
+      let lower = host.to_lower()
+      if lower == "localhost" || lower.has_suffix(".localhost") {
+        return Some("hostname resolves to a special-use IP address")
+      }
+      if fetch_parse_ipv4(lower) is Some(_) || lower.contains(":") {
+        if fetch_is_special_use_ip(lower) {
+          return Some("hostname resolves to a special-use IP address")
+        }
+      }
+      None
+    }
+    None => Some("could not be reached")
+  }
+}
+
+///|
+fn fetch_resolved_host(addr : String) -> String {
+  if addr.has_prefix("[") {
+    match addr.find("]") {
+      Some(end) => addr[1:end].to_owned()
+      None => addr
+    }
+  } else {
+    match addr.rev_find(":") {
+      Some(index) => addr[:index].to_owned()
+      None => addr
+    }
   }
 }

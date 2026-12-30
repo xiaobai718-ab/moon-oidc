@@ -50,7 +50,7 @@ fn test_registration_engine(
 }
 
 ///|
-test "registration gate enforces static and adapter-backed initial access tokens" {
+async test "registration gate enforces static and adapter-backed initial access tokens" {
   let now = Ref(1000L)
   let static_provider = test_registration_provider(
     @oidc.RegistrationInitialAccessStatic("registry-secret"),
@@ -150,7 +150,7 @@ test "registration gate enforces static and adapter-backed initial access tokens
 }
 
 ///|
-test "registration policies rewrite, reject, override RAT policies and report config errors" {
+async test "registration policies rewrite, reject, override RAT policies and report config errors" {
   let provider = test_registration_provider(
     @oidc.RegistrationInitialAccessAdapterBacked,
     ["set-default", "force", "reject", "set-rat"],

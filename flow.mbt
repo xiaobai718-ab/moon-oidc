@@ -33,6 +33,13 @@ pub struct AuthorizationServer {
   priv mut interaction_policy : Array[InteractionPrompt]
   pending : Map[String, Interaction]
   store : Store
+  async_claims_cache : Map[String, CachedAccountClaims]
+}
+
+///|
+pub(all) enum CachedAccountClaims {
+  CachedClaimsFound(Map[String, Json])
+  CachedClaimsMissing
 }
 
 ///|
@@ -256,7 +263,7 @@ fn AuthorizationServer::subject_for(
 ///|
 /// Select the account claims released by the granted scopes using the
 /// deployment's claim mapping (upstream `configuration.claims`).
-fn AuthorizationServer::available_claims(
+fn AuthorizationServer::available_claims_context(
   self : AuthorizationServer,
   subject : String,
   scopes : Array[String],
@@ -266,7 +273,7 @@ fn AuthorizationServer::available_claims(
   requested~ : String? = None,
   rejected~ : Array[String] = [],
   grant_id~ : String? = None,
-) -> Map[String, Json]? {
+) -> AccountClaimsContext {
   let rejected = rejected.copy()
   let grant_id = match grant_id {
     Some(_) => grant_id
@@ -292,32 +299,103 @@ fn AuthorizationServer::available_claims(
       }
     None => None
   }
-  match
-    self.accounts.resolve_claims({
-      subject,
-      purpose,
-      client_id,
-      token,
-      scopes: scopes.copy(),
-      requested,
-      rejected: rejected.copy(),
-    }) {
-    Some(all) => {
-      let selected : Map[String, Json] = Map([])
-      for scope in scopes {
-        for claim in self.provider.claims_for_scope(scope) {
-          match all.get(claim) {
-            Some(value) =>
-              if !rejected.contains(claim) {
-                selected[claim] = value
-              }
-            None => ()
-          }
-        }
+  {
+    subject,
+    purpose,
+    client_id,
+    token,
+    scopes: scopes.copy(),
+    requested,
+    rejected,
+  }
+}
+
+///|
+fn AuthorizationServer::filter_claimed_values(
+  self : AuthorizationServer,
+  scopes : Array[String],
+  all : Map[String, Json],
+  rejected : Array[String],
+) -> Map[String, Json] {
+  let selected : Map[String, Json] = Map([])
+  for scope in scopes {
+    for claim in self.provider.claims_for_scope(scope) {
+      match all.get(claim) {
+        Some(value) => if !rejected.contains(claim) { selected[claim] = value }
+        None => ()
       }
-      Some(selected)
     }
+  }
+  selected
+}
+
+///|
+fn AuthorizationServer::available_claims(
+  self : AuthorizationServer,
+  subject : String,
+  scopes : Array[String],
+  purpose~ : String = "id_token",
+  client_id~ : String? = None,
+  token~ : String? = None,
+  requested~ : String? = None,
+  rejected~ : Array[String] = [],
+  grant_id~ : String? = None,
+) -> Map[String, Json]? {
+  let context = self.available_claims_context(
+    subject,
+    scopes,
+    purpose~,
+    client_id~,
+    token~,
+    requested~,
+    rejected~,
+    grant_id~,
+  )
+  if !self.async_claims_cache.is_empty() {
+    let key = account_claims_context_key(context)
+    match self.async_claims_cache.get(key) {
+      Some(CachedClaimsFound(all)) =>
+        return Some(self.filter_claimed_values(scopes, all, context.rejected))
+      Some(CachedClaimsMissing) => return None
+      None => ()
+    }
+  }
+  let rejected = context.rejected.copy()
+  match self.accounts.resolve_claims(context) {
+    Some(all) => Some(self.filter_claimed_values(scopes, all, rejected))
     None => None
+  }
+}
+
+///|
+/// Async account claims resolution with the same context and scope/rejected
+/// filtering as the synchronous path; backend failures propagate as `Err`.
+pub async fn AuthorizationServer::available_claims_async(
+  self : AuthorizationServer,
+  subject : String,
+  scopes : Array[String],
+  purpose~ : String = "id_token",
+  client_id~ : String? = None,
+  token~ : String? = None,
+  requested~ : String? = None,
+  rejected~ : Array[String] = [],
+  grant_id~ : String? = None,
+) -> Result[Map[String, Json]?, String] noraise {
+  let context = self.available_claims_context(
+    subject,
+    scopes,
+    purpose~,
+    client_id~,
+    token~,
+    requested~,
+    rejected~,
+    grant_id~,
+  )
+  let rejected = context.rejected.copy()
+  match self.accounts.resolve_claims_async(context) {
+    Ok(Some(all)) => Ok(Some(self.filter_claimed_values(scopes, all, rejected)))
+    Ok(None) => Ok(None)
+    Err(reason) => Err(reason)
   }
 }
 
@@ -380,6 +458,7 @@ pub fn AuthorizationServer::new(
     interaction_policy,
     pending: Map([]),
     store,
+    async_claims_cache: Map([]),
   }
 }
 

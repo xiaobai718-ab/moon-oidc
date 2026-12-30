@@ -43,6 +43,7 @@ pub struct AccountStore {
   priv by_username : Map[String, Account]
   priv by_subject : Map[String, Account]
   priv adapter : AccountAdapter?
+  priv async_adapter : AsyncAccountAdapter?
 }
 
 ///|
@@ -69,7 +70,7 @@ pub fn AccountStore::new(
     by_username[account.username] = account
     by_subject[account.subject] = account
   }
-  Ok({ by_username, by_subject, adapter: None, })
+  Ok({ by_username, by_subject, adapter: None, async_adapter: None, })
 }
 
 ///|
@@ -257,5 +258,166 @@ pub fn AccountStore::resolve_claims(
 
 ///|
 pub fn AccountStore::from_adapter(adapter : AccountAdapter) -> AccountStore {
-  { by_username: Map([]), by_subject: Map([]), adapter: Some(adapter), }
+  {
+    by_username: Map([]),
+    by_subject: Map([]),
+    adapter: Some(adapter),
+    async_adapter: None,
+  }
+}
+
+///|
+/// Async account adapter (upstream findAccount/claims are awaited). Backend
+/// failures propagate as `Err`. Claims context preserves the request purpose,
+/// client, token, scopes, requested and rejected claims.
+pub(all) struct AsyncAccountAdapter {
+  find_account : async (String) -> Result[Account?, String]
+  authenticate : async (String, String) -> Result[Account?, String]
+  claims : async (String) -> Result[Map[String, Json]?, String]
+  count : async () -> Result[Int32, String]
+  claims_context : (async (AccountClaimsContext) -> Result[
+    Map[String, Json]?,
+    String,
+  ])?
+}
+
+///|
+pub fn AccountStore::from_async_adapter(
+  adapter : AsyncAccountAdapter,
+) -> AccountStore {
+  {
+    by_username: Map([]),
+    by_subject: Map([]),
+    adapter: None,
+    async_adapter: Some(adapter),
+  }
+}
+
+///|
+pub fn AccountStore::with_async_adapter(
+  self : AccountStore,
+  adapter : AsyncAccountAdapter,
+) -> AccountStore {
+  {
+    by_username: self.by_username,
+    by_subject: self.by_subject,
+    adapter: self.adapter,
+    async_adapter: Some(adapter),
+  }
+}
+
+///|
+pub async fn AccountStore::authenticate_async(
+  self : AccountStore,
+  username : String,
+  password : String,
+) -> Result[Account?, String] noraise {
+  match self.async_adapter {
+    Some(adapter) =>
+      (adapter.authenticate)(username, password) catch {
+        _ => Err("account adapter failed")
+      }
+    None => Ok(self.authenticate(username, password))
+  }
+}
+
+///|
+pub async fn AccountStore::account_async(
+  self : AccountStore,
+  subject : String,
+) -> Result[Account?, String] noraise {
+  match self.async_adapter {
+    Some(adapter) =>
+      (adapter.find_account)(subject) catch {
+        _ => Err("account adapter failed")
+      }
+    None => Ok(self.account(subject))
+  }
+}
+
+///|
+pub async fn AccountStore::resolve_claims_async(
+  self : AccountStore,
+  context : AccountClaimsContext,
+) -> Result[Map[String, Json]?, String] noraise {
+  match self.async_adapter {
+    Some(adapter) => {
+      let result = match adapter.claims_context {
+        Some(callback) =>
+          callback(context) catch {
+            _ => return Err("account adapter failed")
+          }
+        None =>
+          (adapter.claims)(context.subject) catch {
+            _ => Err("account adapter failed")
+          }
+      }
+      match result {
+        Ok(values) =>
+          Ok(
+            values.map(map => {
+              let copy : Map[String, Json] = Map([])
+              for key, value in map {
+                copy[key] = value
+              }
+              copy
+            }),
+          )
+        Err(reason) => Err(reason)
+      }
+    }
+    None => Ok(self.resolve_claims(context))
+  }
+}
+
+///|
+pub async fn AccountStore::claims_async(
+  self : AccountStore,
+  subject : String,
+  scopes : Array[String],
+) -> Result[Map[String, Json]?, String] noraise {
+  match self.async_adapter {
+    Some(adapter) => {
+      let fetched = (adapter.claims)(subject) catch {
+        _ => Err("account adapter failed")
+      }
+      let all = match fetched {
+        Ok(values) => values
+        Err(reason) => return Err(reason)
+      }
+      Ok(
+        all.map(values => {
+          let result : Map[String, Json] = Map([])
+          match values.get("sub") {
+            Some(value) => result["sub"] = value
+            None => ()
+          }
+          for name in ["name", "email", "email_verified"] {
+            if (name == "name" && scopes.contains("profile")) ||
+              (name != "name" && scopes.contains("email")) {
+              match values.get(name) {
+                Some(value) => result[name] = value
+                None => ()
+              }
+            }
+          }
+          result
+        }),
+      )
+    }
+    None => Ok(self.claims(subject, scopes))
+  }
+}
+
+///|
+pub async fn AccountStore::count_async(
+  self : AccountStore,
+) -> Result[Int32, String] noraise {
+  match self.async_adapter {
+    Some(adapter) =>
+      (adapter.count)() catch {
+        _ => Err("account adapter failed")
+      }
+    None => Ok(self.length())
+  }
 }
