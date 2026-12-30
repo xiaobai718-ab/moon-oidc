@@ -1,0 +1,150 @@
+{
+  "schema": "moonoidc.readme-review/1",
+  "tested_commit": "11fe049ab59cafbaba65bc246cb197819c57cb6f",
+  "clean_tested_checkout": true,
+  "moonc": "v1.0.0-rc3+59b6157b9 (2026-12-22)",
+  "platform": "Windows Native",
+  "python": "3.10.9",
+  "node": "v24.15.0",
+  "started_at": "2026-12-30T12:40:36.744123+00:00",
+  "finished_at": "2026-12-30T13:02:41.101811+00:00",
+  "all_local_checks_passed": true,
+  "steps": [
+    {
+      "name": "format",
+      "exit_code": 0,
+      "seconds": 0.05
+    },
+    {
+      "name": "native-check",
+      "exit_code": 0,
+      "seconds": 1.06
+    },
+    {
+      "name": "native-tests",
+      "exit_code": 0,
+      "seconds": 330.19,
+      "tests": {
+        "total": 598,
+        "passed": 598,
+        "failed": 0
+      }
+    },
+    {
+      "name": "native-build",
+      "exit_code": 0,
+      "seconds": 0.26
+    },
+    {
+      "name": "library-example",
+      "exit_code": 0,
+      "seconds": 2.55
+    },
+    {
+      "name": "demo-config",
+      "exit_code": 0,
+      "seconds": 1.53
+    },
+    {
+      "name": "client-demo",
+      "exit_code": 0,
+      "seconds": 78.67
+    },
+    {
+      "name": "readme-http",
+      "exit_code": 0,
+      "seconds": 93.2
+    },
+    {
+      "name": "restart",
+      "exit_code": 0,
+      "seconds": 24.14
+    },
+    {
+      "name": "cookies",
+      "exit_code": 0,
+      "seconds": 30.14
+    },
+    {
+      "name": "relying-parties",
+      "exit_code": 0,
+      "seconds": 13.36
+    },
+    {
+      "name": "jose",
+      "exit_code": 0,
+      "seconds": 3.69
+    },
+    {
+      "name": "signing",
+      "exit_code": 0,
+      "seconds": 60.0
+    },
+    {
+      "name": "encryption",
+      "exit_code": 0,
+      "seconds": 26.23
+    },
+    {
+      "name": "mtls",
+      "exit_code": 0,
+      "seconds": 32.7
+    },
+    {
+      "name": "ciba",
+      "exit_code": 0,
+      "seconds": 30.05
+    },
+    {
+      "name": "metadata",
+      "exit_code": 0,
+      "seconds": 40.19
+    },
+    {
+      "name": "request-encryption",
+      "exit_code": 0,
+      "seconds": 546.64
+    },
+    {
+      "name": "authlib",
+      "exit_code": 0,
+      "seconds": 9.64
+    }
+  ],
+  "readme_http": {
+    "passed": true,
+    "checks": [
+      "default opaque access token and independently verified ID Token",
+      "opaque UserInfo and active introspection",
+      "another client cannot introspect the token",
+      "opaque access token refresh and rotation",
+      "revoked opaque token is inactive and cannot access UserInfo",
+      "configured device routes appear in discovery and both verification links",
+      "device code remains pending before user approval",
+      "device login rejects wrong credentials then issues usable verified tokens",
+      "consumed device code cannot issue tokens twice",
+      "automatic demo ignores manual environment settings and preserves existing user data"
+    ],
+    "count": 10
+  },
+  "regressions": {
+    "device_route_before": "0/1 failed",
+    "device_route_after": "1/1 passed",
+    "manual_environment_demo_failure_reproduced": true,
+    "disabled_python_assertions_rejected": true
+  },
+  "package": {
+    "version": "0.4.1",
+    "published": false
+  },
+  "ci": {
+    "run_id": 52753301848,
+    "head_sha": "9457f928d087d4ebdafd67807859aad9c9262573",
+    "status": "in_progress",
+    "url": "https://github.com/xiaobai718-ab/moon-oidc/actions/runs/52753301848"
+  },
+  "limits": [
+    "Full upstream suite and OIDF certification not executed.",
+    "Device/PAR CLI snapshot recovery and other incomplete features are explicitly documented."
+  ]
+}

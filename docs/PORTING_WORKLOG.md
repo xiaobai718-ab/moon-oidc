@@ -169,3 +169,10 @@
 - **发布与独立安装。** `moon publish`返回200 OK，0.4.0已发布；独立消费模块从Mooncakes实际下载精确版本并Native check/run通过，输出`/token`与`opaque`，无本地path override。此前一次消费脚本的`moon run`遗漏包路径，修正为`moon run . --target native`后运行成功，不涉及库代码修复。
 
 - **最终CI。** `995a998`对应[52745175738](https://github.com/xiaobai718-ab/moon-oidc/actions/runs/52745175738)已完成且success，Ubuntu/Windows的core与interop全部成功。后续只提交结果文档，源码/接口/依赖/CI/验收脚本无变化，以`[skip ci]`避免重复耗时验证。
+
+
+### README专项复核与0.4.1补丁
+
+- 按声明逐项检查源码/宿主/测试，新增FEATURE_STATUS与REVIEW_FINDINGS。明确Device/PAR的CLI待授权状态不持久化、异步账户/Adapter接线范围、mTLS代理前提和各项尚未完整移植能力；修正账户注入API和重启测试范围。
+- 实际复现并修复Device验证URI忽略配置路由（新回归修复前0/1、修复后1/1）和主自动示例继承手动配置/复用data的问题。统一隔离各自动原生服务环境，自动示例使用临时密钥/状态目录；显式--base要求demo兼容实例并准确说明副作用。补缺失Node错误处理和Python断言关闭的拒绝检查。
+- 新增README HTTP10项检查默认opaque、内省/刷新/撤销、Device自定义路由审批换取可用凭据及原数据保护，纳入core；代码11fe049干净工作树上rc3完整598/598、19/19及全部互操作通过。原始记录_build/readme-review，仓库记录docs/acceptance/readme-review.json。发布与新CI仅以RELEASE_VERIFICATION实际收取状态为准。

@@ -1,37 +1,36 @@
 {
-  "milestone": "M1",
+  "milestone": "M4",
   "input": {
     "client_id": "demo-web",
     "redirect_uri": "http://127.0.0.1:8080/callback",
     "response_type": "code",
     "scope": "openid profile email",
-    "code_challenge": "lblnGRV4inO2aabErb4ij36Ch-JopWTUf_HsWEOEOHE",
+    "code_challenge": "rMUKi992V1lC-t3TSbMm-gVqNxdvIouA46rbgLGypQ0",
     "code_challenge_method": "S256",
-    "state": "8z64UgppkhxNwGujJO9X5g",
-    "nonce": "rG9FotUYbPyFOxrm89IbNw"
+    "state": "Etn8uAK_UE0ZwhV93z9HsA",
+    "nonce": "Wn9d5X4aLb6XC0Oos7XaRg"
   },
   "token_request": {
     "grant_type": "authorization_code",
     "client_id": "demo-web",
-    "code": "hR67uTC5Lv8boRg1G6D2_c7zsp6d96Dck6DNp4WjV58",
-    "code_verifier": "vonPDc3aJV-1K0s13ipQYM9Z0ETfkkrZMI7SeVBDj3w",
+    "code": "8zymF3bEyR3M8XLTMGxweyJuem46AT_TLxRW_ODf0Nk",
+    "code_verifier": "EHsXjQo0knm8Lv7oratfMNRA3ML1O2Diw6L8nVIAsA8",
     "redirect_uri": "http://127.0.0.1:8080/callback"
   },
   "token_response": {
-    "access_token": "tOVLb7gppDFYSTcYItiCcoWmVQTerdlLNnqucsJbAHE",
+    "access_token": "eyJhbGciOiJSUzI1NiIsInR5cCI6ImF0K2p3dCIsImtpZCI6ImstbmRqN21Ib1BDal8xIn0.eyJpc3MiOiJodHRwOi8vMTI3LjAuMC4xOjU3OTMzIiwic3ViIjoiZGVtby11c2VyIiwiYXVkIjoiZGVtby13ZWIiLCJjbGllbnRfaWQiOiJkZW1vLXdlYiIsInNjb3BlIjoib3BlbmlkIHByb2ZpbGUgZW1haWwiLCJpYXQiOjE3OTg2MzQ3OTEsImV4cCI6MTc5ODYzODM5MSwianRpIjoicjRlRk5SaVFHczFqWHREWWliNEd2RHJ0YjdLeGp4VkJvVXRUUFAxRXJTYyIsInNpZCI6IlNzRnhhSzNGZC1Ram4xVTA5Sno1YWxGX3dqZ3Z0RkxUUHYyd2llVVZkUVEifQ.mymII_KCoiyWQLBpQGZkUXluL46ZVHiHh7XBWl5JAJDHDmdyXg-z-zPMpWcPrZLjnyVuiTKEwsTXDxSt4lN1-ku18QeKsJC41_Xb7fXrBiLWFAQ_XgkidfZ4yvT8AHJsas_DiYS7fy9H1MhjIVrCjo_tgkPNltnwxOY9K11-QXY4lNeBxxJuG09zOhOuz0oNhGYuLc2Jfq7kJ_xfl3kDvSItHVXWXxE867kHq-IGKWaAAQI9SxcGMdxlMQ4FWxjKvFJ3HuPK-r90oLgti_2w4qjB462rruJ6aM_KHHfHb7iqLu7mKKWTTDaS5le-5oHLHRIeC9tzbA8Da8RXA-zjuQ",
     "token_type": "Bearer",
-    "expires_in": 600,
-    "id_token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImVwaGVtZXJhbCJ9.eyJpc3MiOiJodHRwOi8vMTI3LjAuMC4xOjYwOTQ0Iiwic3ViIjoiZGVtby11c2VyIiwiYXVkIjoiZGVtby13ZWIiLCJpYXQiOjE3OTYzODI3ODAsImV4cCI6MTc5NjM4MzM4MCwiYXV0aF90aW1lIjoxNzk2MzgyNzgwLCJub25jZSI6InJHOUZvdFVZYlB5Rk94cm04OUliTncifQ.QVDNJx9hsljvLd1n5W3yvTn5dq8Xkk_XwTEX7KxdMFktktdkjPuQdRIUJn5GWZdybB2CiaTjqkRgHbPIbI8cyt9oH13NilIB3CMJbFl1IWN0hXLE_KaIe8F9vTJ9-YEajUC-Z56nMoIQuFgjKqob4UY3h9YMw07RE3v5ON4Nobug0yrXdxaRtGzY_NyHtCVNnLjpYvksq9s2xaxqfQDiTnmG0JgL-9wbOlhD3UxDjEC84w5X1fU7N2tGLtrVoWhFxbarm9O9Z2EbFvIv9l3FIosSMVzzMpvCUyuAI4HyNjklQaaa-dUDcN8BsZJUIIHHRZnl-0hzdkqTton6HtIYpg",
+    "id_token": "eyJhbGciOiJSUzI1NiIsImtpZCI6ImstbmRqN21Ib1BDal8xIn0.eyJpc3MiOiJodHRwOi8vMTI3LjAuMC4xOjU3OTMzIiwic3ViIjoiZGVtby11c2VyIiwiYXVkIjoiZGVtby13ZWIiLCJpYXQiOjE3OTg2MzQ3OTEsImV4cCI6MTc5ODYzODM5MSwibm9uY2UiOiJXbjlkNVg0YUxiNlhDME9vczdYYVJnIn0.T9Sg_qnJMtRqXi6CoYplGp5zvHuH0TXr4UjodXbU7_LSG03r2QRm9bAbc-UWZmgbIvm4UWhaaETG7ou1eGaw6RAPTA2-4ycNkPmuau6sspB2xYt2RIM98HSYrC0oYVUBv2OvK6akpmlHs_cBUC5L-rYLi_k2wehebuAr_F5btxH9_q41nK2tZUGxhrNkQ8LJ9xXAjRGX7Z_DcPNfD6FPYMTN3gRNgvoZa3uXjP_b_PWJ1fkHyC-5h25d-S3OQrREAdf2N_FwPdmuAoXGUHLb004p_k8cdYcRjrhAy_iAVwV5_zz_3LNg8lFNNI9Z862WSg58bATTOzU1HL4KCPtJiA",
+    "expires_in": 3600,
     "scope": "openid profile email"
   },
   "independently_verified_claims": {
-    "iss": "http://127.0.0.1:60944",
+    "iss": "http://127.0.0.1:57933",
     "sub": "demo-user",
     "aud": "demo-web",
-    "iat": 1796382780,
-    "exp": 1796383380,
-    "auth_time": 1796382780,
-    "nonce": "rG9FotUYbPyFOxrm89IbNw"
+    "iat": 1798634791,
+    "exp": 1798638391,
+    "nonce": "Wn9d5X4aLb6XC0Oos7XaRg"
   },
   "userinfo": {
     "sub": "demo-user",
@@ -55,7 +54,19 @@
     "redirect binding",
     "failed code consumed",
     "consent denial",
-    "duplicate parameter rejection"
+    "duplicate parameter rejection",
+    "two accounts get distinct subjects and profiles",
+    "second client uses its own redirect URI and scope",
+    "unregistered scope refused per client through its redirect",
+    "cross-client code exchange refused and code consumed",
+    "discovery follows configuration",
+    "confidential client authenticates with Basic",
+    "wrong client secret rejected with 401",
+    "public client refuses a secret",
+    "code exchange issues a refresh token",
+    "refresh rotates within the granted scope",
+    "refresh replay revokes the token family",
+    "revocation takes effect for UserInfo"
   ],
   "note": "Captured from a real local run. Access token was revoked by replay test; signing key is ephemeral. Not reusable credentials."
 }
