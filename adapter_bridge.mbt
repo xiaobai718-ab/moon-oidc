@@ -75,21 +75,41 @@ pub async fn AuthorizationServer::touch_session_adapter(
     Some(adapter) => adapter
     None => return Ok(self.touch_session(sid))
   }
-  match (adapter.find)(sid) {
+  let payload = match (adapter.find)(sid) {
     Err(reason) => return Err(reason)
-    Ok(_) => ()
-  }
-  let session = self.touch_session(sid)
-  match session {
-    Some(session) => {
-      let expires_in = adapter_ttl_seconds(session.expires, (self.clock)())
-      match
-        (adapter.upsert)(session.sid, session_entry(session), Some(expires_in)) {
-        Ok(_) => Ok(Some(session))
-        Err(reason) => Err(reason)
-      }
+    Ok(None) => {
+      // The adapter is the authority: an externally deleted session is gone
+      // and must not be resurrected from the local snapshot.
+      self.purge_local_session(sid)
+      return Ok(None)
     }
-    None => Ok(None)
+    Ok(Some(payload)) => payload
+  }
+  let restored = match session_restore(payload) {
+    Some(session) if session.expires > (self.clock)() => session
+    _ => {
+      self.purge_local_session(sid)
+      return Ok(None)
+    }
+  }
+  // Prefer the local working copy when both exist (it may carry newer
+  // per-client authorization state not yet mirrored); otherwise adopt the
+  // adapter record so a fresh engine sharing the adapter sees the session.
+  let base = match self.session(sid) {
+    Some(current) => current
+    None => {
+      self.session_save(restored)
+      restored
+    }
+  }
+  let expires = (self.clock)() + self.ttl_of("Session")
+  let touched = { ..base, expires, touched: false, }
+  self.session_save(touched)
+  let expires_in = adapter_ttl_seconds(touched.expires, (self.clock)())
+  match
+    (adapter.upsert)(touched.sid, session_entry(touched), Some(expires_in)) {
+    Ok(_) => Ok(Some(touched))
+    Err(reason) => Err(reason)
   }
 }
 
@@ -242,24 +262,47 @@ pub async fn AuthorizationServer::consume_code_adapter(
     Some(adapter) => adapter
     None => return Ok(self.consume(code))
   }
-  match (adapter.find)(code) {
+  guard self.bound_grant_alive("codes", code) else {
+    self.purge_local_code(code)
+    return Ok(None)
+  }
+  let payload = match (adapter.find)(code) {
     Err(reason) => return Err(reason)
-    Ok(None) => return Ok(None)
+    Ok(None) => {
+      self.purge_local_code(code)
+      return Ok(None)
+    }
     Ok(Some(payload)) =>
       if adapter_payload_consumed(payload) {
+        self.purge_local_code(code)
         return Ok(None)
+      } else {
+        payload
       }
   }
   match (adapter.consume)(code) {
     Ok(_) => ()
     Err(reason) =>
       if reason == "already consumed" {
+        self.purge_local_code(code)
         return Ok(None)
       } else {
         return Err(reason)
       }
   }
-  Ok(self.consume(code))
+  self.purge_local_code(code)
+  // The adapter payload is the grant snapshot; rebuild the ticket from it so a
+  // fresh engine sharing the adapter can redeem a code it never stored locally.
+  match grant_restore(payload) {
+    Some(grant) => {
+      self.tell("authorization_code.consumed", data={
+        "client_id": Json::string(grant.request.client_id),
+        "subject": Json::string(grant.subject),
+      })
+      Ok(Some(grant.ticket(code)))
+    }
+    None => Ok(None)
+  }
 }
 
 ///|
@@ -274,18 +317,34 @@ pub async fn AuthorizationServer::check_refresh_adapter(
     Some(adapter) => adapter
     None => return Ok(true)
   }
-  match (adapter.find)(token) {
+  let payload = match (adapter.find)(token) {
     Err(reason) => return Err(reason)
-    Ok(None) => return Ok(false)
+    Ok(None) => {
+      self.purge_local_refresh(token)
+      return Ok(false)
+    }
     Ok(Some(payload)) =>
       if adapter_payload_consumed(payload) {
+        self.purge_local_refresh(token)
         return Ok(false)
+      } else {
+        payload
       }
+  }
+  // Hydrate the local refresh record from the authoritative adapter payload so
+  // cross-engine refreshes can proceed after the one-time adapter consume.
+  match refresh_restore(payload) {
+    Some(_) => (self.store.put)(store_key("refresh", token), payload)
+    None => {
+      self.purge_local_refresh(token)
+      return Ok(false)
+    }
   }
   match (adapter.consume)(token) {
     Ok(_) => Ok(true)
     Err(reason) =>
       if reason == "already consumed" {
+        self.purge_local_refresh(token)
         Ok(false)
       } else {
         Err(reason)
@@ -418,7 +477,11 @@ pub async fn AuthorizationServer::device_authorize_adapter(
         Some(record) => record
         None => return Ok(document)
       }
-      let payload = adapter_payload_field(record, "userCode", Some(user_code))
+      let payload = adapter_payload_field(
+        adapter_payload_field(record, "userCode", Some(user_code)),
+        "device_code",
+        Some(device_code),
+      )
       let expires_in = adapter_record_ttl(record, (self.clock)())
       match (adapter.upsert)(device_code, payload, expires_in) {
         Ok(_) => Ok(document)
@@ -439,11 +502,35 @@ pub async fn AuthorizationServer::device_info_adapter(
     Some(adapter) => adapter
     None => return Ok(self.device_info(user_code))
   }
-  match (adapter.find_by_user_code)(user_code) {
-    Err(reason) => Err(reason)
-    Ok(None) => Ok(None)
-    Ok(Some(_)) => Ok(self.device_info(user_code))
+  let normalized = normalize_user_code(user_code)
+  let payload = match (adapter.find_by_user_code)(normalized) {
+    Err(reason) => return Err(reason)
+    Ok(None) => {
+      self.purge_local_device_by_user_code(user_code)
+      return Ok(None)
+    }
+    Ok(Some(payload)) => payload
   }
+  let grant = match device_restore(payload) {
+    Some(grant) if grant.expires > (self.clock)() => grant
+    _ => {
+      self.purge_local_device_by_user_code(user_code)
+      return Ok(None)
+    }
+  }
+  match adapter_payload_string(payload, "device_code") {
+    Some(device_code) => ignore(self.hydrate_local_device(device_code, payload))
+    None => ()
+  }
+  Ok(
+    Some({
+      client_id: grant.client_id,
+      user_code: grant.user_code,
+      scopes: grant.scopes.copy(),
+      status: grant.status,
+      expires: grant.expires,
+    }),
+  )
 }
 
 ///|
@@ -455,6 +542,32 @@ pub async fn AuthorizationServer::device_approve_adapter(
   auth_time : Int64,
   consent~ : Bool,
 ) -> Result[Unit, OAuthError] {
+  match self.adapter_for(adapter_model_device_code) {
+    Some(adapter) => {
+      let normalized = normalize_user_code(user_code)
+      match (adapter.find_by_user_code)(normalized) {
+        Err(reason) => return Err(oauth_error("server_error", reason))
+        Ok(None) => {
+          self.purge_local_device_by_user_code(user_code)
+          return Err(
+            oauth_error("expired_token", "Unknown or expired user code"),
+          )
+        }
+        Ok(Some(payload)) =>
+          match adapter_payload_string(payload, "device_code") {
+            Some(device_code) =>
+              if !self.hydrate_local_device(device_code, payload) {
+                self.purge_local_device_by_user_code(user_code)
+                return Err(
+                  oauth_error("expired_token", "Unknown or expired user code"),
+                )
+              }
+            None => ()
+          }
+      }
+    }
+    None => ()
+  }
   let result = self.device_approve(user_code, subject, auth_time, consent~)
   match result {
     Err(error) => return Err(error)
@@ -466,9 +579,9 @@ pub async fn AuthorizationServer::device_approve_adapter(
         Some((device_code, grant)) => {
           let record = device_entry(grant)
           let payload = adapter_payload_field(
-            record,
-            "userCode",
-            Some(grant.user_code),
+            adapter_payload_field(record, "userCode", Some(grant.user_code)),
+            "device_code",
+            Some(device_code),
           )
           let expires_in = adapter_record_ttl(record, (self.clock)())
           match (adapter.upsert)(device_code, payload, expires_in) {
@@ -563,27 +676,54 @@ pub async fn AuthorizationServer::consume_pushed_authorization_adapter(
     return Err(oauth_error("invalid_request", "Unknown request_uri"))
   }
   let id = request_uri[prefix.length():].to_owned()
-  match (adapter.find)(id) {
+  let payload = match (adapter.find)(id) {
     Err(reason) => return Err(oauth_error("server_error", reason))
-    Ok(None) =>
+    Ok(None) => {
+      (self.store.delete)(store_key("par", id))
       return Err(oauth_error("invalid_request", "Unknown request_uri"))
+    }
     Ok(Some(payload)) =>
       if adapter_payload_consumed(payload) {
+        (self.store.delete)(store_key("par", id))
         return Err(oauth_error("invalid_request", "Unknown request_uri"))
+      } else {
+        payload
       }
+  }
+  let entry = match pushed_authorization_restore(payload) {
+    Some(entry) => entry
+    None => {
+      ignore((adapter.destroy)(id))
+      (self.store.delete)(store_key("par", id))
+      return Err(oauth_error("invalid_request", "Malformed request_uri"))
+    }
+  }
+  if entry.expires <= (self.clock)() {
+    ignore((adapter.destroy)(id))
+    (self.store.delete)(store_key("par", id))
+    return Err(oauth_error("invalid_request", "Expired request_uri"))
+  }
+  if client_id is Some(expected) && expected != entry.client_id {
+    return Err(
+      oauth_error("invalid_request", "request_uri was issued to another client"),
+    )
   }
   match (adapter.consume)(id) {
     Ok(_) => ()
     Err(reason) =>
       if reason == "already consumed" {
+        (self.store.delete)(store_key("par", id))
         return Err(oauth_error("invalid_request", "Unknown request_uri"))
       } else {
         return Err(oauth_error("server_error", reason))
       }
   }
-  let request = self.consume_pushed_authorization(request_uri, client_id)
+  (self.store.delete)(store_key("par", id))
+  self.tell("pushed_authorization_request.consumed", data={
+    "client_id": Json::string(entry.client_id),
+  })
   match (adapter.destroy)(id) {
-    Ok(_) => request
+    Ok(_) => Ok(entry.request)
     Err(reason) => Err(oauth_error("server_error", reason))
   }
 }
@@ -626,8 +766,12 @@ pub async fn AuthorizationServer::find_initial_access_token_async(
     Some(adapter) => {
       match (adapter.find)(token) {
         Err(reason) => return Err(reason)
-        Ok(None) => return Ok(None)
-        Ok(Some(_)) => ()
+        Ok(None) => {
+          (self.store.delete)(store_key("initial_access", token))
+          return Ok(None)
+        }
+        Ok(Some(payload)) =>
+          (self.store.put)(store_key("initial_access", token), payload)
       }
       self.find_initial_access_token(token, ignore_expiration~)
     }
@@ -732,6 +876,27 @@ pub async fn AuthorizationServer::logout_session_client_adapter(
   sid : String,
   client_id : String,
 ) -> Result[Session?, String] {
+  match self.adapter_for(adapter_model_session) {
+    Some(adapter) =>
+      match (adapter.find)(sid) {
+        Err(reason) => return Err(reason)
+        Ok(None) =>
+          if (self.store.get)(store_key("session", sid)) is Some(_) {
+            // The session was externally deleted; do not rotate or re-upsert.
+            self.purge_local_session(sid)
+            return Ok(None)
+          }
+        Ok(Some(payload)) =>
+          if self.session(sid) is None {
+            match session_restore(payload) {
+              Some(restored) if restored.expires > (self.clock)() =>
+                self.session_save(restored)
+              _ => ()
+            }
+          }
+      }
+    None => ()
+  }
   let before = self.session(sid)
   let grant_id = match before {
     Some(session) =>

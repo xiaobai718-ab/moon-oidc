@@ -12,9 +12,19 @@ fn configure_ciba_host(
     @oidc.CibaHooks::new(
       resolve_hint=Some((context, kind, value) => {
         if kind == "login_hint" {
-          return Ok(
-            accounts.resolve_login_hint(value).map(account => account.subject),
-          )
+          let account = match accounts.account_async(value) {
+            Ok(account) => account
+            Err(reason) =>
+              return Err(@oidc.OAuthError::{
+                error: "server_error",
+                error_description: reason,
+              })
+          }
+          let resolved = match account {
+            Some(account) => Some(account)
+            None => accounts.resolve_login_hint(value)
+          }
+          return Ok(resolved.map(account => account.subject))
         }
         if kind == "id_token_hint" {
           let payload = verify_logout_hint(
@@ -186,11 +196,21 @@ async fn handle_ciba_device(
     expiry > now else {
     raise BadInput("Invalid authentication form binding")
   }
-  let account = match
-    accounts.authenticate(
+  let authenticated = match
+    accounts.authenticate_async(
       fields.get("username").unwrap_or(""),
       fields.get("password").unwrap_or(""),
     ) {
+    Ok(account) => account
+    Err(reason) => {
+      respond(conn, 500, {
+        "error": "server_error",
+        "error_description": reason,
+      })
+      return
+    }
+  }
+  let account = match authenticated {
     Some(account) => account
     None => {
       respond(conn, 400, {

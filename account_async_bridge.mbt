@@ -10,9 +10,9 @@ async fn AuthorizationServer::userinfo_claims_async(
   scope~ : String? = None,
   claims~ : String? = None,
 ) -> Result[(Map[String, Json], Int64, String), OAuthError] noraise {
-  let granted = match (self.store.get)(store_key("access", token)) {
-    Some(record) => grant_restore(record)
-    None => None
+  let granted = match self.authority_access_grant(token) {
+    Ok(grant) => grant
+    Err(reason) => return Err(oauth_error("server_error", reason))
   }
   guard granted is Some(grant) && grant.expires > (self.clock)() else {
     return Err(oauth_error("invalid_token", "Invalid or expired access token"))
@@ -316,6 +316,29 @@ pub async fn AuthorizationServer::prefetch_device_claims_async(
   self : AuthorizationServer,
   device_code : String,
 ) -> Result[Unit, String] noraise {
+  match self.adapter_for(adapter_model_device_code) {
+    Some(adapter) => {
+      let found = (adapter.find)(device_code) catch {
+        _ => return Err("device code adapter failed")
+      }
+      match found {
+        Err(reason) => return Err(reason)
+        Ok(None) => {
+          self.purge_local_device(device_code)
+          return Ok(())
+        }
+        Ok(Some(payload)) =>
+          if adapter_payload_consumed(payload) {
+            self.purge_local_device(device_code)
+            return Ok(())
+          } else if !self.hydrate_local_device(device_code, payload) {
+            self.purge_local_device(device_code)
+            return Ok(())
+          }
+      }
+    }
+    None => ()
+  }
   let record = match (self.store.get)(device_key(device_code)) {
     Some(record) => record
     None => return Ok(())
@@ -341,6 +364,27 @@ pub async fn AuthorizationServer::prefetch_ciba_claims_async(
   self : AuthorizationServer,
   auth_req_id : String,
 ) -> Result[Unit, String] noraise {
+  match self.adapter_for(adapter_model_backchannel_authentication_request) {
+    Some(adapter) => {
+      let found = (adapter.find)(auth_req_id) catch {
+        _ => return Err("backchannel request adapter failed")
+      }
+      match found {
+        Err(reason) => return Err(reason)
+        Ok(None) => {
+          (self.store.delete)(ciba_key(auth_req_id))
+          return Ok(())
+        }
+        Ok(Some(payload)) =>
+          if adapter_payload_consumed(payload) ||
+            !self.hydrate_local_ciba(auth_req_id, payload) {
+            (self.store.delete)(ciba_key(auth_req_id))
+            return Ok(())
+          }
+      }
+    }
+    None => ()
+  }
   let record = match (self.store.get)(ciba_key(auth_req_id)) {
     Some(record) => record
     None => return Ok(())

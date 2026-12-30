@@ -45,3 +45,9 @@ P-521跨库坐标编码兼容采用[本地JWE兼容包](../vendor/jwe/README.md)
 `python scripts/bilateral_check.py`会启动固定上游和原生服务，执行同一个中立driver，报告保存到`_build/final-bilateral/`。差异必须逐项说明/修复，不能为了提高一致数量屏蔽真实差异。
 
 保持本地分片提交，整批验证后集中推送一次。远端可能有其他智能体改动，推送前fetch并检查分叉；不要force push。最终报告只使用实际收取到的测试结果；历史539/539不能替代后续工作树的验证。
+
+## 31日复核修复：Adapter权威与CIBA纯异步账户
+
+- 配置`AdapterFactory`后，Adapter记录是Session、AuthorizationCode、AccessToken、RefreshToken、PushedAuthorizationRequest、DeviceCode、BackchannelAuthenticationRequest、Grant、Client和InitialAccessToken的权威来源：外部删除/已消费的记录会使对应桥接拒绝并清理本地副本，不再回退本地store或把删除的记录重新upsert；跨引擎共享Adapter时从payload恢复本地状态（授权码直接由`grant_restore`重建`CodeTicket`）。Device/CIBA在双方仍pending时保留本地轮询节流，远端已有审批结果时采用Adapter记录。
+- CIBA的hint解析与账户加载改用`AccountStore::account_async`，纯`AsyncAccountAdapter`账户可直接完成backchannel authentication，后端错误映射为`server_error`；宿主CIBA hint与设备审批登录也使用异步账户/认证，push审批前预取异步claim。
+- 新增`adapter_authority_wbtest.mbt` 9项回归覆盖上述行为；完整Native **596/596**通过，`ciba_check.py`、`client_demo.py`、`cookie_check.py`、`restart_check.py`、`rp_flow_check.py`均实际通过。

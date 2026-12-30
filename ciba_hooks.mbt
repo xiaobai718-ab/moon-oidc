@@ -176,14 +176,27 @@ pub async fn AuthorizationServer::backchannel_authenticate_async(
         Ok(id) => id
         Err(error) => return Err(error)
       }
-    None if hints[0].0 == "login_hint" =>
-      self.accounts
-      .resolve_login_hint(hints[0].1)
-      .map(account => account.subject)
+    None if hints[0].0 == "login_hint" => {
+      let matched = match self.accounts.account_async(hints[0].1) {
+        Ok(account) => account
+        Err(reason) => return Err(oauth_error("server_error", reason))
+      }
+      match matched {
+        Some(account) => Some(account.subject)
+        None =>
+          self.accounts
+          .resolve_login_hint(hints[0].1)
+          .map(account => account.subject)
+      }
+    }
     None => None
   }
   let account = match account_id {
-    Some(id) => self.accounts.account(id)
+    Some(id) =>
+      match self.accounts.account_async(id) {
+        Ok(account) => account
+        Err(reason) => return Err(oauth_error("server_error", reason))
+      }
     None => None
   }
   guard account is Some(account) else {
@@ -372,9 +385,61 @@ pub async fn AuthorizationServer::ciba_approve_async(
   scopes~ : Array[String] = [],
   resources~ : Array[String] = [],
 ) -> Result[CibaDelivery, OAuthError] {
+  // When a BackchannelAuthenticationRequest adapter is configured it is the
+  // authority for the request record: an externally deleted or consumed request
+  // cannot be approved, and a request created by another engine sharing the
+  // adapter is restored into the local store before the synchronous decision.
+  match self.adapter_for(adapter_model_backchannel_authentication_request) {
+    Some(adapter) =>
+      match (adapter.find)(auth_req_id) {
+        Err(reason) => return Err(oauth_error("server_error", reason))
+        Ok(None) => {
+          (self.store.delete)(ciba_key(auth_req_id))
+          return Err(
+            oauth_error(
+              "expired_token", "Unknown backchannel authentication request",
+            ),
+          )
+        }
+        Ok(Some(payload)) =>
+          if adapter_payload_consumed(payload) ||
+            !self.hydrate_local_ciba(auth_req_id, payload) {
+            (self.store.delete)(ciba_key(auth_req_id))
+            return Err(
+              oauth_error(
+                "expired_token", "Unknown backchannel authentication request",
+              ),
+            )
+          }
+      }
+    None => ()
+  }
   let expires = match (self.store.get)(ciba_key(auth_req_id)) {
     Some({ "expires": Number(expires, ..), .. }) => expires
     _ => return Err(oauth_error("expired_token", "Unknown backchannel request"))
+  }
+  defer self.clear_account_claims_cache()
+  // Push delivery issues tokens synchronously inside `ciba_approve`, so resolve
+  // async account claims for the approving subject beforehand.
+  match (self.store.get)(ciba_key(auth_req_id)) {
+    Some(record) =>
+      match ciba_restore(record) {
+        Some(request) =>
+          if request.delivery == "push" {
+            match
+              self.prefetch_account_claims_async(
+                subject,
+                request.scopes.copy(),
+                client_id=Some(request.client_id),
+                requested=request.claims,
+              ) {
+              Ok(_) => ()
+              Err(reason) => return Err(oauth_error("server_error", reason))
+            }
+          }
+        None => ()
+      }
+    None => ()
   }
   let delivery = match
     self.ciba_approve(

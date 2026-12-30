@@ -48,6 +48,8 @@ pub fn apply_journal(Store, Array[JournalOp]) -> Unit
 
 pub fn attestation_subject(String) -> String?
 
+pub async fn authority_dynamic_client_async(Provider, String) -> Result[Bool, String]
+
 pub fn authorization_details_grant(Array[@json.Json], String) -> Bool
 
 pub fn authorization_request_from_request_object(Client, String, String, Int64, allowed_algs? : Array[String], extra_params? : Array[String], clock_tolerance? : Int64, fapi_profile? : String?) -> Result[AuthorizationRequest, OAuthError]
@@ -514,6 +516,7 @@ pub fn AuthorizationServer::client_credentials(Self, String, String?, client_sec
 pub fn AuthorizationServer::close_session(Self, String) -> Unit
 pub async fn AuthorizationServer::close_session_adapter(Self, String) -> Result[Unit, String]
 pub fn AuthorizationServer::consent_grant(Self, String) -> ConsentGrant?
+pub async fn AuthorizationServer::consent_grant_adapter(Self, String) -> Result[ConsentGrant?, String]
 pub fn AuthorizationServer::consume(Self, String) -> CodeTicket?
 pub async fn AuthorizationServer::consume_code_adapter(Self, String) -> Result[CodeTicket?, String]
 pub fn AuthorizationServer::consume_pushed_authorization(Self, String, String?) -> Result[AuthorizationRequest, OAuthError]
